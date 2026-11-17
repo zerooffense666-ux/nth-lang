@@ -1,0 +1,167 @@
+// =============================================================================
+// NTH SOVEREIGN COMPILER: INTERACTIVE REPL SHELL (src_nth/cli/repl.nth)
+// Zero-Disk In-Memory Interactive Terminal Shell & Live Code Evaluation
+// =============================================================================
+
+import "src_nth/cli/diagnostics.nth"
+
+struct ReplState:
+    cycle: int
+    definitions: str
+    active: int
+
+fn repl_state_new(): ReplState:
+    give ReplState(1, "", 1)
+
+fn repl_print_banner():
+    dikhao("╔══════════════════════════════════════════════════════════════╗")
+    dikhao("║  NTH Interactive Shell v5.0  —  Zero-Disk In-Memory REPL    ║")
+    dikhao("║  Type any expression, statement, or function definition.   ║")
+    dikhao("║  Commands: help, clear, reset, exit                        ║")
+    dikhao("║  Multi-line: end blocks with an empty line                 ║")
+    dikhao("╚══════════════════════════════════════════════════════════════╝")
+
+fn repl_print_help():
+    dikhao("[REPL Manual]")
+    dikhao("  Type any NTH expression to evaluate: 10 + 25 * 4")
+    dikhao("  Define variables: x = 42")
+    dikhao("  Define functions: fn add(a: int, b: int): int: give a + b")
+    dikhao("  Commands:")
+    dikhao("    help    Show this manual")
+    dikhao("    clear   Clear the terminal screen")
+    dikhao("    reset   Clear all accumulated variables & functions")
+    dikhao("    exit    Terminate interactive shell session")
+
+fn repl_str_starts_with(s: str, prefix: str): int:
+    ls = len(s)
+    lp = len(prefix)
+    agar ls < lp:
+        give 0
+    i = 0
+    jabtak i < lp:
+        agar s[i] != prefix[i]:
+            give 0
+        i = i + 1
+    give 1
+
+fn repl_is_multiline_start(line: str): int:
+    agar repl_str_starts_with(line, "banao ") == 1:
+        give 1
+    agar repl_str_starts_with(line, "mk ") == 1 or repl_str_starts_with(line, "fn ") == 1:
+        give 1
+    agar repl_str_starts_with(line, "agar ") == 1 or repl_str_starts_with(line, "if ") == 1:
+        give 1
+    agar repl_str_starts_with(line, "jabtak ") == 1 or repl_str_starts_with(line, "while ") == 1:
+        give 1
+    agar repl_str_starts_with(line, "for ") == 1 or repl_str_starts_with(line, "har ") == 1:
+        give 1
+    agar repl_str_starts_with(line, "struct ") == 1 or repl_str_starts_with(line, "dhancha ") == 1:
+        give 1
+    agar repl_str_starts_with(line, "enum ") == 1 or repl_str_starts_with(line, "soochi ") == 1:
+        give 1
+    agar repl_str_starts_with(line, "match ") == 1 or repl_str_starts_with(line, "milao ") == 1:
+        give 1
+    agar repl_str_starts_with(line, "try:") == 1 or repl_str_starts_with(line, "koshish:") == 1:
+        give 1
+    give 0
+
+fn repl_is_assignment(line: str): int:
+    l = len(line)
+    i = 0
+    jabtak i < l:
+        agar line[i] == 61: // '=' is 61
+            // check not '=='
+            is_prev_eq = 0
+            is_next_eq = 0
+            is_prev_op = 0
+            agar i > 0 and line[i - 1] == 61:
+                is_prev_eq = 1
+            agar i + 1 < l and line[i + 1] == 61:
+                is_next_eq = 1
+            agar i > 0 and (line[i - 1] == 33 or line[i - 1] == 60 or line[i - 1] == 62):
+                is_prev_op = 1
+            agar is_prev_eq == 0 and is_next_eq == 0 and is_prev_op == 0:
+                give 1
+        i = i + 1
+    give 0
+
+fn repl_execute_input(state: ReplState, input_code: str):
+    agar input_code == "":
+        give
+
+    // Builtin shell commands
+    agar input_code == "exit" or input_code == "quit":
+        state.active = 0
+        give
+    agar input_code == "clear":
+        dikhao("\033[2J\033[H")
+        give
+    agar input_code == "reset":
+        state.definitions = ""
+        dikhao("[REPL] State reset: all definitions cleared.")
+        give
+    agar input_code == "help":
+        repl_print_help()
+        give
+
+    // Construct evaluation buffer
+    eval_src = state.definitions
+    agar repl_is_multiline_start(input_code) == 1:
+        // Definition to retain
+        state.definitions = state.definitions + input_code + "\n"
+        dikhao("[REPL] Defined successfully.")
+        state.cycle = state.cycle + 1
+        give
+    elif repl_is_assignment(input_code) == 1:
+        // Variable assignment: retain in definitions
+        state.definitions = state.definitions + input_code + "\n"
+        eval_src = state.definitions
+    warna:
+        // Pure expression: auto-print value
+        eval_src = eval_src + "dikhao(" + input_code + ")\n"
+
+    // Execute via ephemeral scratch build
+    scratch_file = "/tmp/nth_repl_eval.nth"
+    scratch_bin = "/tmp/nth_repl_eval.bin"
+    file.write(scratch_file, eval_src)
+
+    compile_rc = os.system("./nth " + scratch_file + " -o " + scratch_bin + " >/dev/null 2>&1")
+    agar compile_rc == 0:
+        os.system(scratch_bin)
+    warna:
+        // Check with suggestion
+        sugg = nth_suggest_candidate(input_code, [])
+        agar sugg != "":
+            dikhao("\033[1;31merror\033[0m: Evaluation failed. Did you mean '\033[1;32m", sugg, "\033[0m'?")
+        warna:
+            dikhao("\033[1;31merror\033[0m: Syntax or type evaluation error in REPL input.")
+
+    state.cycle = state.cycle + 1
+
+fn repl_start():
+    repl_print_banner()
+    state = repl_state_new()
+
+    jabtak state.active == 1:
+        prompt_str = "\033[1;32mnth[" + state.cycle + "]\033[0m>>> "
+        print(prompt_str)
+        user_line = ask()
+
+        agar user_line == "exit" or user_line == "quit":
+            state.active = 0
+            ruk
+
+        agar repl_is_multiline_start(user_line) == 1:
+            // Multi-line block input
+            block_code = user_line + "\n"
+            jabtak 1 == 1:
+                print("\033[1;32m...\033[0m     ")
+                sub_line = ask()
+                agar sub_line == "":
+                    ruk
+                block_code = block_code + sub_line + "\n"
+            repl_execute_input(state, block_code)
+        warna:
+            repl_execute_input(state, user_line)
+
+    dikhao("Goodbye! Terminating NTH session.")

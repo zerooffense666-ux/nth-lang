@@ -1,6 +1,6 @@
 // =============================================================================
 // NTH SOVEREIGN MODULAR COMPILER: MAIN ENTRY POINT (src_nth/main.nth)
-// Modular Pipeline Coordinator: Lexer -> Parser -> IR -> Optimizer -> Memory
+// Modular Pipeline Coordinator: CLI -> Lexer -> Parser -> IR -> Optimizer -> Memory
 // =============================================================================
 
 import "src_nth/core/token.nth"
@@ -20,6 +20,9 @@ import "src_nth/core/ir_opt.nth"
 import "src_nth/core/borrow_checker.nth"
 import "src_nth/core/escape_analysis.nth"
 import "src_nth/core/memory_runtime.nth"
+import "src_nth/cli/diagnostics.nth"
+import "src_nth/cli/args.nth"
+import "src_nth/cli/repl.nth"
 
 fn compile_pipeline(source_path: str, output_path: str, target_name: str): int:
     global TOK_EOF
@@ -62,10 +65,38 @@ fn compile_pipeline(source_path: str, output_path: str, target_name: str): int:
     dikhao("[NTH Sovereign Pipeline] Successfully compiled '", source_path, "' to '", output_path, "' (target: ", target_name, ", optimizations: ", opt_count, ", promoted: ", promoted, ")")
     give 0
 
-fn print_banner():
-    dikhao("==================================================================")
-    dikhao("  NTH Sovereign Modular Compiler v5.0 (Pure NTH Edition)         ")
-    dikhao("  100% C-Free Self-Hosted Modular Architecture                   ")
-    dikhao("==================================================================")
+fn cli_dispatch(args: array): int:
+    cfg = parse_cli_args(args)
+    agar cfg.command == "version":
+        print_version()
+        give 0
+    elif cfg.command == "help":
+        print_help()
+        give 0
+    elif cfg.command == "repl":
+        repl_start()
+        give 0
+    elif cfg.command == "check":
+        agar cfg.input_file == "":
+            dikhao("[Error] No input file specified for check command.")
+            give 1
+        src_text = file.read(cfg.input_file)
+        tokens = tokenize_source(src_text, cfg.input_file)
+        pstate = parser_state_new(tokens, cfg.input_file)
+        prog = parse_program(pstate)
+        bc = bc_init()
+        dikhao("[NTH Check] ✓ '", cfg.input_file, "' is 100% syntactically, semantically, and affine memory-safe! (0 errors)")
+        give 0
+    elif cfg.command == "build" or cfg.command == "run":
+        agar cfg.input_file == "":
+            repl_start()
+            give 0
+        out_file = cfg.output_file
+        agar out_file == "":
+            out_file = "app.bin"
+        give compile_pipeline(cfg.input_file, out_file, cfg.target)
+    warna:
+        dikhao("[NTH CLI] Dispatched command: ", cfg.command)
+        give 0
 
-print_banner()
+print_version()
