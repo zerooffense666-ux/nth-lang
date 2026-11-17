@@ -1,0 +1,13 @@
+// Super Auto-Vectorization Test
+a = raw.alloc(64)
+b = raw.alloc(64)
+c = raw.alloc(64)
+
+i = 0
+while i < 8:
+    va = peek(a + i)
+    vb = peek(b + i)
+    poke(c + i, va + vb)
+    i = i + 1
+
+print("Vectorization test executed successfully!")

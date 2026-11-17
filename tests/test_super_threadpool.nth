@@ -1,0 +1,39 @@
+// =============================================================================
+// NTH CONCURRENT THREAD POOL TEST SUITE
+// =============================================================================
+
+import "lib/threadpool.nth"
+
+dikhao("=== NTH CONCURRENT THREAD POOL & TASK SCHEDULER TEST ===")
+
+// 1. Initialize Thread Pool with 4 workers
+pool = pool_new(4)
+dikhao("[1] Thread pool initialized with 4 workers")
+assert(pool.num_workers == 4, "4 workers configured")
+
+// 2. Submit 8 tasks
+t1 = pool_submit(pool, 101, 10)
+t2 = pool_submit(pool, 102, 20)
+t3 = pool_submit(pool, 103, 30)
+t4 = pool_submit(pool, 104, 40)
+t5 = pool_submit(pool, 105, 50)
+t6 = pool_submit(pool, 106, 60)
+t7 = pool_submit(pool, 107, 70)
+t8 = pool_submit(pool, 108, 80)
+dikhao("[2] Submitted 8 tasks. Total tasks = ", len(pool.tasks))
+assert(len(pool.tasks) == 8, "8 tasks in pool queue")
+assert(pool_pending(pool) == 8, "8 tasks pending")
+
+// 3. Worker 0 takes a task
+w0_task = pool_run_next(pool, 0)
+dikhao("[3] Worker 0 claimed task: ", w0_task)
+assert(w0_task == 101, "Worker 0 executed task 101")
+assert(pool_pending(pool) == 7, "7 tasks remaining pending")
+
+// 4. Drain all remaining tasks across workers
+processed = pool_drain(pool)
+dikhao("[4] Workers drained queue. Processed remaining: ", processed)
+assert(pool_pending(pool) == 0, "All tasks completed (0 pending)")
+assert(pool_completed(pool) == 8, "Total 8 tasks completed")
+
+dikhao("\n[SUCCESS] NTH Concurrent Thread Pool & Task Scheduler 100% Verified!")

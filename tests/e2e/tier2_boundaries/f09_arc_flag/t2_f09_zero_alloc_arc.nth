@@ -1,0 +1,12 @@
+# TEST: t2_f09_zero_alloc_arc
+# FEATURE: 9 - ARC GC Mode CLI Flag
+# TIER: 2
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] zero allocation ARC program exited cleanly
+
+x = 10 + 20
+assert(x == 30, "arithmetic match")
+
+print("[PASS] zero allocation ARC program exited cleanly")

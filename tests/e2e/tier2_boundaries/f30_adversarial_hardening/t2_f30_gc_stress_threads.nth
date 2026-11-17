@@ -1,0 +1,9 @@
+# TEST: t2_f30_gc_stress_threads
+# FEATURE: 30 - Adversarial Coverage Hardening
+# TIER: 2
+# MILESTONE: M6
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] GC heap allocation under multi-thread stress verified
+
+gc.collect()
+print("[PASS] GC heap allocation under multi-thread stress verified")

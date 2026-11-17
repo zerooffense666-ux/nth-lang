@@ -1,0 +1,23 @@
+# TEST: t2_f04_multiple_instances
+# FEATURE: 4 - Trait Implementations
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] multiple struct instances with trait methods verified
+
+trait Value:
+    fn get_val(p: ptr): int
+
+struct Item:
+    v: int
+
+impl Value for Item:
+    fn get_val(p: ptr): int:
+        it = ptr_cast<Item>(p)
+        return it.v
+
+i1 = Item(100)
+i2 = Item(200)
+assert(Item_get_val(addr_of(i1)) + Item_get_val(addr_of(i2)) == 300, "sum failed")
+
+print("[PASS] multiple struct instances with trait methods verified")

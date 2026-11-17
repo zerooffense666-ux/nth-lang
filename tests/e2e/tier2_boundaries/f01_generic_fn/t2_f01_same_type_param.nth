@@ -1,0 +1,14 @@
+# TEST: t2_f01_same_type_param
+# FEATURE: 1 - Generic Functions
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] homogeneous type arguments verified
+
+fn add_same<T>(a: T, b: T): T:
+    return a + b
+
+sum1 = add_same<int>(500, 200)
+assert(sum1 == 700, "add_same<int> failed")
+
+print("[PASS] homogeneous type arguments verified")

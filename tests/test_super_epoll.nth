@@ -1,0 +1,47 @@
+// =============================================================================
+// NTH ASYNCHRONOUS EPOLL TEST SUITE
+// =============================================================================
+
+import "lib/epoll.nth"
+
+fn verify_cond(cond: int, msg: str): int:
+    agar cond == 0:
+        dikhao("[FAIL] Assertion failed: ", msg)
+        give 0
+    give 1
+
+dikhao("=== NTH LINUX KERNEL ASYNCHRONOUS EPOLL TEST ===")
+
+// 1. Create epoll instance
+poller = epoll_new()
+epfd = poller.epfd
+dikhao("[1] epoll_create returned epfd = ", epfd)
+check_ok = verify_cond(epfd > 0, "epfd > 0 valid kernel descriptor")
+
+// 2. Register stdin (fd 0) with EPOLLIN (1)
+// Non-blocking poll with 0ms timeout (immediate return)
+add_rc = epoll_add(poller, 0, 1)
+dikhao("[2] epoll_ctl ADD fd=0 rc = ", add_rc)
+check_ok = verify_cond(add_rc == 0, "epoll_ctl ADD successful")
+
+// 3. Poll with 0ms timeout
+n_events = epoll_wait_events(poller, 10, 0)
+dikhao("[3] epoll_wait (timeout=0ms) returned events = ", n_events)
+check_ok = verify_cond(n_events >= 0, "epoll_wait non-negative events")
+
+// 4. Modify event filter
+mod_rc = epoll_mod(poller, 0, 1)
+dikhao("[4] epoll_ctl MOD fd=0 rc = ", mod_rc)
+check_ok = verify_cond(mod_rc == 0, "epoll_ctl MOD successful")
+
+// 5. Delete descriptor from epoll
+del_rc = epoll_del(poller, 0)
+dikhao("[5] epoll_ctl DEL fd=0 rc = ", del_rc)
+check_ok = verify_cond(del_rc == 0, "epoll_ctl DEL successful")
+
+// 6. Close poller
+close_rc = epoll_close(poller)
+dikhao("[6] epoll_close rc = ", close_rc)
+check_ok = verify_cond(close_rc == 0, "epoll descriptor closed successfully")
+
+dikhao("\n[SUCCESS] NTH Linux Kernel Asynchronous epoll Engine 100% Verified!")

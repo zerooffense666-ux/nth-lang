@@ -1,0 +1,17 @@
+# TEST: t1_f10_reassign_release
+# FEATURE: 10 - Deterministic ARC Retention/Release
+# TIER: 1
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] reassignment releases previous instance verified
+
+struct Box:
+    num: int
+
+b = Box(10)
+assert(b.num == 10, "initial box")
+b = Box(20)
+assert(b.num == 20, "reassigned box")
+
+print("[PASS] reassignment releases previous instance verified")

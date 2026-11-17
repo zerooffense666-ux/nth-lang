@@ -1,0 +1,18 @@
+# TEST: t2_f08_high_concurrency
+# FEATURE: 8 - Async Functions & Await
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] 50 async tasks executed
+
+async fn worker(id: int): int:
+    return id
+
+total = 0
+i = 0
+while i < 50:
+    total += await worker(1)
+    i += 1
+
+assert(total == 50, "total workers match")
+print("[PASS] 50 async tasks executed")

@@ -1,0 +1,11 @@
+# TEST: t1_f30_deep_ast_nesting
+# FEATURE: 30 - Adversarial Coverage Hardening
+# TIER: 1
+# MILESTONE: M6
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] deeply nested expressions evaluated correctly
+
+v = (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + 0))))))))))))
+assert(v == 12, "nesting match")
+
+print("[PASS] deeply nested expressions evaluated correctly")

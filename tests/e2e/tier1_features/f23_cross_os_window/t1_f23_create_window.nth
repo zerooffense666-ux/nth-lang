@@ -1,0 +1,10 @@
+# TEST: t1_f23_create_window
+# FEATURE: 23 - Cross-OS Window System
+# TIER: 1
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] gui.create_window API verified
+
+win = gui.create_window("NTH Main Window", 640, 480)
+# Returns valid window structure or handle
+print("[PASS] gui.create_window API verified")

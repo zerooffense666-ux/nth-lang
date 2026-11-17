@@ -1,0 +1,15 @@
+# TEST: t2_f07_10k_iteration
+# FEATURE: 7 - Iterator Protocol
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] 10,000 loop iteration stress verified
+
+count = 0
+i = 0
+while i < 10000:
+    count += 1
+    i += 1
+
+assert(count == 10000, "10k count failed")
+print("[PASS] 10,000 loop iteration stress verified")

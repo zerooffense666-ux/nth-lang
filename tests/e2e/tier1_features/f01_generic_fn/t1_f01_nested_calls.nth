@@ -1,0 +1,18 @@
+# TEST: t1_f01_nested_calls
+# FEATURE: 1 - Generic Functions
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] nested generic calls verified
+
+fn inner<T>(val: T): T:
+    return val
+
+fn outer<T>(val: T): T:
+    res = inner<T>(val)
+    return res
+
+assert(outer<int>(999) == 999, "nested outer<int> failed")
+assert(outer<str>("nested") == "nested", "nested outer<str> failed")
+
+print("[PASS] nested generic calls verified")

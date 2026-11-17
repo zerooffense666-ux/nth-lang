@@ -1,0 +1,19 @@
+# TEST: app07_interactive_gui_shell
+# FEATURE: 23, 24 - Interactive Windowed Shell Widget
+# TIER: 4
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] interactive GUI desktop widget event loop completed
+
+win = gui.create_window("NTH Desktop Shell", 400, 300)
+fb = gui.alloc(400, 300)
+
+# Render Desktop Panel
+gui.clear(fb, 400, 300, 0x1a1a2eff)
+gui.rect(fb, 400, 300, 0, 260, 400, 40, 0x16213eff)
+gui.text(fb, 10, 270, "[START]", 0xe94560ff, 1)
+
+gui.present(win, fb)
+gui.close_window(win)
+
+print("[PASS] interactive GUI desktop widget event loop completed")

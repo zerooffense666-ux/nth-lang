@@ -1,0 +1,12 @@
+# TEST: t1_f13_identical_loads
+# FEATURE: 13 - Common Subexpression Elimination (CSE)
+# TIER: 1
+# MILESTONE: M3
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] identical variable loads unified
+
+val = 1234
+x = val + val + val
+assert(x == 3702, "sum match")
+
+print("[PASS] identical variable loads unified")

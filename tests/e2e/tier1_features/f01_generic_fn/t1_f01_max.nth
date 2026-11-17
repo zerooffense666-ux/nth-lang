@@ -1,0 +1,16 @@
+# TEST: t1_f01_max
+# FEATURE: 1 - Generic Functions
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] generic max comparison verified
+
+fn get_max<T>(a: T, b: T): T:
+    if a > b:
+        return a
+    return b
+
+assert(get_max<int>(10, 20) == 20, "get_max<int> failed")
+assert(get_max<int>(50, 5) == 50, "get_max<int> failed")
+
+print("[PASS] generic max comparison verified")

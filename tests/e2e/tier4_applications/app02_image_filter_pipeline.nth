@@ -1,0 +1,21 @@
+# TEST: app02_image_filter_pipeline
+# FEATURE: 23, 24, 25, 26 - Standalone Graphic Processing & Watermarking Pipeline
+# TIER: 4
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] image filter and watermark pipeline completed
+
+# Allocate image framebuffer
+w = 120
+h = 80
+fb = gui.alloc(w, h)
+gui.clear(fb, w, h, 0x204060ff)
+
+# Draw watermark graphic
+gui.line(fb, 0, 0, w, h, 0xffffffff)
+gui.text(fb, 10, 30, "CONFIDENTIAL", 0xff0000ff, 1)
+
+# Export processed image
+gui.save_ppm(fb, w, h, "/tmp/watermarked_pipeline.ppm")
+
+print("[PASS] image filter and watermark pipeline completed")

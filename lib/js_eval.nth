@@ -1,0 +1,152 @@
+// =============================================================================
+// NTH JAVASCRIPT IN-PROCESS EVALUATOR (lib/js_eval.nth)
+// Pure NTH Embedded JavaScript Lexer, Parser & Expression Evaluator
+// JavaScript / ECMAScript Parity
+// =============================================================================
+
+struct JsEngine:
+    names: array
+    values: array
+
+fn js_engine_new(): JsEngine:
+    n = []
+    v = []
+    give JsEngine(n, v)
+
+fn js_set(eng: JsEngine, name: str, val: int): int:
+    nm = eng.names
+    vl = eng.values
+    count = len(nm)
+    i = 0
+    jabtak i < count:
+        agar nm[i] == name:
+            vl[i] = val
+            give 1
+        i = i + 1
+    nm.append(name)
+    vl.append(val)
+    give 1
+
+fn js_get(eng: JsEngine, name: str): int:
+    nm = eng.names
+    vl = eng.values
+    count = len(nm)
+    i = 0
+    jabtak i < count:
+        agar nm[i] == name:
+            give vl[i]
+        i = i + 1
+    give 0
+
+fn js_is_digit(ch: int): int:
+    agar ch >= 48 and ch <= 57:
+        give 1
+    give 0
+
+fn js_is_alpha(ch: int): int:
+    agar (ch >= 65 and ch <= 90) or (ch >= 97 and ch <= 122) or ch == 95:
+        give 1
+    give 0
+
+fn js_parse_int(s: str): int:
+    slen = len(s)
+    res = 0
+    i = 0
+    jabtak i < slen:
+        ch = s[i]
+        agar js_is_digit(ch) == 1:
+            res = res * 10 + (ch - 48)
+        i = i + 1
+    give res
+
+fn js_eval_token(eng: JsEngine, tok: str): int:
+    tlen = len(tok)
+    agar tlen == 0:
+        give 0
+    first_ch = tok[0]
+    agar js_is_digit(first_ch) == 1:
+        give js_parse_int(tok)
+    give js_get(eng, tok)
+
+fn js_extract_var_name(stmt: str, eq_pos: int): str:
+    p = eq_pos - 1
+    jabtak p >= 0 and stmt[p] == 32:
+        p = p - 1
+    end_p = p + 1
+    jabtak p >= 0 and (js_is_alpha(stmt[p]) == 1 or js_is_digit(stmt[p]) == 1):
+        p = p - 1
+    start_p = p + 1
+    give stmt[start_p:end_p]
+
+// Evaluates simple arithmetic expressions: "a + b", "x * y", "10 + 20"
+fn js_eval_expr(eng: JsEngine, expr: str): int:
+    slen = len(expr)
+    tokens = []
+    i = 0
+    jabtak i < slen:
+        ch = expr[i]
+        agar ch == 32 or ch == 59:
+            i = i + 1
+        warna:
+            agar ch == 43 or ch == 45 or ch == 42 or ch == 47: // +, -, *, /
+                tok_op = expr[i:i+1]
+                tokens.append(tok_op)
+                i = i + 1
+            warna:
+                tok_start = i
+                jabtak i < slen and expr[i] != 32 and expr[i] != 43 and expr[i] != 45 and expr[i] != 42 and expr[i] != 47 and expr[i] != 59:
+                    i = i + 1
+                token_str = expr[tok_start:i]
+                agar len(token_str) > 0:
+                    tokens.append(token_str)
+    
+    tcount = len(tokens)
+    agar tcount == 0:
+        give 0
+    agar tcount == 1:
+        give js_eval_token(eng, tokens[0])
+    
+    left_val = js_eval_token(eng, tokens[0])
+    idx = 1
+    jabtak idx < tcount:
+        op = tokens[idx]
+        right_val = 0
+        agar idx + 1 < tcount:
+            right_val = js_eval_token(eng, tokens[idx + 1])
+        
+        agar op == "+":
+            left_val = left_val + right_val
+        agar op == "-":
+            left_val = left_val - right_val
+        agar op == "*":
+            left_val = left_val * right_val
+        agar op == "/":
+            agar right_val != 0:
+                left_val = left_val / right_val
+        idx = idx + 2
+    
+    give left_val
+
+// Executes a JavaScript statement: "var x = 10;", "let y = x + 5;", "x = 40;"
+fn js_eval_stmt(eng: JsEngine, stmt: str): int:
+    slen = len(stmt)
+    agar slen == 0:
+        give 0
+    
+    // Check if statement contains '=' assignment
+    eq_idx = -1
+    i = 0
+    jabtak i < slen:
+        agar stmt[i] == 61: // '='
+            eq_idx = i
+            i = slen
+        i = i + 1
+    
+    agar eq_idx != -1:
+        lhs = js_extract_var_name(stmt, eq_idx)
+        rhs = stmt[eq_idx + 1:]
+        val = js_eval_expr(eng, rhs)
+        js_set(eng, lhs, val)
+        give val
+    
+    give js_eval_expr(eng, stmt)

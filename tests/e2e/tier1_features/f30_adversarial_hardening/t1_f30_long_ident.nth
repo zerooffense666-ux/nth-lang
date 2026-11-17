@@ -1,0 +1,11 @@
+# TEST: t1_f30_long_ident
+# FEATURE: 30 - Adversarial Coverage Hardening
+# TIER: 1
+# MILESTONE: M6
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] long identifier name resolved correctly
+
+a_very_long_variable_identifier_name_used_to_stress_the_lexer_and_symbol_table_buffers_in_the_compiler_symbol_table_12345 = 77
+assert(a_very_long_variable_identifier_name_used_to_stress_the_lexer_and_symbol_table_buffers_in_the_compiler_symbol_table_12345 == 77, "ident match")
+
+print("[PASS] long identifier name resolved correctly")

@@ -1,0 +1,26 @@
+# TEST: t1_f07_manual_next
+# FEATURE: 7 - Iterator Protocol
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] manual iterator protocol verified
+
+struct CounterIter:
+    current: int
+    limit: int
+
+fn iter_next(it: ptr): int:
+    c = ptr_cast<CounterIter>(it)
+    if c.current < c.limit:
+        val = c.current
+        c.current += 1
+        return val
+    return -1
+
+ci = CounterIter(0, 3)
+assert(iter_next(addr_of(ci)) == 0, "step 0")
+assert(iter_next(addr_of(ci)) == 1, "step 1")
+assert(iter_next(addr_of(ci)) == 2, "step 2")
+assert(iter_next(addr_of(ci)) == -1, "stop condition")
+
+print("[PASS] manual iterator protocol verified")

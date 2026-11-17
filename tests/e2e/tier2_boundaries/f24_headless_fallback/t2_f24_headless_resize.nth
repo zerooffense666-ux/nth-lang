@@ -1,0 +1,12 @@
+# TEST: t2_f24_headless_resize
+# FEATURE: 24 - Headless Verification Fallback
+# TIER: 2
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] headless window reallocated cleanly
+
+win = gui.create_window("Resize", 100, 100)
+fb2 = gui.alloc(200, 200)
+gui.present(win, fb2)
+
+print("[PASS] headless window reallocated cleanly")

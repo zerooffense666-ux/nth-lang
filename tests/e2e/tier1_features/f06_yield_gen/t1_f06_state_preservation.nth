@@ -1,0 +1,21 @@
+# TEST: t1_f06_state_preservation
+# FEATURE: 6 - Yield Generators
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] generator local state preservation verified
+
+fn state_gen():
+    accum = 100
+    yield accum
+    accum += 50
+    yield accum
+    accum *= 2
+    yield accum
+
+g = state_gen()
+assert(g.next() == 100, "step 1 failed")
+assert(g.next() == 150, "step 2 failed")
+assert(g.next() == 300, "step 3 failed")
+
+print("[PASS] generator local state preservation verified")

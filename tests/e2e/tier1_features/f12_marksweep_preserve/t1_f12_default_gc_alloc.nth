@@ -1,0 +1,13 @@
+# TEST: t1_f12_default_gc_alloc
+# FEATURE: 12 - Mark-Sweep GC Default Preservation
+# TIER: 1
+# MILESTONE: M2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] default Mark-Sweep GC allocated and verified
+
+struct Point: x, y
+
+p = Point(100, 200)
+assert(p.x == 100, "p.x match")
+
+print("[PASS] default Mark-Sweep GC allocated and verified")

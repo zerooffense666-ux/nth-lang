@@ -1,0 +1,40 @@
+// =============================================================================
+// NTH SUPER NULL-SAFETY & OPTION/RESULT TEST (Kotlin Parity)
+// =============================================================================
+
+import "lib/option.nth"
+
+dikhao("=== NTH NULL-SAFETY OPTION & RESULT MONAD TEST ===")
+
+// 1. Option Some / None
+opt_some = some(42)
+opt_none = none()
+
+dikhao("[1] Testing Option[T]:")
+dikhao("  opt_some.is_some = ", is_some(opt_some), ", value = ", unwrap_or(opt_some, 0))
+assert(is_some(opt_some) == 1, "is_some check")
+assert(unwrap_or(opt_some, 0) == 42, "unwrap_or check")
+
+dikhao("  opt_none.is_none = ", is_none(opt_none), ", fallback = ", unwrap_or(opt_none, 99))
+assert(is_none(opt_none) == 1, "is_none check")
+assert(unwrap_or(opt_none, 99) == 99, "unwrap_or fallback check")
+
+// 2. String Option
+s_opt = some_str("NTH Native Language")
+dikhao("[2] String Option: ", unwrap_or_str(s_opt, "default"))
+assert(unwrap_or_str(s_opt, "default") == "NTH Native Language", "String Option check")
+
+// 3. Result Ok / Err
+res_ok = ok(200)
+res_err = err(404, "Resource Not Found")
+
+dikhao("[3] Testing Result[T, E]:")
+dikhao("  res_ok.is_ok = ", is_ok(res_ok), ", val = ", result_unwrap_or(res_ok, -1))
+assert(is_ok(res_ok) == 1, "is_ok check")
+assert(result_unwrap_or(res_ok, -1) == 200, "result_unwrap_or check")
+
+dikhao("  res_err.is_err = ", is_err(res_err), ", fallback = ", result_unwrap_or(res_err, 500))
+assert(is_err(res_err) == 1, "is_err check")
+assert(result_unwrap_or(res_err, 500) == 500, "result_unwrap_or fallback check")
+
+dikhao("\n[SUCCESS] NTH Kotlin-Style Null-Safety & Option/Result Patterns 100% Verified!")

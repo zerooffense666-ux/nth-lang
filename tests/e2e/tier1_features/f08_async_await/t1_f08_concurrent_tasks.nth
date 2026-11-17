@@ -1,0 +1,24 @@
+# TEST: t1_f08_concurrent_tasks
+# FEATURE: 8 - Async Functions & Await
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] concurrent async tasks completed
+
+async fn task_a(): int:
+    return 100
+
+async fn task_b(): int:
+    return 200
+
+async fn run_both(): int:
+    ta = task_a()
+    tb = task_b()
+    va = await ta
+    vb = await tb
+    return va + vb
+
+sum_res = await run_both()
+assert(sum_res == 300, "concurrent tasks sum match")
+
+print("[PASS] concurrent async tasks completed")

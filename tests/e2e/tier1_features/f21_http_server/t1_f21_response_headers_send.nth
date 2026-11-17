@@ -1,0 +1,11 @@
+# TEST: t1_f21_response_headers_send
+# FEATURE: 21 - Built-in HTTP Server
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] HTTP response headers formatted
+
+header_line = "Content-Type: application/json\r\n"
+assert(str.find(header_line, "json") != -1, "header match")
+
+print("[PASS] HTTP response headers formatted")

@@ -1,0 +1,14 @@
+# TEST: test_comb10_ttf_render_to_window
+# FEATURE: 23, 26 - TTF Scalable Text Rasterized to Window
+# TIER: 3
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] TTF font rasterized to window framebuffer
+
+win = gui.create_window("Font Demo", 300, 200)
+fb = gui.alloc(300, 200)
+gui.text(fb, 20, 20, "NTH Font Engine", 0xffffffff, 1)
+gui.present(win, fb)
+gui.close_window(win)
+
+print("[PASS] TTF font rasterized to window framebuffer")

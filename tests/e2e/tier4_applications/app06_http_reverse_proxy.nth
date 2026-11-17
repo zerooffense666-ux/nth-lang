@@ -1,0 +1,15 @@
+# TEST: app06_http_reverse_proxy
+# FEATURE: 19, 20, 21 - Full HTTP Reverse Proxy Engine
+# TIER: 4
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] HTTP reverse proxy header manipulation verified
+
+fn rewrite_headers(orig_header: str, backend_host: str): str:
+    return "Host: " + backend_host + "\r\nX-Forwarded-For: 127.0.0.1\r\n"
+
+rewritten = rewrite_headers("Host: frontend.local", "backend.internal:8080")
+assert(str.find(rewritten, "backend.internal") != -1, "host rewritten")
+assert(str.find(rewritten, "X-Forwarded-For") != -1, "x-forwarded added")
+
+print("[PASS] HTTP reverse proxy header manipulation verified")

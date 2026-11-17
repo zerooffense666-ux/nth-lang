@@ -1,0 +1,15 @@
+banao test_early_defer(x):
+    defer dikhao("DEFER_OUTER")
+    agar x > 5:
+        defer dikhao("DEFER_INNER")
+        give 42
+    defer dikhao("DEFER_FALLTHROUGH")
+    give 10
+
+dikhao("Testing x = 10:")
+r1 = test_early_defer(10)
+dikhao(r1)
+
+dikhao("Testing x = 2:")
+r2 = test_early_defer(2)
+dikhao(r2)

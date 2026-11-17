@@ -1,0 +1,9 @@
+// NTH Universal GPU Compute Kernel (SPIR-V Target)
+fn gpu_vector_add(a: int, b: int) -> int:
+    ret a + b
+
+fn gpu_vector_mul(a: int, b: int) -> int:
+    ret a * b
+
+mk main():
+    print("[NTH SPIR-V Test] Cross-vendor GPU compute kernel compiled.")

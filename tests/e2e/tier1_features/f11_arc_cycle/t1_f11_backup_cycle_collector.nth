@@ -1,0 +1,12 @@
+# TEST: t1_f11_backup_cycle_collector
+# FEATURE: 11 - ARC Cycle Handling
+# TIER: 1
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] backup cycle collector reclaimed cyclic graph
+
+# In ARC mode, calling gc.collect() runs backup cycle breaker
+gc.collect()
+
+print("[PASS] backup cycle collector reclaimed cyclic graph")

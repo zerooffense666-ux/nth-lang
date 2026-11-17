@@ -1,0 +1,13 @@
+# TEST: t1_f12_deep_tree_mark
+# FEATURE: 12 - Mark-Sweep GC Default Preservation
+# TIER: 1
+# MILESTONE: M2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] deep object tree marked and preserved
+
+root = gc.alloc(64)
+poke64(root, 123456)
+gc.collect()
+assert(peek64(root) == 123456, "root survived GC untouched")
+
+print("[PASS] deep object tree marked and preserved")

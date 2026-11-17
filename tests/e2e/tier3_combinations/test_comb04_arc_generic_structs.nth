@@ -1,0 +1,19 @@
+# TEST: test_comb04_arc_generic_structs
+# FEATURE: 2, 9, 10 - ARC Retain/Release with Generic Structs
+# TIER: 3
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] ARC management of generic struct instances verified
+
+struct Holder<T>:
+    value: T
+
+fn make_holder<T>(x: T): Holder<T>:
+    h = Holder<T>(x)
+    return h
+
+h_int = make_holder<int>(555)
+assert(h_int.value == 555, "h_int match")
+
+print("[PASS] ARC management of generic struct instances verified")

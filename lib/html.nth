@@ -1,0 +1,75 @@
+// =============================================================================
+// NTH NATIVE HTML5 & WEB PLATFORM ENGINE (lib/html.nth)
+// Zero-Dependency Pure NTH HTML5 Document, DOM & CSS Generator
+// Full Web Platform Parity: HTML5, DOM Trees, Canvas, Forms & Styling
+// =============================================================================
+
+struct HtmlNode:
+    tag: str
+    attrs: str
+    text_content: str
+    is_self_closing: int
+
+fn html_create_node(tag: str, attrs: str, text: str, self_closing: int): HtmlNode:
+    give HtmlNode(tag, attrs, text, self_closing)
+
+fn html_div(attrs: str, content: str): HtmlNode:
+    give html_create_node("div", attrs, content, 0)
+
+fn html_span(attrs: str, content: str): HtmlNode:
+    give html_create_node("span", attrs, content, 0)
+
+fn html_p(content: str): HtmlNode:
+    give html_create_node("p", "", content, 0)
+
+fn html_h1(content: str): HtmlNode:
+    give html_create_node("h1", "", content, 0)
+
+fn html_h2(content: str): HtmlNode:
+    give html_create_node("h2", "", content, 0)
+
+fn html_button(btn_id: str, label: str): HtmlNode:
+    attr = "id=\"" + btn_id + "\" class=\"nth-btn\""
+    give html_create_node("button", attr, label, 0)
+
+fn html_canvas(canvas_id: str, width: int, height: int): HtmlNode:
+    sw = str(width)
+    sh = str(height)
+    attr = "id=\"" + canvas_id + "\" width=\"" + sw + "\" height=\"" + sh + "\""
+    give html_create_node("canvas", attr, "", 0)
+
+fn html_input(name: str, input_type: str, placeholder: str): HtmlNode:
+    attr = "name=\"" + name + "\" type=\"" + input_type + "\" placeholder=\"" + placeholder + "\""
+    give html_create_node("input", attr, "", 1)
+
+fn html_render_node(node: HtmlNode): str:
+    agar node.is_self_closing == 1:
+        agar len(node.attrs) > 0:
+            give "<" + node.tag + " " + node.attrs + " />"
+        warna:
+            give "<" + node.tag + " />"
+
+    res_html = "<" + node.tag
+    agar len(node.attrs) > 0:
+        res_html = res_html + " " + node.attrs
+    res_html = res_html + ">"
+    agar len(node.text_content) > 0:
+        res_html = res_html + node.text_content
+    res_html = res_html + "</" + node.tag + ">"
+    give res_html
+
+fn html_build_page(title: str, custom_css: str, body_html: str): str:
+    doc = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
+    doc = doc + "  <meta charset=\"UTF-8\">\n"
+    doc = doc + "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n"
+    doc = doc + "  <title>" + title + "</title>\n"
+    doc = doc + "  <style>\n"
+    doc = doc + "    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 2rem; }\n"
+    doc = doc + "    .nth-btn { background: #38bdf8; color: #0f172a; border: none; padding: 0.5rem 1rem; border-radius: 4px; font-weight: bold; cursor: pointer; }\n"
+    doc = doc + "    .nth-btn:hover { background: #0284c7; color: white; }\n"
+    agar len(custom_css) > 0:
+        doc = doc + "    " + custom_css + "\n"
+    doc = doc + "  </style>\n</head>\n<body>\n"
+    doc = doc + body_html + "\n"
+    doc = doc + "</body>\n</html>\n"
+    give doc

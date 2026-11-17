@@ -1,0 +1,13 @@
+# TEST: t2_f22_large_text_search
+# FEATURE: 22 - Native Regular Expression Engine
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] 50KB text document regex search verified
+
+import regex
+
+doc = "start " + ("padding " * 1000) + "TARGET " + ("more " * 1000) + "end"
+assert(regex.search("TARGET", doc) == true, "target found in large document")
+
+print("[PASS] 50KB text document regex search verified")

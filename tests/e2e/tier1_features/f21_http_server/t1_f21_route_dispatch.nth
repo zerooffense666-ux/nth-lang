@@ -1,0 +1,12 @@
+# TEST: t1_f21_route_dispatch
+# FEATURE: 21 - Built-in HTTP Server
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] HTTP route dispatch verified
+
+path = "/api/v1/users"
+matched = (path == "/api/v1/users")
+assert(matched, "route matched")
+
+print("[PASS] HTTP route dispatch verified")

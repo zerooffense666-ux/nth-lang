@@ -1,0 +1,20 @@
+# TEST: t2_f05_visibility_check
+# FEATURE: 5 - Trait Conformance Checking
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] public trait conformance validated
+
+trait PublicContract:
+    fn public_api(): int
+
+struct ImplStruct:
+    v: int
+
+impl PublicContract for ImplStruct:
+    fn public_api(): int:
+        return 100
+
+assert(ImplStruct_public_api() == 100, "public_api match")
+
+print("[PASS] public trait conformance validated")

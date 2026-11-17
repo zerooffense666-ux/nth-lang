@@ -1,0 +1,16 @@
+# TEST: t2_f10_exception_unwind
+# FEATURE: 10 - Deterministic ARC Retention/Release
+# TIER: 2
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] ARC cleanup during exception stack unwinding verified
+
+struct ScopedItem:
+    tag: str
+
+try:
+    item = ScopedItem("unwind")
+    bad = 10 / 0
+catch err:
+    print("[PASS] ARC cleanup during exception stack unwinding verified")

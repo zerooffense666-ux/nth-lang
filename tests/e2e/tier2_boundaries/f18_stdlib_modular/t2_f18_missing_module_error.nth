@@ -1,0 +1,9 @@
+# TEST: t2_f18_missing_module_error
+# FEATURE: 18 - Modular stdlib.nth
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 1
+# EXPECT_STDERR_CONTAINS: not found
+# DESCRIPTION: Non-existent module import must trigger clean compiler error
+
+import non_existent_super_module_xyz_123

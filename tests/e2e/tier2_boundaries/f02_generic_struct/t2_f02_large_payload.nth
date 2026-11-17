@@ -1,0 +1,20 @@
+# TEST: t2_f02_large_payload
+# FEATURE: 2 - Generic Structs
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] multi-field generic struct verified
+
+struct Quad<A, B, C, D>:
+    f1: A
+    f2: B
+    f3: C
+    f4: D
+
+q = Quad<int, int, str, bool>(1, 2, "three", true)
+assert(q.f1 == 1, "f1 failed")
+assert(q.f2 == 2, "f2 failed")
+assert(q.f3 == "three", "f3 failed")
+assert(q.f4 == true, "f4 failed")
+
+print("[PASS] multi-field generic struct verified")

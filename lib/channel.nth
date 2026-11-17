@@ -1,0 +1,59 @@
+// =============================================================================
+// NTH CSP CONCURRENCY CHANNEL ENGINE (lib/channel.nth)
+// Go-Style Typed Message-Passing Channels for Fibers & Tasks
+// =============================================================================
+
+struct Channel:
+    capacity: int
+    items: array
+    is_closed: int
+
+fn chan_make(cap: int): Channel:
+    actual_cap = cap
+    agar actual_cap <= 0:
+        actual_cap = 1
+    d = []
+    give Channel(actual_cap, d, 0)
+
+fn chan_len(ch: Channel): int:
+    it = ch.items
+    give len(it)
+
+fn chan_cap(ch: Channel): int:
+    give ch.capacity
+
+fn chan_is_closed(ch: Channel): int:
+    give ch.is_closed
+
+fn chan_close(ch: Channel): int:
+    ch.is_closed = 1
+    give 1
+
+fn chan_send(ch: Channel, val: int): int:
+    agar ch.is_closed == 1:
+        give -1 // Cannot send to closed channel
+        
+    it = ch.items
+    agar len(it) >= ch.capacity:
+        give 0 // Channel full (would block)
+        
+    it.append(val)
+    give 1 // Successfully sent
+
+fn chan_recv(ch: Channel): int:
+    it = ch.items
+    agar len(it) == 0:
+        agar ch.is_closed == 1:
+            give -2 // Channel closed and empty
+        give -1 // Channel empty (would block)
+        
+    // Pop front (FIFO)
+    val = it[0]
+    new_items = []
+    idx = 1
+    jabtak idx < len(it):
+        new_items.append(it[idx])
+        idx = idx + 1
+        
+    ch.items = new_items
+    give val

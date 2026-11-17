@@ -1,0 +1,16 @@
+# TEST: t1_f11_weak_ref_create
+# FEATURE: 11 - ARC Cycle Handling
+# TIER: 1
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] weak reference creation verified
+
+struct Target:
+    val: int
+
+t = Target(42)
+w = weak.ref(t)
+assert(w != 0, "weak ref valid pointer")
+
+print("[PASS] weak reference creation verified")

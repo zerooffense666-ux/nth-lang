@@ -1,0 +1,20 @@
+# TEST: t1_f04_static_dispatch
+# FEATURE: 4 - Trait Implementations
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] static trait dispatch verified
+
+trait Calculator:
+    fn compute(x: int): int
+
+struct Doubler:
+    factor: int
+
+impl Calculator for Doubler:
+    fn compute(x: int): int:
+        return x * 2
+
+assert(Doubler_compute(21) == 42, "static compute failed")
+
+print("[PASS] static trait dispatch verified")

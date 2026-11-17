@@ -1,0 +1,17 @@
+# TEST: test_comb06_cse_with_generics
+# FEATURE: 1, 13 - Optimizer CSE inside Generic Monomorphized Functions
+# TIER: 3
+# MILESTONE: M3
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] CSE optimization in generic functions verified
+
+fn calc<T>(a: T, b: T): T:
+    # (a + b) repeated subexpression
+    x = (a + b)
+    y = (a + b) + 1
+    return x + y
+
+res = calc<int>(10, 20)
+assert(res == 61, "calc match")
+
+print("[PASS] CSE optimization in generic functions verified")

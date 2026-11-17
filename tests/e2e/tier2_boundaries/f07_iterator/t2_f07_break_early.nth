@@ -1,0 +1,15 @@
+# TEST: t2_f07_break_early
+# FEATURE: 7 - Iterator Protocol
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] early break in iteration verified
+
+count = 0
+for i in [1, 2, 3, 4, 5]:
+    count += 1
+    if i == 3:
+        break
+
+assert(count == 3, "break count match")
+print("[PASS] early break in iteration verified")

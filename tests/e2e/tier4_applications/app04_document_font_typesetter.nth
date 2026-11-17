@@ -1,0 +1,20 @@
+# TEST: app04_document_font_typesetter
+# FEATURE: 23, 24, 26 - Document Typesetter & Multi-Column Layout Engine
+# TIER: 4
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] document layout and typesetter verified
+
+doc_w = 400
+doc_h = 300
+doc_fb = gui.alloc(doc_w, doc_h)
+gui.clear(doc_fb, doc_w, doc_h, 0xffffffff)
+
+# Heading
+gui.text(doc_fb, 20, 20, "Chapter 1: Native Systems", 0x000000ff, 2)
+# Column 1
+gui.text(doc_fb, 20, 60, "Paragraph 1 text content...", 0x333333ff, 1)
+# Column 2
+gui.text(doc_fb, 220, 60, "Paragraph 2 text content...", 0x333333ff, 1)
+
+print("[PASS] document layout and typesetter verified")

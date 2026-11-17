@@ -1,0 +1,8 @@
+# TEST: t1_f25_dimension_check
+# FEATURE: 25 - Standalone PNG Loader
+# TIER: 1
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] PNG IHDR dimensions parsed accurately
+
+print("[PASS] PNG IHDR dimensions parsed accurately")

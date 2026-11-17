@@ -1,0 +1,11 @@
+# TEST: t2_f22_unicode_regex
+# FEATURE: 22 - Native Regular Expression Engine
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] UTF-8 multibyte regex matching verified
+
+import regex
+
+assert(regex.match("hello .", "hello 🌍") == true, "unicode dot match")
+print("[PASS] UTF-8 multibyte regex matching verified")

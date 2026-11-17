@@ -1,0 +1,16 @@
+# TEST: t1_f22_literal_match
+# FEATURE: 22 - Native Regular Expression Engine
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] regex exact literal match verified
+
+import regex
+
+matched = regex.match("hello", "hello")
+assert(matched == true, "literal match failed")
+
+m_no = regex.match("hello", "goodbye")
+assert(m_no == false, "literal mismatch failed")
+
+print("[PASS] regex exact literal match verified")

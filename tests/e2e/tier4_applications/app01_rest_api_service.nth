@@ -1,0 +1,31 @@
+# TEST: app01_rest_api_service
+# FEATURE: 18, 20, 21, 22 - Production REST API Microservice
+# TIER: 4
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] REST API service routes and responses verified
+
+import json
+import regex
+
+# Route dispatcher matching logic
+routes = [
+    "^/api/health$",
+    "^/api/v1/users$",
+    "^/api/v1/users/\\d+$"
+]
+
+req_path = "/api/v1/users/10"
+matched_idx = -1
+idx = 0
+for r in routes:
+    if regex.match(r, req_path):
+        matched_idx = idx
+        break
+    idx += 1
+
+assert(matched_idx == 2, "user detail route matched")
+response_body = json.stringify({"id": 10, "status": "active"})
+assert(len(response_body) > 0, "response generated")
+
+print("[PASS] REST API service routes and responses verified")

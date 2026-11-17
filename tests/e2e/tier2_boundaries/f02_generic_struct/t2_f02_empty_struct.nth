@@ -1,0 +1,15 @@
+# TEST: t2_f02_empty_struct
+# FEATURE: 2 - Generic Structs
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] phantom marker struct verified
+
+struct Marker<T>:
+    id: int
+
+m1 = Marker<int>(1)
+m2 = Marker<str>(2)
+assert(m1.id != m2.id, "marker ids differ")
+
+print("[PASS] phantom marker struct verified")

@@ -1,0 +1,17 @@
+# TEST: test_comb11_headless_window_event_loop
+# FEATURE: 23, 24 - Complete Headless Window Event Loop
+# TIER: 3
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] headless event loop executed 5 frames cleanly
+
+win = gui.create_window("Headless Loop", 100, 100)
+fb = gui.alloc(100, 100)
+frame = 0
+while frame < 5:
+    ev = gui.poll_event(win)
+    gui.present(win, fb)
+    frame += 1
+gui.close_window(win)
+
+print("[PASS] headless event loop executed 5 frames cleanly")

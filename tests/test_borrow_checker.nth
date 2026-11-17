@@ -1,0 +1,83 @@
+# =============================================================================
+# NTH AFFINE BORROW CHECKER VERIFICATION SUITE (tests/test_borrow_checker.nth)
+# =============================================================================
+
+dikhao("==================================================")
+dikhao("  TEST: COMPILE-TIME AFFINE BORROW CHECKER")
+dikhao("==================================================")
+
+# 1. Test Valid Linear Resource Lifecycle: Allocation -> Shared Borrow -> Free
+buf1 = raw.alloc(64)
+ref_shared = &buf1
+ref_shared = 0
+raw.free(buf1)
+dikhao("[PASS] 1. Valid linear resource lifecycle verified (alloc -> borrow -> free)")
+
+# 2. Test Resource Ownership Move
+buf2 = raw.alloc(128)
+buf3 = buf2
+raw.free(buf3)
+dikhao("[PASS] 2. Resource ownership move semantics verified (transfer to buf3 -> free)")
+
+# 3. Test Runtime State Machine from lib/borrow_checker.nth
+import "lib/borrow_checker.nth"
+
+tracker = borrow_tracker_new()
+res_id = resource_register(tracker, 1, "test_ptr", 25)
+assert(res_id == 1, "Resource registration")
+
+# Shared borrow 1 & 2 (multiple shared readers allowed)
+s1 = resource_borrow_shared(tracker, "test_ptr", 28)
+s2 = resource_borrow_shared(tracker, "test_ptr", 29)
+assert(s1 == 0 and s2 == 0, "Multiple shared borrows allowed")
+dikhao("[PASS] 3. Multiple shared borrows allowed under Aliasing XOR Mutability")
+
+# Mutable borrow must fail while shared borrows active
+m1 = resource_borrow_mut(tracker, "test_ptr", 32)
+assert(m1 == -1, "Mutable borrow blocked while shared borrows active")
+dikhao("[PASS] 4. Aliasing XOR Mutability enforced: &mut blocked while & active")
+
+# Free must fail while shared borrows active
+f1 = resource_free(tracker, "test_ptr", 35)
+assert(f1 == -1, "Free blocked while active borrows exist")
+dikhao("[PASS] 5. Free blocked while active borrows exist")
+
+# Release shared borrows
+resource_release(tracker, "test_ptr")
+resource_release(tracker, "test_ptr")
+
+# Now exclusive mutable borrow succeeds
+m2 = resource_borrow_mut(tracker, "test_ptr", 42)
+assert(m2 == 0, "Exclusive mutable borrow succeeds when no shared borrows exist")
+dikhao("[PASS] 6. Exclusive mutable borrow (&mut) granted")
+
+# Second mutable borrow must fail
+m3 = resource_borrow_mut(tracker, "test_ptr", 45)
+assert(m3 == -1, "Second mutable borrow blocked (Aliasing XOR Mutability)")
+dikhao("[PASS] 7. Second &mut borrow blocked (Aliasing XOR Mutability)")
+
+# Release mutable borrow
+resource_release(tracker, "test_ptr")
+
+# Free resource
+f2 = resource_free(tracker, "test_ptr", 51)
+assert(f2 == 0, "Resource cleanly freed")
+dikhao("[PASS] 8. Resource successfully freed after borrow released")
+
+# Double free must fail
+f3 = resource_free(tracker, "test_ptr", 55)
+assert(f3 == -1, "Double free prevented")
+dikhao("[PASS] 9. Double-free strictly prevented")
+
+# Use-after-free must fail
+s3 = resource_borrow_shared(tracker, "test_ptr", 59)
+assert(s3 == -1, "Use-after-free borrow prevented")
+dikhao("[PASS] 10. Use-after-free strictly prevented")
+
+clean = tracker_verify_clean(tracker)
+assert(clean == 1, "Tracker clean invariant verified")
+dikhao("[PASS] 11. Zero active borrow leaks verified")
+
+dikhao("==================================================")
+dikhao("  ALL AFFINE BORROW CHECKER TESTS VERIFIED! [PASS]")
+dikhao("==================================================")

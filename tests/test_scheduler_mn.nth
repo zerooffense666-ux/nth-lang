@@ -1,0 +1,69 @@
+// =============================================================================
+// NTH GO-STYLE M:N WORK-STEALING CONCURRENCY SCHEDULER VERIFICATION TEST
+// Tests: M:N Multiplexing, Chase-Lev Deques, Work-Stealing, Load Balancing
+// =============================================================================
+
+import "lib/scheduler.nth"
+
+dikhao("=== NTH GO-STYLE M:N WORK-STEALING SCHEDULER TEST ===")
+
+// 1. Uniform Distribution Test (1,000 tasks)
+num_cores = 4
+sched = sched_init(num_cores)
+dikhao("[1] Initialized M:N Scheduler with ", num_cores, " CPU worker execution deques.")
+
+target_tasks = 1000
+dikhao("[2] Spawning ", target_tasks, " lightweight green tasks across all workers...")
+ti = 0
+jabtak ti < target_tasks:
+    sched_spawn(sched, ti + 1)
+    ti = ti + 1
+
+completed = sched_run_all(sched)
+dikhao("  -> Execution completed. Total tasks finished: ", completed)
+agar completed == target_tasks:
+    dikhao("  -> PASS: 100% of uniformly distributed tasks completed!")
+warna:
+    dikhao("  -> FAIL: Task completion mismatch")
+    exit(1)
+
+// 2. High-Imbalance Work-Stealing Test (500 tasks dumped ONLY on Worker 0)
+// Workers 1, 2, 3 must actively STEAL tasks from Worker 0 to prevent stalling
+dikhao("\n[3] Testing Extreme Workload Imbalance (500 tasks queued exclusively on Worker 0)...")
+sched_skew = sched_init(num_cores)
+w0 = sched_skew.workers[0]
+
+si = 0
+jabtak si < 500:
+    t = GreenTask(si, si * 2 + 1, 0, 0)
+    deque_push_bottom(w0, t)
+    sched_skew.total_spawned = sched_skew.total_spawned + 1
+    si = si + 1
+
+dikhao("  -> Queued 500 tasks on Worker 0 deque. Other worker deques empty.")
+completed_skew = sched_run_all(sched_skew)
+dikhao("  -> Imbalanced run finished. Tasks completed: ", completed_skew)
+
+agar completed_skew == 500:
+    dikhao("  -> PASS: All 500 imbalanced tasks completed!")
+warna:
+    dikhao("  -> FAIL: Imbalanced task completion mismatch")
+    exit(1)
+
+// Print performance & work-stealing balance stats
+sched_print_stats(sched_skew)
+
+total_steals = 0
+wi = 0
+jabtak wi < num_cores:
+    w = sched_skew.workers[wi]
+    total_steals = total_steals + w.steals_performed
+    wi = wi + 1
+
+agar total_steals > 0:
+    dikhao("  -> PASS: Work-stealing successfully triggered (total steals = ", total_steals, ")")
+warna:
+    dikhao("  -> FAIL: Expected work-stealing was not performed")
+    exit(1)
+
+dikhao("\n[SUCCESS] Go-Style Work-Stealing M:N Concurrency Scheduler 100% Verified!")

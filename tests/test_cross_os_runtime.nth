@@ -1,0 +1,84 @@
+// ============================================================================
+// NTH Cross-OS Standard Runtime & Unified I/O Engine Verification Test
+// Tests: file.write, file.read, file.exists, file.size, file.append, file.remove,
+//        time.now, time.sleep_ms, args
+// Compatible with: Linux ELF64, Windows PE32+, macOS Mach-O, ARM64 ELF64
+// ============================================================================
+
+print("=== NTH CROSS-OS STANDARD RUNTIME TEST ===")
+
+// 1. Time Subsystem
+print("[1] Testing time subsystem...")
+t1 = time.now()
+print("  time.now() =")
+print(t1)
+
+if t1 > 1000000:
+    print("  -> PASS: time.now() is valid epoch")
+else:
+    print("  -> FAIL: time.now() invalid")
+
+print("  Sleeping for 20 ms...")
+time.sleep_ms(20)
+print("  -> PASS: time.sleep_ms completed successfully")
+
+// 2. File Write & Exists Subsystem
+print("[2] Testing file write & exists...")
+test_path = "cross_os_io_test.txt"
+
+// Clean up any stale file
+if file.exists(test_path):
+    file.remove(test_path)
+
+content = "Hello from NTH Cross-OS Engine!"
+w_res = file.write(test_path, content)
+print("  file.write result =")
+print(w_res)
+
+ex1 = file.exists(test_path)
+print("  file.exists after write =")
+print(ex1)
+
+// 3. File Size Subsystem
+print("[3] Testing file size...")
+sz1 = file.size(test_path)
+print("  file.size =")
+print(sz1)
+
+// 4. File Read Subsystem
+print("[4] Testing file read...")
+rd_content = file.read(test_path)
+print("  file.read content =")
+print(rd_content)
+
+// 5. File Append Subsystem
+print("[5] Testing file append...")
+app_data = " [Appended-Chunk]"
+app_res = file.append(test_path, app_data)
+sz2 = file.size(test_path)
+print("  file.size after append =")
+print(sz2)
+
+// 6. File Remove Subsystem
+print("[6] Testing file remove...")
+rm_res = file.remove(test_path)
+print("  file.remove result =")
+print(rm_res)
+
+ex2 = file.exists(test_path)
+print("  file.exists after remove =")
+print(ex2)
+
+// 7. Process Args Subsystem
+print("[7] Testing process args...")
+n_args = len(args)
+print("  len(args) =")
+print(n_args)
+
+if ex1 == 1:
+    if ex2 == 0:
+        print("=== [PASS] 100% UNIFIED CROSS-OS RUNTIME VERIFIED! ===")
+    else:
+        print("=== [FAIL] File still exists after remove ===")
+else:
+    print("=== [FAIL] File does not exist after write ===")

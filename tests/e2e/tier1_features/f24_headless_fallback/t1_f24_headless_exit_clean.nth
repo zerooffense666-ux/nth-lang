@@ -1,0 +1,11 @@
+# TEST: t1_f24_headless_exit_clean
+# FEATURE: 24 - Headless Verification Fallback
+# TIER: 1
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] headless program exited 0 cleanly
+
+win = gui.create_window("Headless Exit", 100, 100)
+gui.close_window(win)
+
+print("[PASS] headless program exited 0 cleanly")

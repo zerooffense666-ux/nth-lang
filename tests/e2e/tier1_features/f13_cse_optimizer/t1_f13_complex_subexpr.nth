@@ -1,0 +1,16 @@
+# TEST: t1_f13_complex_subexpr
+# FEATURE: 13 - Common Subexpression Elimination (CSE)
+# TIER: 1
+# MILESTONE: M3
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] multi-op common subexpression verified
+
+x = 5
+y = 7
+z = 3
+r1 = (x * y + z)
+r2 = (x * y + z) + 10
+assert(r1 == 38, "r1 match")
+assert(r2 == 48, "r2 match")
+
+print("[PASS] multi-op common subexpression verified")

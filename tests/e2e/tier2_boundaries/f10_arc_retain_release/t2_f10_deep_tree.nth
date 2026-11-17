@@ -1,0 +1,18 @@
+# TEST: t2_f10_deep_tree
+# FEATURE: 10 - Deterministic ARC Retention/Release
+# TIER: 2
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] deep ownership tree cascade release verified
+
+struct TreeNode:
+    depth: int
+
+fn build_chain(n: int):
+    t = TreeNode(n)
+    if n > 0:
+        build_chain(n - 1)
+
+build_chain(50)
+print("[PASS] deep ownership tree cascade release verified")

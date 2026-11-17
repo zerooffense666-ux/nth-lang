@@ -1,0 +1,17 @@
+# TEST: t1_f05_return_type_mismatch
+# FEATURE: 5 - Trait Conformance Checking
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 1
+# EXPECT_STDERR_CONTAINS: return type
+# DESCRIPTION: Return type mismatch in trait method triggers compiler error
+
+trait NumberSource:
+    fn get_number(): int
+
+struct BadSource:
+    s: str
+
+impl NumberSource for BadSource:
+    fn get_number(): str:
+        return "not a number"

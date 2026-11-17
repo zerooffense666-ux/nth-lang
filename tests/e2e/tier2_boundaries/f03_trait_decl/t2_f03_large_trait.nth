@@ -1,0 +1,20 @@
+# TEST: t2_f03_large_trait
+# FEATURE: 3 - Trait Declarations
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] 10-method trait declared
+
+trait FullInterface:
+    fn m01(): int
+    fn m02(): int
+    fn m03(): int
+    fn m04(): int
+    fn m05(): int
+    fn m06(): int
+    fn m07(): int
+    fn m08(): int
+    fn m09(): int
+    fn m10(): int
+
+print("[PASS] 10-method trait declared")

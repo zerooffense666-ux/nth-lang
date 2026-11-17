@@ -1,0 +1,15 @@
+# TEST: t2_f19_rapid_reconnect
+# FEATURE: 19 - TCP Client Syscall
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] rapid connect attempts safely return
+
+i = 0
+while i < 10:
+    fd = net.connect("127.0.0.1", 54321)
+    if fd > 0:
+        net.close(fd)
+    i += 1
+
+print("[PASS] rapid connect attempts safely return")

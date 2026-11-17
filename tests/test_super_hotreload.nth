@@ -1,0 +1,22 @@
+// Live In-RAM Hot-Reloading Test
+mk calc(x):
+    give x + 10
+
+mk calc_v2(x):
+    give x + 500
+
+// Before hot-reload
+ans1 = calc(5)
+print("BEFORE HOT-RELOAD: calc(5) = ", ans1)
+
+// Atomic In-RAM Hot-Swap: calc is dynamically patched to calc_v2 in RAM!
+hot_reload.swap(calc, calc_v2)
+
+// After hot-reload: call the EXACT same function symbol 'calc', but now it runs calc_v2!
+ans2 = calc(5)
+print("AFTER HOT-RELOAD: calc(5) = ", ans2)
+
+if ans1 == 15:
+    print("PHASE 1 OK")
+if ans2 == 505:
+    print("PHASE 2 HOT-RELOAD SUCCESS")

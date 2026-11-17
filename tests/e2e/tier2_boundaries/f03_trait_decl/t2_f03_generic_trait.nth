@@ -1,0 +1,11 @@
+# TEST: t2_f03_generic_trait
+# FEATURE: 3 - Trait Declarations
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] generic trait declared
+
+trait Converter<In, Out>:
+    fn convert(val: In): Out
+
+print("[PASS] generic trait declared")

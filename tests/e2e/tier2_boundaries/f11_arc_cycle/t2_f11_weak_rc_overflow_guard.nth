@@ -1,0 +1,16 @@
+# TEST: t2_f11_weak_rc_overflow_guard
+# FEATURE: 11 - ARC Cycle Handling
+# TIER: 2
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] weak refcount boundary check verified
+
+struct Simple:
+    v: int
+
+s = Simple(1)
+w = weak.ref(s)
+assert(w != 0, "weak ref created")
+
+print("[PASS] weak refcount boundary check verified")

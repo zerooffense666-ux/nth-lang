@@ -1,0 +1,7 @@
+mk worker(x: int): int:
+    dikhao("Worker received:", x)
+    return x * 10
+
+c = coroutine.spawn(worker, 42)
+res = coroutine.resume(c)
+dikhao("Resume returned:", res)

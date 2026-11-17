@@ -1,0 +1,21 @@
+# TEST: test_comb03_async_generators
+# FEATURE: 6, 8 - Async Driving Yield Generator
+# TIER: 3
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] async task driving generator verified
+
+fn data_stream():
+    yield 100
+    yield 200
+
+async fn process_stream(): int:
+    g = data_stream()
+    v1 = g.next()
+    v2 = g.next()
+    return v1 + v2
+
+sum_val = await process_stream()
+assert(sum_val == 300, "stream sum match")
+
+print("[PASS] async task driving generator verified")

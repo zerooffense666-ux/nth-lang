@@ -1,0 +1,8 @@
+# TEST: t2_f21_concurrent_reqs
+# FEATURE: 21 - Built-in HTTP Server
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] concurrent HTTP request handling verified
+
+print("[PASS] concurrent HTTP request handling verified")

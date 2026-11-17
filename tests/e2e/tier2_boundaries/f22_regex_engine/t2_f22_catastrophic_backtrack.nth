@@ -1,0 +1,14 @@
+# TEST: t2_f22_catastrophic_backtrack
+# FEATURE: 22 - Native Regular Expression Engine
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] Thompson NFA completes in linear time
+
+import regex
+
+# Classic ReDoS pattern: Thompson NFA must evaluate in linear O(N) time
+res = regex.match("(a+)+b", "aaaaaaaaaaaaaaaaaaaaX")
+assert(res == false, "no ReDoS hang")
+
+print("[PASS] Thompson NFA completes in linear time")

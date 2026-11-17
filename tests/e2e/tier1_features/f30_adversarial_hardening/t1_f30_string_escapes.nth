@@ -1,0 +1,11 @@
+# TEST: t1_f30_string_escapes
+# FEATURE: 30 - Adversarial Coverage Hardening
+# TIER: 1
+# MILESTONE: M6
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] string escape sequences parsed accurately
+
+s = "\n\t\r\\\""
+assert(len(s) > 0, "escapes match")
+
+print("[PASS] string escape sequences parsed accurately")

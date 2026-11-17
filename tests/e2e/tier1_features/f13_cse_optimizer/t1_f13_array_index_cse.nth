@@ -1,0 +1,15 @@
+# TEST: t1_f13_array_index_cse
+# FEATURE: 13 - Common Subexpression Elimination (CSE)
+# TIER: 1
+# MILESTONE: M3
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] array index subexpression elimination verified
+
+arr = [10, 20, 30, 40]
+i = 1
+# arr[i + 1] evaluated
+v1 = arr[i + 1]
+v2 = arr[i + 1]
+assert(v1 == 30 and v2 == 30, "array index CSE match")
+
+print("[PASS] array index subexpression elimination verified")

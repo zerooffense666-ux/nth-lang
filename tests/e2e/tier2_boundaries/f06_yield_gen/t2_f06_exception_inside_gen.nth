@@ -1,0 +1,18 @@
+# TEST: t2_f06_exception_inside_gen
+# FEATURE: 6 - Yield Generators
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] exception inside generator caught cleanly
+
+fn faulty_gen():
+    yield 1
+    bad = 10 / 0
+    yield 2
+
+g = faulty_gen()
+assert(g.next() == 1, "first step ok")
+try:
+    g.next()
+catch err:
+    print("[PASS] exception inside generator caught cleanly")

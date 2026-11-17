@@ -1,0 +1,13 @@
+# TEST: t1_f18_import_math
+# FEATURE: 18 - Modular stdlib.nth
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] math module imported and verified
+
+import math
+
+assert(math.abs(-42) == 42, "math.abs failed")
+assert(math.sqrt(16) == 4.0, "math.sqrt failed")
+
+print("[PASS] math module imported and verified")

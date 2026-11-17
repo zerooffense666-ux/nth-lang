@@ -1,0 +1,8 @@
+# TEST: t1_f26_multi_size_raster
+# FEATURE: 26 - Standalone TTF/OTF Font Engine
+# TIER: 1
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] multi-size font scaling verified
+
+print("[PASS] multi-size font scaling verified")

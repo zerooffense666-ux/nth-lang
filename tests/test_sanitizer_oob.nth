@@ -1,0 +1,6 @@
+try:
+    arr = [10, 20, 30]
+    bad = arr[99]
+    print("ERROR: Should have trapped!")
+catch err:
+    print("✓ AddressSanitizer trapped OOB safely via try/catch:", err)

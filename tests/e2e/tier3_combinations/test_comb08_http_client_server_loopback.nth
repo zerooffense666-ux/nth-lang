@@ -1,0 +1,16 @@
+# TEST: test_comb08_http_client_server_loopback
+# FEATURE: 19, 20, 21 - HTTP Client/Server Loopback Integration
+# TIER: 3
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] HTTP client and server loopback handshake verified
+
+# Local loopback test
+server_sock = net.listen(19090)
+if server_sock > 0:
+    client_sock = net.connect("127.0.0.1", 19090)
+    if client_sock > 0:
+        net.close(client_sock)
+    net.close(server_sock)
+
+print("[PASS] HTTP client and server loopback handshake verified")

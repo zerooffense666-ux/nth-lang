@@ -1,0 +1,10 @@
+banao count_loop(n):
+    sum = 0
+    i = 0
+    jabtak i < n:
+        sum = sum + i
+        i = i + 1
+    give sum
+
+res = count_loop(100)
+dikhao(res)

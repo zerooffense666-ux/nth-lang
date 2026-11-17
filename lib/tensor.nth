@@ -1,0 +1,193 @@
+// =============================================================================
+// NTH TENSOR ENGINE (lib/tensor.nth)
+// Pure NTH Multi-Dimensional Tensor & BLAS / GEMM Matrix Multiplication Engine
+// Python / NumPy / PyTorch Parity
+// =============================================================================
+
+struct Tensor:
+    data: array
+    shape: array
+    size: int
+
+fn tensor_zeros(size: int): Tensor:
+    d = []
+    i = 0
+    jabtak i < size:
+        d.append(0)
+        i = i + 1
+    sh = [size]
+    give Tensor(d, sh, size)
+
+fn tensor_new(rows: int, cols: int, init_val: int): Tensor:
+    sz = rows * cols
+    d = []
+    i = 0
+    jabtak i < sz:
+        d.append(init_val)
+        i = i + 1
+    sh = [rows, cols]
+    give Tensor(d, sh, sz)
+
+fn tensor_from_array(arr: array, rows: int, cols: int): Tensor:
+    sz = rows * cols
+    sh = [rows, cols]
+    give Tensor(arr, sh, sz)
+
+fn tensor_get_2d(t: Tensor, r: int, c: int): int:
+    sh = t.shape
+    cols = sh[1]
+    d = t.data
+    idx = r * cols + c
+    give d[idx]
+
+fn tensor_set_2d(t: Tensor, r: int, c: int, val: int): int:
+    sh = t.shape
+    cols = sh[1]
+    d = t.data
+    idx = r * cols + c
+    d[idx] = val
+    give 1
+
+fn tensor_matmul(a: Tensor, b: Tensor): Tensor:
+    sh_a = a.shape
+    sh_b = b.shape
+    m = sh_a[0]
+    k = sh_a[1]
+    k2 = sh_b[0]
+    n = sh_b[1]
+    agar k != k2:
+        empty = []
+        sh_err = [0, 0]
+        give Tensor(empty, sh_err, 0)
+    
+    out_sz = m * n
+    res_data = []
+    idx = 0
+    jabtak idx < out_sz:
+        res_data.append(0)
+        idx = idx + 1
+    
+    r = 0
+    jabtak r < m:
+        c = 0
+        jabtak c < n:
+            sum = 0
+            i = 0
+            jabtak i < k:
+                val_a = tensor_get_2d(a, r, i)
+                val_b = tensor_get_2d(b, i, c)
+                sum = sum + val_a * val_b
+                i = i + 1
+            out_idx = r * n + c
+            res_data[out_idx] = sum
+            c = c + 1
+        r = r + 1
+    
+    out_sh = [m, n]
+    give Tensor(res_data, out_sh, out_sz)
+
+fn tensor_add(a: Tensor, b: Tensor): Tensor:
+    d_a = a.data
+    d_b = b.data
+    sz = a.size
+    res_data = []
+    i = 0
+    jabtak i < sz:
+        res_data.append(d_a[i] + d_b[i])
+        i = i + 1
+    give Tensor(res_data, a.shape, sz)
+
+fn tensor_sub(a: Tensor, b: Tensor): Tensor:
+    d_a = a.data
+    d_b = b.data
+    sz = a.size
+    res_data = []
+    i = 0
+    jabtak i < sz:
+        res_data.append(d_a[i] - d_b[i])
+        i = i + 1
+    give Tensor(res_data, a.shape, sz)
+
+fn tensor_mul(a: Tensor, b: Tensor): Tensor:
+    d_a = a.data
+    d_b = b.data
+    sz = a.size
+    res_data = []
+    i = 0
+    jabtak i < sz:
+        res_data.append(d_a[i] * d_b[i])
+        i = i + 1
+    give Tensor(res_data, a.shape, sz)
+
+fn tensor_scale(t: Tensor, factor: int): Tensor:
+    d = t.data
+    sz = t.size
+    res_data = []
+    i = 0
+    jabtak i < sz:
+        res_data.append(d[i] * factor)
+        i = i + 1
+    give Tensor(res_data, t.shape, sz)
+
+fn tensor_transpose(t: Tensor): Tensor:
+    sh = t.shape
+    rows = sh[0]
+    cols = sh[1]
+    out_sz = rows * cols
+    res_data = []
+    idx = 0
+    jabtak idx < out_sz:
+        res_data.append(0)
+        idx = idx + 1
+    
+    r = 0
+    jabtak r < rows:
+        c = 0
+        jabtak c < cols:
+            val = tensor_get_2d(t, r, c)
+            out_idx = c * rows + r
+            res_data[out_idx] = val
+            c = c + 1
+        r = r + 1
+    
+    out_sh = [cols, rows]
+    give Tensor(res_data, out_sh, out_sz)
+
+fn tensor_relu(t: Tensor): Tensor:
+    d = t.data
+    sz = t.size
+    res_data = []
+    i = 0
+    jabtak i < sz:
+        v = d[i]
+        agar v < 0:
+            res_data.append(0)
+        warna:
+            res_data.append(v)
+        i = i + 1
+    give Tensor(res_data, t.shape, sz)
+
+fn tensor_sum(t: Tensor): int:
+    d = t.data
+    sz = t.size
+    total = 0
+    i = 0
+    jabtak i < sz:
+        total = total + d[i]
+        i = i + 1
+    give total
+
+fn tensor_argmax(t: Tensor): int:
+    d = t.data
+    sz = t.size
+    agar sz == 0:
+        give -1
+    max_idx = 0
+    max_val = d[0]
+    i = 1
+    jabtak i < sz:
+        agar d[i] > max_val:
+            max_val = d[i]
+            max_idx = i
+        i = i + 1
+    give max_idx

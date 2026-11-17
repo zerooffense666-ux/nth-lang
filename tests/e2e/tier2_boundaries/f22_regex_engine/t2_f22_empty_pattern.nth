@@ -1,0 +1,12 @@
+# TEST: t2_f22_empty_pattern
+# FEATURE: 22 - Native Regular Expression Engine
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] empty regex pattern handled safely
+
+import regex
+
+assert(regex.match("", "") == true, "empty pattern match")
+
+print("[PASS] empty regex pattern handled safely")

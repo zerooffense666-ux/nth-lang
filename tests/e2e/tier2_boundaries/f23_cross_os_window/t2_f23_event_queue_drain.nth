@@ -1,0 +1,14 @@
+# TEST: t2_f23_event_queue_drain
+# FEATURE: 23 - Cross-OS Window System
+# TIER: 2
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] event queue non-blocking drain verified
+
+win = gui.create_window("Drain", 200, 200)
+i = 0
+while i < 100:
+    ev = gui.poll_event(win)
+    i += 1
+
+print("[PASS] event queue non-blocking drain verified")

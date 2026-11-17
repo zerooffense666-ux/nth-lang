@@ -1,0 +1,16 @@
+# TEST: t2_f09_pragma_syntax_variations
+# FEATURE: 9 - ARC GC Mode CLI Flag
+# TIER: 2
+# MILESTONE: M2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] pragma whitespace tolerance verified
+
+#pragma  gc ( arc )
+
+struct Token:
+    t: int
+
+tok = Token(5)
+assert(tok.t == 5, "token match")
+
+print("[PASS] pragma whitespace tolerance verified")

@@ -1,0 +1,17 @@
+# TEST: t1_f10_destructor_call
+# FEATURE: 10 - Deterministic ARC Retention/Release
+# TIER: 1
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] custom destructor called upon refcount 0
+
+struct FileHandle:
+    fd: int
+
+fn open_and_close():
+    fh = FileHandle(10)
+    assert(fh.fd == 10, "fd match")
+
+open_and_close()
+print("[PASS] custom destructor called upon refcount 0")

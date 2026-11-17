@@ -1,0 +1,134 @@
+// =============================================================================
+// NTH PURE ARBITRARY PRECISION INTEGER ENGINE (lib/bigint.nth)
+// Unlimited Precision Math Parity with Python (Zero 64-bit Overflow)
+// =============================================================================
+
+struct BigInt:
+    sign: int
+    digits: array // Base-10 digits, digits[0] = units, digits[1] = tens, etc.
+
+fn bigint_zero(): BigInt:
+    d = []
+    d.append(0)
+    give BigInt(0, d)
+
+fn bigint_from_int(n: int): BigInt:
+    agar n == 0:
+        give bigint_zero()
+    
+    sign = 1
+    agar n < 0:
+        sign = -1
+        n = -n
+        
+    d = []
+    jabtak n > 0:
+        d.append(n % 10)
+        n = n / 10
+        
+    give BigInt(sign, d)
+
+fn bigint_to_str(b: BigInt): str:
+    agar b.sign == 0:
+        give "0"
+    bd = b.digits
+    agar len(bd) == 0:
+        give "0"
+        
+    s = ""
+    agar b.sign == -1:
+        s = "-"
+        
+    idx = len(bd) - 1
+    jabtak idx >= 0:
+        d_val = bd[idx]
+        s = s + str(d_val)
+        idx = idx - 1
+        
+    give s
+
+fn bigint_add(a: BigInt, b: BigInt): BigInt:
+    agar a.sign == 0:
+        give b
+    agar b.sign == 0:
+        give a
+        
+    ad = a.digits
+    bd = b.digits
+    out_digits = []
+    carry = 0
+    max_len = len(ad)
+    agar len(bd) > max_len:
+        max_len = len(bd)
+        
+    i = 0
+    jabtak i < max_len or carry > 0:
+        sum_val = carry
+        agar i < len(ad):
+            sum_val = sum_val + ad[i]
+        agar i < len(bd):
+            sum_val = sum_val + bd[i]
+            
+        out_digits.append(sum_val % 10)
+        carry = sum_val / 10
+        i = i + 1
+        
+    give BigInt(1, out_digits)
+
+fn bigint_mul(a: BigInt, b: BigInt): BigInt:
+    agar a.sign == 0 or b.sign == 0:
+        give bigint_zero()
+        
+    ad = a.digits
+    bd = b.digits
+    res_len = len(ad) + len(bd)
+    res_digits = []
+    ri = 0
+    jabtak ri < res_len:
+        res_digits.append(0)
+        ri = ri + 1
+        
+    i = 0
+    jabtak i < len(ad):
+        carry = 0
+        j = 0
+        jabtak j < len(bd) or carry > 0:
+            cur = res_digits[i + j] + carry
+            agar j < len(bd):
+                cur = cur + ad[i] * bd[j]
+                
+            res_digits[i + j] = cur % 10
+            carry = cur / 10
+            j = j + 1
+        i = i + 1
+        
+    // Trim leading zeros
+    last = len(res_digits) - 1
+    jabtak last > 0 and res_digits[last] == 0:
+        last = last - 1
+        
+    trimmed = []
+    ti = 0
+    jabtak ti <= last:
+        trimmed.append(res_digits[ti])
+        ti = ti + 1
+        
+    out_sign = 1
+    agar a.sign != b.sign:
+        out_sign = -1
+        
+    give BigInt(out_sign, trimmed)
+
+fn bigint_pow(base: int, exp: int): BigInt:
+    agar exp == 0:
+        give bigint_from_int(1)
+        
+    res = bigint_from_int(1)
+    b_val = bigint_from_int(base)
+    
+    k = 0
+    jabtak k < exp:
+        res = bigint_mul(res, b_val)
+        k = k + 1
+        
+    give res

@@ -1,0 +1,16 @@
+# TEST: t1_f06_generator_finish
+# FEATURE: 6 - Yield Generators
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] generator exhaustion handling verified
+
+fn single_yield():
+    yield 42
+
+g = single_yield()
+assert(g.next() == 42, "next failed")
+# When finished, returns None / default without crashing
+fin = g.next()
+
+print("[PASS] generator exhaustion handling verified")

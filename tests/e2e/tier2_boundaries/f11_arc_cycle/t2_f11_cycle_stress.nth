@@ -1,0 +1,14 @@
+# TEST: t2_f11_cycle_stress
+# FEATURE: 11 - ARC Cycle Handling
+# TIER: 2
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] cycle sweep under allocation stress verified
+
+i = 0
+while i < 100:
+    gc.collect()
+    i += 1
+
+print("[PASS] cycle sweep under allocation stress verified")

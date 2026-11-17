@@ -1,0 +1,906 @@
+mk func_0(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_1(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_2(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_3(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_4(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_5(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_6(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_7(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_8(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_9(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_10(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_11(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_12(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_13(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_14(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_15(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_16(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_17(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_18(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_19(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_20(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_21(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_22(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_23(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_24(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_25(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_26(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_27(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_28(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_29(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_30(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_31(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_32(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_33(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_34(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_35(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_36(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_37(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_38(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_39(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_40(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_41(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_42(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_43(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_44(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_45(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_46(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_47(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_48(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_49(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_50(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_51(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_52(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_53(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_54(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_55(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_56(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_57(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_58(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_59(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_60(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_61(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_62(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_63(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_64(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_65(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_66(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_67(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_68(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_69(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_70(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_71(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_72(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_73(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_74(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_75(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_76(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_77(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_78(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_79(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_80(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_81(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_82(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_83(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_84(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_85(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_86(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_87(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_88(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_89(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_90(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_91(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_92(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_93(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_94(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_95(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_96(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_97(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_98(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk func_99(arg1, arg2):
+    v0 = arg1 + arg2
+    v1 = 100 + 200
+    v2 = v0 * 2
+    if v2 > 50:
+        v2 = v2 + 10
+    give v2
+
+mk main():
+    acc = 0
+    acc = acc + func_0(10, 20)
+    acc = acc + func_1(10, 20)
+    acc = acc + func_2(10, 20)
+    acc = acc + func_3(10, 20)
+    acc = acc + func_4(10, 20)
+    acc = acc + func_5(10, 20)
+    acc = acc + func_6(10, 20)
+    acc = acc + func_7(10, 20)
+    acc = acc + func_8(10, 20)
+    acc = acc + func_9(10, 20)
+    acc = acc + func_10(10, 20)
+    acc = acc + func_11(10, 20)
+    acc = acc + func_12(10, 20)
+    acc = acc + func_13(10, 20)
+    acc = acc + func_14(10, 20)
+    acc = acc + func_15(10, 20)
+    acc = acc + func_16(10, 20)
+    acc = acc + func_17(10, 20)
+    acc = acc + func_18(10, 20)
+    acc = acc + func_19(10, 20)
+    acc = acc + func_20(10, 20)
+    acc = acc + func_21(10, 20)
+    acc = acc + func_22(10, 20)
+    acc = acc + func_23(10, 20)
+    acc = acc + func_24(10, 20)
+    acc = acc + func_25(10, 20)
+    acc = acc + func_26(10, 20)
+    acc = acc + func_27(10, 20)
+    acc = acc + func_28(10, 20)
+    acc = acc + func_29(10, 20)
+    acc = acc + func_30(10, 20)
+    acc = acc + func_31(10, 20)
+    acc = acc + func_32(10, 20)
+    acc = acc + func_33(10, 20)
+    acc = acc + func_34(10, 20)
+    acc = acc + func_35(10, 20)
+    acc = acc + func_36(10, 20)
+    acc = acc + func_37(10, 20)
+    acc = acc + func_38(10, 20)
+    acc = acc + func_39(10, 20)
+    acc = acc + func_40(10, 20)
+    acc = acc + func_41(10, 20)
+    acc = acc + func_42(10, 20)
+    acc = acc + func_43(10, 20)
+    acc = acc + func_44(10, 20)
+    acc = acc + func_45(10, 20)
+    acc = acc + func_46(10, 20)
+    acc = acc + func_47(10, 20)
+    acc = acc + func_48(10, 20)
+    acc = acc + func_49(10, 20)
+    acc = acc + func_50(10, 20)
+    acc = acc + func_51(10, 20)
+    acc = acc + func_52(10, 20)
+    acc = acc + func_53(10, 20)
+    acc = acc + func_54(10, 20)
+    acc = acc + func_55(10, 20)
+    acc = acc + func_56(10, 20)
+    acc = acc + func_57(10, 20)
+    acc = acc + func_58(10, 20)
+    acc = acc + func_59(10, 20)
+    acc = acc + func_60(10, 20)
+    acc = acc + func_61(10, 20)
+    acc = acc + func_62(10, 20)
+    acc = acc + func_63(10, 20)
+    acc = acc + func_64(10, 20)
+    acc = acc + func_65(10, 20)
+    acc = acc + func_66(10, 20)
+    acc = acc + func_67(10, 20)
+    acc = acc + func_68(10, 20)
+    acc = acc + func_69(10, 20)
+    acc = acc + func_70(10, 20)
+    acc = acc + func_71(10, 20)
+    acc = acc + func_72(10, 20)
+    acc = acc + func_73(10, 20)
+    acc = acc + func_74(10, 20)
+    acc = acc + func_75(10, 20)
+    acc = acc + func_76(10, 20)
+    acc = acc + func_77(10, 20)
+    acc = acc + func_78(10, 20)
+    acc = acc + func_79(10, 20)
+    acc = acc + func_80(10, 20)
+    acc = acc + func_81(10, 20)
+    acc = acc + func_82(10, 20)
+    acc = acc + func_83(10, 20)
+    acc = acc + func_84(10, 20)
+    acc = acc + func_85(10, 20)
+    acc = acc + func_86(10, 20)
+    acc = acc + func_87(10, 20)
+    acc = acc + func_88(10, 20)
+    acc = acc + func_89(10, 20)
+    acc = acc + func_90(10, 20)
+    acc = acc + func_91(10, 20)
+    acc = acc + func_92(10, 20)
+    acc = acc + func_93(10, 20)
+    acc = acc + func_94(10, 20)
+    acc = acc + func_95(10, 20)
+    acc = acc + func_96(10, 20)
+    acc = acc + func_97(10, 20)
+    acc = acc + func_98(10, 20)
+    acc = acc + func_99(10, 20)
+    print("Stress test finished successfully!")
+    give acc
+
+main()

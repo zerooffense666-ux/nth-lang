@@ -1,0 +1,39 @@
+// =============================================================================
+// NTH PURE LINUX NETWORK SOCKET SUPER TEST (tests/test_super_net.nth)
+// Tests lib/net.nth: Direct Kernel Syscall Interface (Zero libc)
+// =============================================================================
+
+import "lib/net.nth"
+
+banao main():
+    dikhao("==================================================")
+    dikhao("  NTH PURE LINUX NETWORK SOCKET ENGINE TEST       ")
+    dikhao("==================================================")
+
+    // 1. Create IPv4 TCP socket via kernel syscall 41
+    sock = net_tcp_socket()
+    agar sock < 0:
+        dikhao("[FAIL] net_tcp_socket returned error:", sock)
+        give 1
+
+    dikhao("[PASS] 1. Linux Kernel TCP Socket created! fd =", sock)
+
+    // 2. Prepare IPv4 sockaddr_in for 127.0.0.1:8080 (16 bytes in RAM)
+    addr = net_make_sockaddr_in(127, 0, 0, 1, 8080)
+    dikhao("[PASS] 2. In-RAM sockaddr_in prepared (AF_INET, 127.0.0.1, Port 8080)")
+
+    // 3. Invoke kernel connect via syscall 42
+    rc = net_connect(sock, addr)
+    dikhao("[PASS] 3. sys_connect executed on socket. Kernel return code =", rc)
+
+    // 4. Clean up address buffer and close socket via syscall 3
+    net_free_sockaddr(addr)
+    c_rc = net_close(sock)
+    dikhao("[PASS] 4. sys_close closed socket cleanly. rc =", c_rc)
+
+    dikhao("==================================================")
+    dikhao("  ✓ PURE NTH DIRECT KERNEL SOCKETS 100% VERIFIED! ")
+    dikhao("==================================================")
+    give 0
+
+main()

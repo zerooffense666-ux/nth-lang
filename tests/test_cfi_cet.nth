@@ -1,0 +1,35 @@
+// Test Hardware Control Flow Integrity (Intel CET endbr64 & Stack Canary Protection)
+
+mk compute_square(x: int) -> int:
+    give x * x
+
+mk test_recursion(n: int) -> int:
+    agar n <= 1:
+        give 1
+    warna:
+        give n * test_recursion(n - 1)
+
+mk run_cfi_test():
+    sq = compute_square(12)
+    print("Square of 12: ")
+    print(sq)
+    print("\n")
+
+    rec = test_recursion(5)
+    print("Factorial of 5: ")
+    print(rec)
+    print("\n")
+
+    // Test lambda indirect call target
+    double_fn = lambda x: x * 2
+    d = double_fn(21)
+    print("Lambda double of 21: ")
+    print(d)
+    print("\n")
+
+    agar sq == 144 and rec == 120 and d == 42:
+        print("[PASS] CFI / CET and Stack Canary verification succeeded!\n")
+    warna:
+        print("[FAIL] CFI / CET test mismatch!\n")
+
+run_cfi_test()

@@ -1,0 +1,21 @@
+# TEST: t2_f05_duplicate_impl_err
+# FEATURE: 5 - Trait Conformance Checking
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 1
+# EXPECT_STDERR_CONTAINS: duplicate
+# DESCRIPTION: Duplicate trait implementation for same struct triggers compiler error
+
+trait Single:
+    fn do_it(): int
+
+struct Target:
+    val: int
+
+impl Single for Target:
+    fn do_it(): int:
+        return 1
+
+impl Single for Target:
+    fn do_it(): int:
+        return 2

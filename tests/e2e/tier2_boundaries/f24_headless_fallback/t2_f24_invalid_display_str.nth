@@ -1,0 +1,11 @@
+# TEST: t2_f24_invalid_display_str
+# FEATURE: 24 - Headless Verification Fallback
+# TIER: 2
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] invalid DISPLAY string falls back gracefully to headless
+
+win = gui.create_window("Fallback", 300, 300)
+assert(win != 0, "fallback window valid")
+
+print("[PASS] invalid DISPLAY string falls back gracefully to headless")

@@ -1,0 +1,40 @@
+// =============================================================================
+// NTH JAVASCRIPT EVALUATOR TEST SUITE
+// =============================================================================
+
+import "lib/js_eval.nth"
+
+dikhao("=== NTH IN-PROCESS JAVASCRIPT EVALUATOR TEST ===")
+
+eng = js_engine_new()
+
+// 1. Variable Assignment & Declaration
+js_eval_stmt(eng, "var x = 10;")
+js_eval_stmt(eng, "let y = 25;")
+x_val = js_get(eng, "x")
+y_val = js_get(eng, "y")
+dikhao("[1] JS Variables: x = ", x_val, ", y = ", y_val)
+assert(x_val == 10, "JS var x == 10")
+assert(y_val == 25, "JS var y == 25")
+
+// 2. Arithmetic Expressions & Dependent Assignment
+js_eval_stmt(eng, "var z = x + y;")
+z_val = js_get(eng, "z")
+dikhao("[2] JS Arithmetic: z = x + y = ", z_val)
+assert(z_val == 35, "JS z == 35")
+
+// 3. Multiplication & Division
+js_eval_stmt(eng, "var w = z * 2;")
+w_val = js_get(eng, "w")
+dikhao("[3] JS Multiplication: w = z * 2 = ", w_val)
+assert(w_val == 70, "JS w == 70")
+
+// 4. Reassignment & Direct Expression Evaluation
+js_eval_stmt(eng, "x = 50;")
+assert(js_get(eng, "x") == 50, "JS reassignment x == 50")
+
+expr_res = js_eval_expr(eng, "x + w")
+dikhao("[4] Direct JS Expression eval (x + w = 50 + 70): ", expr_res)
+assert(expr_res == 120, "Direct eval x + w == 120")
+
+dikhao("\n[SUCCESS] NTH Embedded JavaScript Evaluator 100% Verified!")

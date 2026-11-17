@@ -1,0 +1,13 @@
+# TEST: t1_f22_anchors
+# FEATURE: 22 - Native Regular Expression Engine
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] regex start and end anchors verified
+
+import regex
+
+assert(regex.match("^start", "start here") == true, "start anchor match")
+assert(regex.match("end$", "here end") == true, "end anchor match")
+
+print("[PASS] regex start and end anchors verified")

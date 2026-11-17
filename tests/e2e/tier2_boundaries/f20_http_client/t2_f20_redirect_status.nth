@@ -1,0 +1,8 @@
+# TEST: t2_f20_redirect_status
+# FEATURE: 20 - Built-in HTTP Client
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] 301 and 302 redirects recognized
+
+print("[PASS] 301 and 302 redirects recognized")

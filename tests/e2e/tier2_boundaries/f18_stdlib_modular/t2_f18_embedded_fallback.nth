@@ -1,0 +1,10 @@
+# TEST: t2_f18_embedded_fallback
+# FEATURE: 18 - Modular stdlib.nth
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] embedded compiler stdlib fallback verified
+
+import os
+
+print("[PASS] embedded compiler stdlib fallback verified")

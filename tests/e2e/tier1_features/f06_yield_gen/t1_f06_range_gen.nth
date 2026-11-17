@@ -1,0 +1,19 @@
+# TEST: t1_f06_range_gen
+# FEATURE: 6 - Yield Generators
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] range generator verified
+
+fn range_gen(start: int, stop: int):
+    curr = start
+    while curr < stop:
+        yield curr
+        curr += 1
+
+g = range_gen(10, 13)
+assert(g.next() == 10, "g 10 failed")
+assert(g.next() == 11, "g 11 failed")
+assert(g.next() == 12, "g 12 failed")
+
+print("[PASS] range generator verified")

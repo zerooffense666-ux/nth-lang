@@ -1,0 +1,15 @@
+# TEST: t2_f09_arc_with_optimizations
+# FEATURE: 9 - ARC GC Mode CLI Flag
+# TIER: 2
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc -O2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] ARC with optimizer flags verified
+
+struct Cell:
+    v: int
+
+c = Cell(123)
+assert(c.v == 123, "cell match")
+
+print("[PASS] ARC with optimizer flags verified")

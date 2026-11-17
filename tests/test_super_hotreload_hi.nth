@@ -1,0 +1,19 @@
+// Live In-RAM Hot-Reloading Hindi Bilingual Test
+mk hisaab(x):
+    give x + 20
+
+mk hisaab_v2(x):
+    give x + 800
+
+ans1 = hisaab(10)
+print("PEHLE: hisaab(10) = ", ans1)
+
+taza_karo.badlo(hisaab, hisaab_v2)
+
+ans2 = hisaab(10)
+print("BAAD ME: hisaab(10) = ", ans2)
+
+if ans1 == 30:
+    print("PHASE 1 HI OK")
+if ans2 == 810:
+    print("PHASE 2 HI TAZA-KARO SUCCESS")

@@ -1,0 +1,21 @@
+# TEST: t2_f05_unimplemented_inherited
+# FEATURE: 5 - Trait Conformance Checking
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 1
+# EXPECT_STDERR_CONTAINS: missing
+# DESCRIPTION: Sub-trait implementing without parent trait requirement rejected
+
+trait Parent:
+    fn parent_fn(): void
+
+trait Child(Parent):
+    fn child_fn(): void
+
+struct Incomplete:
+    id: int
+
+impl Child for Incomplete:
+    fn child_fn(): void:
+        pass
+    # Parent requirement not implemented!

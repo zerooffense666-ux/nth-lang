@@ -1,0 +1,197 @@
+// =============================================================================
+// NTH ZERO-SYSCALL ASYNC ENGINE: io_uring (lib/io_uring.nth)
+// Linux Kernel 5.1+ Ultra-High-Throughput Asynchronous I/O Framework
+// Direct Bare-Metal Syscalls:
+// - sys_io_uring_setup    (425)
+// - sys_io_uring_enter    (426)
+// - sys_io_uring_register (427)
+// =============================================================================
+
+struct IoUring:
+    ring_fd: int
+    entries: int
+    sq_ring_ptr: int
+    sqes_ptr: int
+    cq_ring_ptr: int
+    sq_off_head: int
+    sq_off_tail: int
+    sq_off_ring_mask: int
+    sq_off_array: int
+    cq_off_head: int
+    cq_off_tail: int
+    cq_off_ring_mask: int
+    cq_off_cqes: int
+    sq_ring_sz: int
+    cq_ring_sz: int
+    sqes_sz: int
+
+struct IoUringCqe:
+    user_data: int
+    res: int
+    flags: int
+
+// Opcodes for io_uring_sqe
+IORING_OP_NOP   = 0
+IORING_OP_READV = 1
+IORING_OP_WRITEV= 2
+IORING_OP_FSYNC = 3
+IORING_OP_READ  = 22
+IORING_OP_WRITE = 23
+IORING_OP_CLOSE = 19
+IORING_ENTER_GETEVENTS = 1
+
+fn io_uring_init(num_entries: int): IoUring:
+    // Allocate 128 bytes for io_uring_params
+    params = syscall(9, 0, 4096, 3, 34, -1, 0) // mmap MAP_ANONYMOUS|MAP_PRIVATE
+    p_idx = 0
+    jabtak p_idx < 128:
+        poke8(params + p_idx, 0)
+        p_idx = p_idx + 1
+
+    ring_fd = syscall(425, num_entries, params)
+    agar ring_fd < 0:
+        syscall(11, params, 4096)
+        give IoUring(-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+    sq_entries = peek32(params + 0)
+    cq_entries = peek32(params + 4)
+
+    sq_off_head = peek32(params + 40)
+    sq_off_tail = peek32(params + 44)
+    sq_off_mask = peek32(params + 48)
+    sq_off_array = peek32(params + 64)
+
+    cq_off_head = peek32(params + 80)
+    cq_off_tail = peek32(params + 84)
+    cq_off_mask = peek32(params + 88)
+    cq_off_cqes = peek32(params + 100)
+
+    sq_ring_sz = sq_off_array + sq_entries * 4
+    cq_ring_sz = cq_off_cqes + cq_entries * 16
+    sqes_sz = sq_entries * 64
+
+    // Map SQ Ring (offset 0)
+    sq_ring_ptr = syscall(9, 0, sq_ring_sz, 3, 1, ring_fd, 0)
+
+    // Map SQEs (offset 0x10000000 = 268435456)
+    sqes_ptr = syscall(9, 0, sqes_sz, 3, 1, ring_fd, 268435456)
+
+    // Map CQ Ring (offset 0x08000000 = 134217728)
+    cq_ring_ptr = syscall(9, 0, cq_ring_sz, 3, 1, ring_fd, 134217728)
+
+    // Free params page
+    syscall(11, params, 4096)
+
+    give IoUring(ring_fd, sq_entries, sq_ring_ptr, sqes_ptr, cq_ring_ptr, sq_off_head, sq_off_tail, sq_off_mask, sq_off_array, cq_off_head, cq_off_tail, cq_off_mask, cq_off_cqes, sq_ring_sz, cq_ring_sz, sqes_sz)
+
+fn io_uring_prep_nop(ring: IoUring, user_data: int): int:
+    mask = peek32(ring.sq_ring_ptr + ring.sq_off_ring_mask)
+    tail = peek32(ring.sq_ring_ptr + ring.sq_off_tail)
+    idx = tail & mask
+    sqe = ring.sqes_ptr + (idx * 64)
+
+    // Zero SQE
+    z = 0
+    jabtak z < 64:
+        poke8(sqe + z, 0)
+        z = z + 1
+
+    poke8(sqe + 0, IORING_OP_NOP)
+    poke64(sqe + 32, user_data)
+
+    // Link index into array
+    poke32(ring.sq_ring_ptr + ring.sq_off_array + (idx * 4), idx)
+    // Advance tail
+    poke32(ring.sq_ring_ptr + ring.sq_off_tail, tail + 1)
+    give 1
+
+fn io_uring_prep_read(ring: IoUring, fd: int, buf_ptr: int, nbytes: int, offset: int, user_data: int): int:
+    mask = peek32(ring.sq_ring_ptr + ring.sq_off_ring_mask)
+    tail = peek32(ring.sq_ring_ptr + ring.sq_off_tail)
+    idx = tail & mask
+    sqe = ring.sqes_ptr + (idx * 64)
+
+    z = 0
+    jabtak z < 64:
+        poke8(sqe + z, 0)
+        z = z + 1
+
+    poke8(sqe + 0, IORING_OP_READ)
+    poke32(sqe + 4, fd)
+    poke64(sqe + 8, offset)
+    poke64(sqe + 16, buf_ptr)
+    poke32(sqe + 24, nbytes)
+    poke64(sqe + 32, user_data)
+
+    poke32(ring.sq_ring_ptr + ring.sq_off_array + (idx * 4), idx)
+    poke32(ring.sq_ring_ptr + ring.sq_off_tail, tail + 1)
+    give 1
+
+fn io_uring_prep_write(ring: IoUring, fd: int, buf_ptr: int, nbytes: int, offset: int, user_data: int): int:
+    mask = peek32(ring.sq_ring_ptr + ring.sq_off_ring_mask)
+    tail = peek32(ring.sq_ring_ptr + ring.sq_off_tail)
+    idx = tail & mask
+    sqe = ring.sqes_ptr + (idx * 64)
+
+    z = 0
+    jabtak z < 64:
+        poke8(sqe + z, 0)
+        z = z + 1
+
+    poke8(sqe + 0, IORING_OP_WRITE)
+    poke32(sqe + 4, fd)
+    poke64(sqe + 8, offset)
+    poke64(sqe + 16, buf_ptr)
+    poke32(sqe + 24, nbytes)
+    poke64(sqe + 32, user_data)
+
+    poke32(ring.sq_ring_ptr + ring.sq_off_array + (idx * 4), idx)
+    poke32(ring.sq_ring_ptr + ring.sq_off_tail, tail + 1)
+    give 1
+
+fn io_uring_submit(ring: IoUring): int:
+    head = peek32(ring.sq_ring_ptr + ring.sq_off_head)
+    tail = peek32(ring.sq_ring_ptr + ring.sq_off_tail)
+    to_submit = tail - head
+    agar to_submit <= 0:
+        give 0
+    give syscall(426, ring.ring_fd, to_submit, 0, 0, 0, 0)
+
+fn io_uring_submit_and_wait(ring: IoUring, wait_nr: int): int:
+    head = peek32(ring.sq_ring_ptr + ring.sq_off_head)
+    tail = peek32(ring.sq_ring_ptr + ring.sq_off_tail)
+    to_submit = tail - head
+    give syscall(426, ring.ring_fd, to_submit, wait_nr, IORING_ENTER_GETEVENTS, 0, 0)
+
+fn io_uring_peek_cqe(ring: IoUring): IoUringCqe:
+    head = peek32(ring.cq_ring_ptr + ring.cq_off_head)
+    tail = peek32(ring.cq_ring_ptr + ring.cq_off_tail)
+    agar head == tail:
+        give IoUringCqe(0, 0, -1) // No completion ready
+
+    mask = peek32(ring.cq_ring_ptr + ring.cq_off_ring_mask)
+    cqe_idx = head & mask
+    cqe_ptr = ring.cq_ring_ptr + ring.cq_off_cqes + (cqe_idx * 16)
+
+    ud = peek64(cqe_ptr + 0)
+    res = peeks32(cqe_ptr + 8)
+    flags = peek32(cqe_ptr + 12)
+
+    // Advance CQ head
+    poke32(ring.cq_ring_ptr + ring.cq_off_head, head + 1)
+    give IoUringCqe(ud, res, flags)
+
+fn io_uring_wait_cqe(ring: IoUring): IoUringCqe:
+    cqe = io_uring_peek_cqe(ring)
+    agar cqe.flags != -1:
+        give cqe
+    // Wait for at least 1 event
+    io_uring_submit_and_wait(ring, 1)
+    give io_uring_peek_cqe(ring)
+
+fn io_uring_destroy(ring: IoUring):
+    agar ring.ring_fd >= 0:
+        syscall(11, ring.sq_ring_ptr, ring.sq_ring_sz)
+        syscall(11, ring.sqes_ptr, ring.sqes_sz)
+        syscall(11, ring.cq_ring_ptr, ring.cq_ring_sz)
+        syscall(3, ring.ring_fd) // close(ring_fd)

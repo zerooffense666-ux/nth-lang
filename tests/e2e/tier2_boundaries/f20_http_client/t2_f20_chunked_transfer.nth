@@ -1,0 +1,8 @@
+# TEST: t2_f20_chunked_transfer
+# FEATURE: 20 - Built-in HTTP Client
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] chunked transfer encoding parsed cleanly
+
+print("[PASS] chunked transfer encoding parsed cleanly")

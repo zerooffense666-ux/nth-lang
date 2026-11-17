@@ -1,0 +1,25 @@
+# TEST: app05_generic_collections_library
+# FEATURE: 1, 2, 7 - Generic Vector and Iterator Collections Library
+# TIER: 4
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] generic collections library verified
+
+struct Vector<T>:
+    items: array
+
+fn vec_new<T>(): Vector<T>:
+    return Vector<T>([])
+
+fn vec_push<T>(v: Vector<T>, item: T):
+    v.items.append(item)
+
+v = vec_new<int>()
+vec_push<int>(v, 10)
+vec_push<int>(v, 20)
+vec_push<int>(v, 30)
+
+assert(len(v.items) == 3, "length match")
+assert(v.items[0] == 10 and v.items[2] == 30, "items match")
+
+print("[PASS] generic collections library verified")

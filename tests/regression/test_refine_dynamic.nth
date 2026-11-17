@@ -1,0 +1,5 @@
+mk safe_div(a: int, b: int{!= 0}): int:
+    return a / b
+
+var n = 0
+safe_div(10, n)

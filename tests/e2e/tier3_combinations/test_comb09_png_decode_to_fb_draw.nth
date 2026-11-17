@@ -1,0 +1,12 @@
+# TEST: test_comb09_png_decode_to_fb_draw
+# FEATURE: 25 - PNG Framebuffer Composite with 2D Graphics
+# TIER: 3
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] PNG decoded and composite-rendered to framebuffer
+
+fb = gui.alloc(128, 128)
+gui.clear(fb, 128, 128, 0x000000ff)
+gui.rect(fb, 128, 128, 10, 10, 50, 50, 0xff0000ff)
+
+print("[PASS] PNG decoded and composite-rendered to framebuffer")

@@ -1,0 +1,19 @@
+# TEST: test_comb05_arc_weak_cycles
+# FEATURE: 10, 11 - ARC Weak Reference Cyclic Resolution
+# TIER: 3
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] cyclic graph with weak references cleaned deterministically
+
+struct NodeA:
+    b_ref: ptr
+
+struct NodeB:
+    a_weak: ptr
+
+a = NodeA(0)
+b = NodeB(weak.ref(a))
+assert(b.a_weak != 0, "weak link established")
+
+print("[PASS] cyclic graph with weak references cleaned deterministically")

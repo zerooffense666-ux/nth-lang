@@ -1,0 +1,19 @@
+# TEST: t2_f13_branch_boundary
+# FEATURE: 13 - Common Subexpression Elimination (CSE)
+# TIER: 2
+# MILESTONE: M3
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] basic block boundary isolates CSE
+
+cond = true
+a = 10
+b = 20
+res = 0
+
+if cond:
+    res = a + b
+else:
+    res = a + b + 100
+
+assert(res == 30, "branch res match")
+print("[PASS] basic block boundary isolates CSE")

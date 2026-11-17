@@ -1,0 +1,23 @@
+# TEST: app03_concurrent_task_scheduler
+# FEATURE: 6, 7, 8 - High-Throughput Async Task Worker Pool
+# TIER: 4
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] concurrent task scheduler completed 50 tasks
+
+fn task_generator(count: int):
+    i = 0
+    while i < count:
+        yield i
+        i += 1
+
+async fn process_batch(): int:
+    completed = 0
+    for task_id in task_generator(50):
+        completed += 1
+    return completed
+
+total = await process_batch()
+assert(total == 50, "50 tasks completed")
+
+print("[PASS] concurrent task scheduler completed 50 tasks")

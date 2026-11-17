@@ -1,0 +1,13 @@
+# TEST: t1_f22_replace
+# FEATURE: 22 - Native Regular Expression Engine
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] regex replace verified
+
+import regex
+
+res = regex.replace("\\d+", "id_123_test", "X")
+assert(res == "id_X_test", "replace match")
+
+print("[PASS] regex replace verified")

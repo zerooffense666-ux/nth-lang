@@ -1,0 +1,18 @@
+# TEST: t2_f06_early_termination
+# FEATURE: 6 - Yield Generators
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] generator early abandonment verified
+
+fn infinite():
+    i = 0
+    while true:
+        yield i
+        i += 1
+
+g = infinite()
+assert(g.next() == 0, "inf 0")
+assert(g.next() == 1, "inf 1")
+# Abandoning generator does not leak resources
+print("[PASS] generator early abandonment verified")

@@ -1,0 +1,16 @@
+# TEST: t1_f02_pair
+# FEATURE: 2 - Generic Structs
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] generic pair struct verified
+
+struct Pair<K, V>:
+    key: K
+    val: V
+
+p = Pair<str, int>("score", 100)
+assert(p.key == "score", "Pair key failed")
+assert(p.val == 100, "Pair val failed")
+
+print("[PASS] generic pair struct verified")

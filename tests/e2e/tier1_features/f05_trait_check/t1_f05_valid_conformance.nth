@@ -1,0 +1,20 @@
+# TEST: t1_f05_valid_conformance
+# FEATURE: 5 - Trait Conformance Checking
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] valid trait conformance accepted by compiler
+
+trait Describable:
+    fn describe(): str
+
+struct Widget:
+    name: str
+
+impl Describable for Widget:
+    fn describe(): str:
+        return "A Widget"
+
+assert(Widget_describe() == "A Widget", "describe match")
+
+print("[PASS] valid trait conformance accepted by compiler")

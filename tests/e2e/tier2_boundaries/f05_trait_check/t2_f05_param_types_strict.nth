@@ -1,0 +1,22 @@
+# TEST: t2_f05_param_types_strict
+# FEATURE: 5 - Trait Conformance Checking
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] strict parameter type matching verified
+
+trait StrictParams:
+    fn run(flag: bool, count: int, text: str): int
+
+struct Runner:
+    id: int
+
+impl StrictParams for Runner:
+    fn run(flag: bool, count: int, text: str): int:
+        if flag:
+            return count
+        return 0
+
+assert(Runner_run(true, 42, "msg") == 42, "strict run match")
+
+print("[PASS] strict parameter type matching verified")

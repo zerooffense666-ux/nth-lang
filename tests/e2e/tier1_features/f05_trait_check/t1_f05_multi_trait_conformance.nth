@@ -1,0 +1,27 @@
+# TEST: t1_f05_multi_trait_conformance
+# FEATURE: 5 - Trait Conformance Checking
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] multi-trait conformance fully satisfied
+
+trait Trait1:
+    fn op1(): int
+
+trait Trait2:
+    fn op2(): int
+
+struct MultiSatisfier:
+    x: int
+
+impl Trait1 for MultiSatisfier:
+    fn op1(): int:
+        return 1
+
+impl Trait2 for MultiSatisfier:
+    fn op2(): int:
+        return 2
+
+assert(MultiSatisfier_op1() == 1 and MultiSatisfier_op2() == 2, "multi-trait match")
+
+print("[PASS] multi-trait conformance fully satisfied")

@@ -1,0 +1,21 @@
+# TEST: t2_f04_override_default
+# FEATURE: 4 - Trait Implementations
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] overriding default trait method verified
+
+trait Info:
+    fn msg(): str:
+        return "default"
+
+struct Custom:
+    name: str
+
+impl Info for Custom:
+    fn msg(): str:
+        return "customized"
+
+assert(Custom_msg() == "customized", "override match")
+
+print("[PASS] overriding default trait method verified")

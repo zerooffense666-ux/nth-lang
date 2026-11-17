@@ -1,0 +1,3 @@
+import "tests/regression/simple_c.h"
+val = abs(-42)
+dikhao(val)

@@ -1,0 +1,24 @@
+// =============================================================================
+// NTH SUPER PROCESS ENVIRONMENT TEST (getenv Parity with C & Python)
+// =============================================================================
+
+import "lib/env.nth"
+
+dikhao("=== NTH PURE LINUX KERNEL ENVIRONMENT TEST ===")
+
+// 1. Lookup standard environment variable
+path_val = env_get("PATH", "/usr/bin")
+dikhao("[1] Resolved $PATH length = ", len(path_val))
+assert(len(path_val) > 0, "PATH environment variable must exist")
+
+// 2. Check existence
+has_path = env_has("PATH")
+dikhao("[2] env_has('PATH') = ", has_path)
+assert(has_path == 1, "PATH must be present")
+
+// 3. Fallback for non-existent variable
+missing_val = env_get("NON_EXISTENT_VAR_xyz123", "default_value")
+dikhao("[3] Missing variable fallback = ", missing_val)
+assert(missing_val == "default_value", "Fallback must match")
+
+dikhao("\n[SUCCESS] NTH Zero-Libc Process Environment Engine 100% Verified!")

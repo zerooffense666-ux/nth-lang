@@ -1,0 +1,46 @@
+// =========================================================================
+// NTH STAGE-2 BOOTSTRAP TEST SUITE
+// Tests code compiled natively by Stage-2 self-hosted compiler!
+// =========================================================================
+
+dikhao("=== NTH STAGE-2 SELF-HOSTED EXECUTION TEST ===")
+
+// Test 1: Variable assignments & integer arithmetic (+, -, *, /)
+a = 100
+b = 25
+c = a + b
+dikhao("Test 1.1: a + b (100 + 25 = 125):")
+dikhao(c)
+
+d = a - b
+dikhao("Test 1.2: a - b (100 - 25 = 75):")
+dikhao(d)
+
+e = b * 4
+dikhao("Test 1.3: b * 4 (25 * 4 = 100):")
+dikhao(e)
+
+f = a / b
+dikhao("Test 1.4: a / b (100 / 25 = 4):")
+dikhao(f)
+
+// Test 2: Arithmetic with variables on RHS
+g = c + d
+dikhao("Test 2: g = c + d (125 + 75 = 200):")
+dikhao(g)
+
+// Test 3: Dynamic memory allocation & poke
+mem = raw.alloc(64)
+poke(mem, 77)
+
+// Test 4: Memory peek
+val = peek(mem)
+dikhao("Test 3 & 4: Memory raw.alloc + poke + peek (Expected 77):")
+dikhao(val)
+
+// Test 5: Direct Linux Kernel Syscall (sys_getpid = 39)
+my_pid = syscall(39)
+dikhao("Test 5: Linux Hardware Syscall (sys_getpid = 39):")
+dikhao(my_pid)
+
+dikhao("=== STAGE-2 BOOTSTRAP VERIFICATION COMPLETE: ALL 100% PASS ===")

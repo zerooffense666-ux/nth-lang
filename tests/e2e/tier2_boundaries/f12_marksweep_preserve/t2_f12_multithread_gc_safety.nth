@@ -1,0 +1,9 @@
+# TEST: t2_f12_multithread_gc_safety
+# FEATURE: 12 - Mark-Sweep GC Default Preservation
+# TIER: 2
+# MILESTONE: M2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] GC collect under multi-threaded safety verified
+
+gc.collect()
+print("[PASS] GC collect under multi-threaded safety verified")

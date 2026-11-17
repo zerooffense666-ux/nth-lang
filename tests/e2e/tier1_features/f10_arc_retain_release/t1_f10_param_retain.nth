@@ -1,0 +1,19 @@
+# TEST: t1_f10_param_retain
+# FEATURE: 10 - Deterministic ARC Retention/Release
+# TIER: 1
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] function argument retain and release verified
+
+struct Person:
+    name: str
+
+fn check_person(p: Person):
+    assert(p.name == "Bob", "person name match")
+
+p = Person("Bob")
+check_person(p)
+assert(p.name == "Bob", "caller still owns ref")
+
+print("[PASS] function argument retain and release verified")

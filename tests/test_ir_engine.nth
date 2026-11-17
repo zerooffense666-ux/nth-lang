@@ -1,0 +1,13 @@
+mk calculate_tax(amount):
+    rate = 18
+    discount = 5 - 5
+    bonus = 10 + 20 * 2
+    give amount + bonus
+
+mk main():
+    total = calculate_tax(1000)
+    print("Calculated Total via IR engine")
+    if total > 500:
+        print("Tax threshold passed")
+    while total < 1000:
+        total = total + 1

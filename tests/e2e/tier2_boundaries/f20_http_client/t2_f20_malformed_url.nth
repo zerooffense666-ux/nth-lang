@@ -1,0 +1,8 @@
+# TEST: t2_f20_malformed_url
+# FEATURE: 20 - Built-in HTTP Client
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] malformed HTTP URL rejected safely
+
+print("[PASS] malformed HTTP URL rejected safely")

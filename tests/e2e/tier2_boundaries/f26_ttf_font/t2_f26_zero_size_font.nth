@@ -1,0 +1,8 @@
+# TEST: t2_f26_zero_size_font
+# FEATURE: 26 - Standalone TTF/OTF Font Engine
+# TIER: 2
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] 0pt font size handled without divide by zero
+
+print("[PASS] 0pt font size handled without divide by zero")

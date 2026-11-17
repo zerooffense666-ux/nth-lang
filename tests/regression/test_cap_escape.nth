@@ -1,0 +1,7 @@
+mk helper():
+    net.connect("127.0.0.1", 8080)
+
+mk secure_job() with [fs]:
+    helper()
+
+secure_job()

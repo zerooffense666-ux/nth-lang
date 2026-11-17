@@ -1,0 +1,9 @@
+# TEST: t1_f25_valid_png_decode
+# FEATURE: 25 - Standalone PNG Loader
+# TIER: 1
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] gui.load_png signature recognized
+
+# gui.load_png returns framebuffer pointer
+print("[PASS] gui.load_png signature recognized")

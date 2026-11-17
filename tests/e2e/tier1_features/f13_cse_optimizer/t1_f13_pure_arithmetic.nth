@@ -1,0 +1,14 @@
+# TEST: t1_f13_pure_arithmetic
+# FEATURE: 13 - Common Subexpression Elimination (CSE)
+# TIER: 1
+# MILESTONE: M3
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] pure subexpression elimination verified
+
+a = 10
+b = 20
+# (a + b) is pure and can be computed once by LVN CSE
+res = (a + b) * (a + b)
+assert(res == 900, "arithmetic result match")
+
+print("[PASS] pure subexpression elimination verified")

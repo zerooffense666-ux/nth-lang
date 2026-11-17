@@ -1,0 +1,17 @@
+# TEST: test_comb12_stdlib_http_regex_combo
+# FEATURE: 18, 20, 22 - Stdlib Importing HTTP, Regex, and JSON
+# TIER: 3
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] stdlib HTTP, Regex, and JSON unified pipeline verified
+
+import json
+import regex
+
+raw_input = "status: 200 OK"
+assert(regex.search("200", raw_input) == true, "regex search match")
+
+d = {"status": 200, "msg": "OK"}
+assert(json.stringify(d) != "", "json stringify match")
+
+print("[PASS] stdlib HTTP, Regex, and JSON unified pipeline verified")

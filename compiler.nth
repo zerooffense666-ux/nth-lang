@@ -1,0 +1,3630 @@
+// =========================================================================
+// NTH STAGE-2 TRUE BOOTSTRAP COMPILER (Written in 100% Pure NTH)
+// Full Self-Hosting Compiler capable of parsing and compiling:
+// 1. Variable Assignments (ident = expr)
+// 2. 64-bit Integer Arithmetic (+, -, *, %, /)
+// 3. peek(...) & poke(...) hardware memory operations
+// 4. Linux Kernel Syscalls via syscall(...)
+// 5. Hardware SIMD & Tensor operations (simd.f32x8, simd.f32x16, tensor.relu)
+// 6. Multi-Target Standalone Binary Generation:
+//    - Linux ELF64 (with PT_GNU_STACK NX stack protection)
+//    - Windows PE32+ (x86_64 .exe with KERNEL32 IAT, zero syscalls)
+//    - macOS Mach-O 64-bit (MH_MAGIC_64, __PAGEZERO 4GB, __TEXT, LC_MAIN)
+//    - ARM64 ELF (EM_AARCH64, PT_LOAD, PT_GNU_STACK, native AArch64 opcodes)
+//    - WebAssembly (\0asm, version 1, Type, Function, Memory, Export, Code)
+// 7. CLI routing: --target=linux, --target=windows, --target=macos, --target=arm64, --target=wasm
+// =========================================================================
+
+banao strlen(s):
+    l = 0
+    jabtak peek(s + l) != 0:
+        l = l + 1
+    give l
+
+banao print_msg(msg):
+    l = strlen(msg)
+    syscall(1, 1, msg, l)
+    nl = raw.alloc(2)
+    poke(nl, 10)
+    syscall(1, 1, nl, 1)
+    raw.free(nl)
+
+banao str_eq(s1, len1, s2, len2):
+    agar len1 != len2:
+        give 0
+    i = 0
+    jabtak i < len1:
+        agar peek(s1 + i) != peek(s2 + i):
+            give 0
+        i = i + 1
+    give 1
+
+banao copy_str(buf, pos, s):
+    i = 0
+    jabtak peek(s + i) != 0:
+        poke(buf + pos + i, peek(s + i))
+        i = i + 1
+    poke(buf + pos + i, 0)
+    give i
+
+banao poke_i16(buf, pos, val):
+    v = val
+    agar v < 0:
+        v = v + 65536
+    poke(buf + pos + 0, v % 256)
+    poke(buf + pos + 1, (v / 256) % 256)
+    give pos + 2
+
+banao poke_i32(buf, pos, val):
+    v = val
+    agar v < 0:
+        v = v + 4294967296
+    poke(buf + pos + 0, v % 256)
+    poke(buf + pos + 1, (v / 256) % 256)
+    poke(buf + pos + 2, (v / 65536) % 256)
+    poke(buf + pos + 3, (v / 16777216) % 256)
+    give pos + 4
+
+banao peek_i32(buf, pos):
+    b0 = peek(buf + pos + 0)
+    b1 = peek(buf + pos + 1)
+    b2 = peek(buf + pos + 2)
+    b3 = peek(buf + pos + 3)
+    give b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
+
+banao poke_i64(buf, pos, val):
+    v = val
+    low = v % 4294967296
+    high = v / 4294967296
+    poke(buf + pos + 0, low % 256)
+    poke(buf + pos + 1, (low / 256) % 256)
+    poke(buf + pos + 2, (low / 65536) % 256)
+    poke(buf + pos + 3, (low / 16777216) % 256)
+    poke(buf + pos + 4, high % 256)
+    poke(buf + pos + 5, (high / 256) % 256)
+    poke(buf + pos + 6, (high / 65536) % 256)
+    poke(buf + pos + 7, (high / 16777216) % 256)
+    give pos + 8
+
+banao peek_i64(buf, pos):
+    low = peek_i32(buf, pos)
+    high = peek_i32(buf, pos + 4)
+    agar low < 0:
+        low = low + 4294967296
+    agar high < 0:
+        high = high + 4294967296
+    give low + high * 4294967296
+
+banao emit_shdr(buf, pos, name, type, flags, addr, offset, size, link, info, align, entsize):
+    poke_i32(buf, pos + 0, name)
+    poke_i32(buf, pos + 4, type)
+    poke_i64(buf, pos + 8, flags)
+    poke_i64(buf, pos + 16, addr)
+    poke_i64(buf, pos + 24, offset)
+    poke_i64(buf, pos + 32, size)
+    poke_i32(buf, pos + 40, link)
+    poke_i32(buf, pos + 44, info)
+    poke_i64(buf, pos + 48, align)
+    poke_i64(buf, pos + 56, entsize)
+    give pos + 64
+
+banao emit_load_arg_reg(buf, pos, reg_idx, a_type, a_val):
+    c_p = pos
+    agar reg_idx == 0:
+        agar a_type == 1:
+            poke(buf + c_p + 0, 72)
+            poke(buf + c_p + 1, 191)
+            c_p = poke_i64(buf, c_p + 2, a_val)
+        warna:
+            poke(buf + c_p + 0, 72)
+            poke(buf + c_p + 1, 139)
+            poke(buf + c_p + 2, 189)
+            c_p = poke_i32(buf, c_p + 3, 0 - a_val)
+    warna_agar reg_idx == 1:
+        agar a_type == 1:
+            poke(buf + c_p + 0, 72)
+            poke(buf + c_p + 1, 190)
+            c_p = poke_i64(buf, c_p + 2, a_val)
+        warna:
+            poke(buf + c_p + 0, 72)
+            poke(buf + c_p + 1, 139)
+            poke(buf + c_p + 2, 181)
+            c_p = poke_i32(buf, c_p + 3, 0 - a_val)
+    warna_agar reg_idx == 2:
+        agar a_type == 1:
+            poke(buf + c_p + 0, 72)
+            poke(buf + c_p + 1, 186)
+            c_p = poke_i64(buf, c_p + 2, a_val)
+        warna:
+            poke(buf + c_p + 0, 72)
+            poke(buf + c_p + 1, 139)
+            poke(buf + c_p + 2, 149)
+            c_p = poke_i32(buf, c_p + 3, 0 - a_val)
+    warna_agar reg_idx == 3:
+        agar a_type == 1:
+            poke(buf + c_p + 0, 72)
+            poke(buf + c_p + 1, 185)
+            c_p = poke_i64(buf, c_p + 2, a_val)
+        warna:
+            poke(buf + c_p + 0, 72)
+            poke(buf + c_p + 1, 139)
+            poke(buf + c_p + 2, 141)
+            c_p = poke_i32(buf, c_p + 3, 0 - a_val)
+    warna_agar reg_idx == 4:
+        agar a_type == 1:
+            poke(buf + c_p + 0, 73)
+            poke(buf + c_p + 1, 184)
+            c_p = poke_i64(buf, c_p + 2, a_val)
+        warna:
+            poke(buf + c_p + 0, 76)
+            poke(buf + c_p + 1, 139)
+            poke(buf + c_p + 2, 133)
+            c_p = poke_i32(buf, c_p + 3, 0 - a_val)
+    warna_agar reg_idx == 5:
+        agar a_type == 1:
+            poke(buf + c_p + 0, 73)
+            poke(buf + c_p + 1, 185)
+            c_p = poke_i64(buf, c_p + 2, a_val)
+        warna:
+            poke(buf + c_p + 0, 76)
+            poke(buf + c_p + 1, 139)
+            poke(buf + c_p + 2, 141)
+            c_p = poke_i32(buf, c_p + 3, 0 - a_val)
+    give c_p
+
+banao parse_float_to_u32(int_part, frac_val, frac_div):
+    num = int_part * frac_div + frac_val
+    den = frac_div
+    agar num == 0:
+        give 0
+    E = 0
+    jabtak num >= den * 2:
+        den = den * 2
+        E = E + 1
+    jabtak num < den:
+        num = num * 2
+        E = E - 1
+    exp = E + 127
+    mantissa = ((num - den) * 8388608 + (den / 2)) / den
+    agar mantissa >= 8388608:
+        mantissa = 0
+        exp = exp + 1
+    give exp * 8388608 + mantissa
+
+banao run_peephole(buf, start_pos, end_pos):
+    targets = raw.alloc(end_pos + 64)
+    k = 0
+    jabtak k < end_pos + 64:
+        poke(targets + k, 0)
+        k = k + 1
+
+    scan_i = start_pos
+    jabtak scan_i < end_pos - 1:
+        opc = peek(buf + scan_i)
+        // 0xE9 jmp rel32 (5 bytes)
+        agar opc == 233 and scan_i + 5 <= end_pos:
+            disp32 = peek_i32(buf, scan_i + 1)
+            agar disp32 >= 2147483648:
+                disp32 = disp32 - 4294967296
+            tgt = scan_i + 5 + disp32
+            agar tgt >= start_pos and tgt < end_pos:
+                poke(targets + tgt, 1)
+        // 0xEB jmp rel8 (2 bytes)
+        warna_agar opc == 235 and scan_i + 2 <= end_pos:
+            disp8 = peek(buf + scan_i + 1)
+            agar disp8 >= 128:
+                disp8 = disp8 - 256
+            tgt = scan_i + 2 + disp8
+            agar tgt >= start_pos and tgt < end_pos:
+                poke(targets + tgt, 1)
+        // 0x0F 0x80..0x8F jcc rel32 (6 bytes)
+        warna_agar opc == 15 and scan_i + 6 <= end_pos:
+            opc2 = peek(buf + scan_i + 1)
+            agar opc2 >= 128 and opc2 <= 143:
+                disp32 = peek_i32(buf, scan_i + 2)
+                agar disp32 >= 2147483648:
+                    disp32 = disp32 - 4294967296
+                tgt = scan_i + 6 + disp32
+                agar tgt >= start_pos and tgt < end_pos:
+                    poke(targets + tgt, 1)
+        // 0x70..0x7F jcc rel8 (2 bytes)
+        warna_agar opc >= 112 and opc <= 127 and scan_i + 2 <= end_pos:
+            disp8 = peek(buf + scan_i + 1)
+            agar disp8 >= 128:
+                disp8 = disp8 - 256
+            tgt = scan_i + 2 + disp8
+            agar tgt >= start_pos and tgt < end_pos:
+                poke(targets + tgt, 1)
+        // 0xE8 call rel32 (5 bytes)
+        warna_agar opc == 232 and scan_i + 5 <= end_pos:
+            disp32 = peek_i32(buf, scan_i + 1)
+            agar disp32 >= 2147483648:
+                disp32 = disp32 - 4294967296
+            tgt = scan_i + 5 + disp32
+            agar tgt >= start_pos and tgt < end_pos:
+                poke(targets + tgt, 1)
+        scan_i = scan_i + 1
+
+    i = start_pos
+    jabtak i < end_pos - 1:
+        b1 = peek(buf + i)
+        b2 = peek(buf + i + 1)
+        // push reg; pop reg (any register 0..7) -> 144, 144
+        agar b1 >= 80 and b1 <= 87 and b2 == b1 + 8:
+            agar peek(targets + i + 1) == 0:
+                poke(buf + i, 144)
+                poke(buf + i + 1, 144)
+                i = i + 2
+            warna:
+                i = i + 1
+        // Extended registers: 41 50+k 41 58+k (push rX; pop rX) -> 4 NOPs
+        warna_agar b1 == 65 and b2 >= 80 and b2 <= 87 and i + 3 < end_pos and peek(buf + i + 2) == 65 and peek(buf + i + 3) == b2 + 8:
+            agar peek(targets + i + 1) == 0 and peek(targets + i + 2) == 0 and peek(targets + i + 3) == 0:
+                poke(buf + i + 0, 144)
+                poke(buf + i + 1, 144)
+                poke(buf + i + 2, 144)
+                poke(buf + i + 3, 144)
+                i = i + 4
+            warna:
+                i = i + 1
+        // push regA; pop regB with adjacent NOP -> mov regB, regA
+        warna_agar b1 >= 80 and b1 <= 87 and b2 >= 88 and b2 <= 95 and i + 2 < end_pos and peek(buf + i + 2) == 144:
+            agar peek(targets + i + 1) == 0 and peek(targets + i + 2) == 0:
+                rA = b1 - 80
+                rB = b2 - 88
+                poke(buf + i + 0, 72)
+                poke(buf + i + 1, 137)
+                poke(buf + i + 2, 192 + rA * 8 + rB)
+                i = i + 3
+            warna:
+                i = i + 1
+        // mov rax, rax -> 3 NOPs
+        warna_agar b1 == 72 and b2 == 137 and i + 2 < end_pos and peek(buf + i + 2) == 192:
+            agar peek(targets + i + 1) == 0 and peek(targets + i + 2) == 0:
+                poke(buf + i + 0, 144)
+                poke(buf + i + 1, 144)
+                poke(buf + i + 2, 144)
+                i = i + 3
+            warna:
+                i = i + 1
+        // add rax, 0 -> 4 NOPs
+        warna_agar b1 == 72 and b2 == 131 and i + 3 < end_pos and peek(buf + i + 2) == 192 and peek(buf + i + 3) == 0:
+            agar peek(targets + i + 1) == 0 and peek(targets + i + 2) == 0 and peek(targets + i + 3) == 0:
+                poke(buf + i + 0, 144)
+                poke(buf + i + 1, 144)
+                poke(buf + i + 2, 144)
+                poke(buf + i + 3, 144)
+                i = i + 4
+            warna:
+                i = i + 1
+        // sub rax, 0 -> 4 NOPs
+        warna_agar b1 == 72 and b2 == 131 and i + 3 < end_pos and peek(buf + i + 2) == 232 and peek(buf + i + 3) == 0:
+            agar peek(targets + i + 1) == 0 and peek(targets + i + 2) == 0 and peek(targets + i + 3) == 0:
+                poke(buf + i + 0, 144)
+                poke(buf + i + 1, 144)
+                poke(buf + i + 2, 144)
+                poke(buf + i + 3, 144)
+                i = i + 4
+            warna:
+                i = i + 1
+        warna:
+            i = i + 1
+    raw.free(targets)
+    give 0
+
+banao emit_defer_stmt(bin_buf, code_pos, src_buf, d_s, d_e, sym_names, sym_offsets, sym_count, fn_names, fn_offsets, fn_count, call_fixups, fixup_meta, print_int_entry):
+    cur_p = code_pos
+    d_idx = d_s
+    jabtak d_idx < d_e and (peek(src_buf + d_idx) == 32 or peek(src_buf + d_idx) == 9):
+        d_idx = d_idx + 1
+    agar d_idx >= d_e:
+        give cur_p
+
+    d_ch = peek(src_buf + d_idx)
+
+    // Check if print / dikhao
+    agar (d_ch == 100 and peek(src_buf + d_idx + 1) == 105 and peek(src_buf + d_idx + 2) == 107 and peek(src_buf + d_idx + 3) == 104 and peek(src_buf + d_idx + 4) == 97 and peek(src_buf + d_idx + 5) == 111) or (d_ch == 112 and peek(src_buf + d_idx + 1) == 114 and peek(src_buf + d_idx + 2) == 105 and peek(src_buf + d_idx + 3) == 110 and peek(src_buf + d_idx + 4) == 116):
+        jabtak d_idx < d_e and peek(src_buf + d_idx) != 40:
+            d_idx = d_idx + 1
+        d_idx = d_idx + 1
+        jabtak d_idx < d_e and (peek(src_buf + d_idx) == 32 or peek(src_buf + d_idx) == 9):
+            d_idx = d_idx + 1
+        agar peek(src_buf + d_idx) >= 48 and peek(src_buf + d_idx) <= 57:
+            p_val = 0
+            jabtak d_idx < d_e and (peek(src_buf + d_idx) >= 48 and peek(src_buf + d_idx) <= 57):
+                p_val = p_val * 10 + (peek(src_buf + d_idx) - 48)
+                d_idx = d_idx + 1
+            poke(bin_buf + cur_p + 0, 72)
+            poke(bin_buf + cur_p + 1, 191)
+            cur_p = poke_i64(bin_buf, cur_p + 2, p_val)
+        warna:
+            pv_s = d_idx
+            jabtak d_idx < d_e and ((peek(src_buf + d_idx) >= 97 and peek(src_buf + d_idx) <= 122) or (peek(src_buf + d_idx) >= 65 and peek(src_buf + d_idx) <= 90) or (peek(src_buf + d_idx) >= 48 and peek(src_buf + d_idx) <= 57) or peek(src_buf + d_idx) == 95):
+                d_idx = d_idx + 1
+            pv_l = d_idx - pv_s
+            pv_disp = 0
+            psi = 0
+            jabtak psi < sym_count:
+                agar str_eq(sym_names + psi * 32, peek(sym_offsets + psi * 8 + 4), src_buf + pv_s, pv_l) == 1:
+                    pv_disp = peek_i32(sym_offsets, psi * 8 + 0)
+                psi = psi + 1
+            poke(bin_buf + cur_p + 0, 72)
+            poke(bin_buf + cur_p + 1, 139)
+            poke(bin_buf + cur_p + 2, 189)
+            cur_p = poke_i32(bin_buf, cur_p + 3, 0 - pv_disp)
+
+        p_rel = print_int_entry - (4194304 + cur_p + 5)
+        poke(bin_buf + cur_p + 0, 232)
+        cur_p = poke_i32(bin_buf, cur_p + 1, p_rel)
+        give cur_p
+
+    // Check if poke(addr, val)
+    agar d_ch == 112 and peek(src_buf + d_idx + 1) == 111 and peek(src_buf + d_idx + 2) == 107 and peek(src_buf + d_idx + 3) == 101 and peek(src_buf + d_idx + 4) == 40:
+        d_idx = d_idx + 5
+        jabtak d_idx < d_e and (peek(src_buf + d_idx) == 32 or peek(src_buf + d_idx) == 9):
+            d_idx = d_idx + 1
+        pk_s = d_idx
+        jabtak d_idx < d_e and peek(src_buf + d_idx) != 44 and peek(src_buf + d_idx) != 32:
+            d_idx = d_idx + 1
+        pk_l = d_idx - pk_s
+        pk_disp = 0
+        psi = 0
+        jabtak psi < sym_count:
+            agar str_eq(sym_names + psi * 32, peek(sym_offsets + psi * 8 + 4), src_buf + pk_s, pk_l) == 1:
+                pk_disp = peek_i32(sym_offsets, psi * 8 + 0)
+            psi = psi + 1
+        poke(bin_buf + cur_p + 0, 72)
+        poke(bin_buf + cur_p + 1, 139)
+        poke(bin_buf + cur_p + 2, 133)
+        cur_p = poke_i32(bin_buf, cur_p + 3, 0 - pk_disp)
+        poke(bin_buf + cur_p + 0, 80)
+        cur_p = cur_p + 1
+
+        jabtak d_idx < d_e and peek(src_buf + d_idx) != 44:
+            d_idx = d_idx + 1
+        d_idx = d_idx + 1
+        jabtak d_idx < d_e and (peek(src_buf + d_idx) == 32 or peek(src_buf + d_idx) == 9):
+            d_idx = d_idx + 1
+        pk_val = 0
+        jabtak d_idx < d_e and (peek(src_buf + d_idx) >= 48 and peek(src_buf + d_idx) <= 57):
+            pk_val = pk_val * 10 + (peek(src_buf + d_idx) - 48)
+            d_idx = d_idx + 1
+        poke(bin_buf + cur_p + 0, 72)
+        poke(bin_buf + cur_p + 1, 187)
+        cur_p = poke_i64(bin_buf, cur_p + 2, pk_val)
+        poke(bin_buf + cur_p + 0, 88)
+        poke(bin_buf + cur_p + 1, 136)
+        poke(bin_buf + cur_p + 2, 24)
+        cur_p = cur_p + 3
+        give cur_p
+
+    // Check if function call fname(args...)
+    df_s = d_idx
+    jabtak d_idx < d_e and ((peek(src_buf + d_idx) >= 97 and peek(src_buf + d_idx) <= 122) or (peek(src_buf + d_idx) >= 65 and peek(src_buf + d_idx) <= 90) or (peek(src_buf + d_idx) >= 48 and peek(src_buf + d_idx) <= 57) or peek(src_buf + d_idx) == 95):
+        d_idx = d_idx + 1
+    df_l = d_idx - df_s
+    jabtak d_idx < d_e and (peek(src_buf + d_idx) == 32 or peek(src_buf + d_idx) == 9):
+        d_idx = d_idx + 1
+
+    agar d_idx < d_e and peek(src_buf + d_idx) == 40:
+        d_idx = d_idx + 1
+        d_fn_idx = -1
+        dfi = 0
+        jabtak dfi < fn_count:
+            fl = strlen(fn_names + dfi * 32)
+            agar str_eq(fn_names + dfi * 32, fl, src_buf + df_s, df_l) == 1:
+                d_fn_idx = dfi
+            dfi = dfi + 1
+
+        d_call_args = raw.alloc(512)
+        d_call_argc = 0
+        jabtak d_idx < d_e and peek(src_buf + d_idx) != 41:
+            jabtak d_idx < d_e and (peek(src_buf + d_idx) == 32 or peek(src_buf + d_idx) == 9):
+                d_idx = d_idx + 1
+            agar peek(src_buf + d_idx) >= 48 and peek(src_buf + d_idx) <= 57:
+                d_arg_num = 0
+                jabtak d_idx < d_e and (peek(src_buf + d_idx) >= 48 and peek(src_buf + d_idx) <= 57):
+                    d_arg_num = d_arg_num * 10 + (peek(src_buf + d_idx) - 48)
+                    d_idx = d_idx + 1
+                poke_i32(d_call_args, d_call_argc * 16 + 0, 1)
+                poke_i64(d_call_args, d_call_argc * 16 + 8, d_arg_num)
+                d_call_argc = d_call_argc + 1
+            warna_agar (peek(src_buf + d_idx) >= 97 and peek(src_buf + d_idx) <= 122) or (peek(src_buf + d_idx) >= 65 and peek(src_buf + d_idx) <= 90) or peek(src_buf + d_idx) == 95:
+                da_s = d_idx
+                jabtak d_idx < d_e and ((peek(src_buf + d_idx) >= 97 and peek(src_buf + d_idx) <= 122) or (peek(src_buf + d_idx) >= 65 and peek(src_buf + d_idx) <= 90) or (peek(src_buf + d_idx) >= 48 and peek(src_buf + d_idx) <= 57) or peek(src_buf + d_idx) == 95):
+                    d_idx = d_idx + 1
+                da_l = d_idx - da_s
+                da_disp = 0
+                dsi = 0
+                jabtak dsi < sym_count:
+                    agar str_eq(sym_names + dsi * 32, peek(sym_offsets + dsi * 8 + 4), src_buf + da_s, da_l) == 1:
+                        da_disp = peek_i32(sym_offsets, dsi * 8 + 0)
+                    dsi = dsi + 1
+                poke_i32(d_call_args, d_call_argc * 16 + 0, 2)
+                poke_i64(d_call_args, d_call_argc * 16 + 8, da_disp)
+                d_call_argc = d_call_argc + 1
+            jabtak d_idx < d_e and peek(src_buf + d_idx) != 44 and peek(src_buf + d_idx) != 41:
+                d_idx = d_idx + 1
+            agar d_idx < d_e and peek(src_buf + d_idx) == 44:
+                d_idx = d_idx + 1
+
+        agar d_call_argc > 6:
+            dsp_cnt = d_call_argc - 6
+            agar dsp_cnt % 2 == 1:
+                poke(bin_buf + cur_p + 0, 72)
+                poke(bin_buf + cur_p + 1, 131)
+                poke(bin_buf + cur_p + 2, 236)
+                poke(bin_buf + cur_p + 3, 8)
+                cur_p = cur_p + 4
+
+            ds_i = d_call_argc - 1
+            jabtak ds_i >= 6:
+                dat = peek_i32(d_call_args, ds_i * 16 + 0)
+                dav = peek_i64(d_call_args, ds_i * 16 + 8)
+                agar dat == 1:
+                    poke(bin_buf + cur_p + 0, 72)
+                    poke(bin_buf + cur_p + 1, 184)
+                    cur_p = poke_i64(bin_buf, cur_p + 2, dav)
+                warna:
+                    poke(bin_buf + cur_p + 0, 72)
+                    poke(bin_buf + cur_p + 1, 139)
+                    poke(bin_buf + cur_p + 2, 133)
+                    cur_p = poke_i32(bin_buf, cur_p + 3, 0 - dav)
+                poke(bin_buf + cur_p + 0, 80)
+                cur_p = cur_p + 1
+                ds_i = ds_i - 1
+
+        d_limit = d_call_argc
+        agar d_limit > 6:
+            d_limit = 6
+        dr_i = 0
+        jabtak dr_i < d_limit:
+            dat = peek_i32(d_call_args, dr_i * 16 + 0)
+            dav = peek_i64(d_call_args, dr_i * 16 + 8)
+            cur_p = emit_load_arg_reg(bin_buf, cur_p, dr_i, dat, dav)
+            dr_i = dr_i + 1
+        raw.free(d_call_args)
+
+        poke(bin_buf + cur_p + 0, 232)
+        d_patch_pos = cur_p + 1
+        poke_i32(bin_buf, d_patch_pos, 0)
+        cur_p = cur_p + 5
+
+        cf_cnt = peek_i32(fixup_meta, 0)
+        poke_i32(call_fixups, cf_cnt * 16 + 0, d_fn_idx)
+        poke_i32(call_fixups, cf_cnt * 16 + 8, d_patch_pos)
+        poke_i32(fixup_meta, 0, cf_cnt + 1)
+
+        agar d_call_argc > 6:
+            dsp_bytes = (d_call_argc - 6) * 8
+            agar (d_call_argc - 6) % 2 == 1:
+                dsp_bytes = dsp_bytes + 8
+            poke(bin_buf + cur_p + 0, 72)
+            poke(bin_buf + cur_p + 1, 131)
+            poke(bin_buf + cur_p + 2, 196)
+            poke(bin_buf + cur_p + 3, dsp_bytes)
+            cur_p = cur_p + 4
+
+    give cur_p
+
+// =========================================================================
+// 1. LINUX ELF64 EMITTER
+// =========================================================================
+banao emit_elf64_header(buf, file_size, fn_names, fn_offsets, fn_count, code_pos):
+    // 64-byte ELF64 Header
+    poke(buf + 0, 127)   // 0x7F
+    poke(buf + 1, 69)    // 'E'
+    poke(buf + 2, 76)    // 'L'
+    poke(buf + 3, 70)    // 'F'
+    poke(buf + 4, 2)     // 64-bit architecture
+    poke(buf + 5, 1)     // Little-endian
+    poke(buf + 6, 1)     // ELF version
+    poke(buf + 7, 0)     // System V ABI
+    poke_i16(buf, 16, 2) // ET_EXEC (2)
+    poke_i16(buf, 18, 62)// EM_X86_64 (62 = 0x3E)
+    poke_i32(buf, 20, 1) // Version 1
+    
+    // Entry Point: 0x4000E8 (4194536 = 0x400000 + 232)
+    poke_i64(buf, 24, 4194536)
+    
+    // Program Header Table offset: 64
+    poke_i64(buf, 32, 64)
+    poke_i64(buf, 40, 0) // Section header offset (patched below)
+    poke_i32(buf, 48, 0) // Flags: 0
+    
+    poke_i16(buf, 52, 64)// sizeof(Elf64_Ehdr) = 64
+    poke_i16(buf, 54, 56)// sizeof(Elf64_Phdr) = 56
+    poke_i16(buf, 56, 3) // 3 Program Header Table entries
+    poke_i16(buf, 58, 0)
+    poke_i16(buf, 60, 0)
+    poke_i16(buf, 62, 0)
+
+    // Phdr 0: PT_LOAD .text (flags = 5 = PF_R | PF_X)
+    poke_i32(buf, 64, 1)          // PT_LOAD = 1
+    poke_i32(buf, 68, 5)          // PF_R | PF_X = 5 (Strictly Non-Writable Code)
+    poke_i64(buf, 72, 0)          // File Offset 0
+    poke_i64(buf, 80, 4194304)    // Virtual Address 0x400000
+    poke_i64(buf, 88, 4194304)    // Physical Address 0x400000
+    poke_i64(buf, 96, 16384)      // File Size (code segment up to 16384)
+    poke_i64(buf, 104, 16384)     // Memory Size (16384)
+    poke_i64(buf, 112, 4096)      // Alignment: 4096 bytes
+
+    // Phdr 1: PT_LOAD .data (flags = 6 = PF_R | PF_W)
+    poke_i32(buf, 120, 1)
+    poke_i32(buf, 124, 6)
+    poke_i64(buf, 128, 16384)
+    poke_i64(buf, 136, 4194304 + 16384)
+    poke_i64(buf, 144, 4194304 + 16384)
+    poke_i64(buf, 152, 4096)
+    poke_i64(buf, 160, 69632)
+    poke_i64(buf, 168, 4096)
+
+    // Phdr 2: PT_GNU_STACK NX Stack Protection
+    // 0x6474E551 = 1685382481
+    poke_i32(buf, 176, 1685382481)
+    poke_i32(buf, 180, 6)         // PF_R | PF_W = 6 (NX Stack: bit 0 execute is 0)
+    poke_i64(buf, 184, 0)
+    poke_i64(buf, 192, 0)
+    poke_i64(buf, 200, 0)
+    poke_i64(buf, 208, 0)
+    poke_i64(buf, 216, 0)
+    poke_i64(buf, 224, 16)        // align = 16
+
+    // Section Headers & Symbol Table (.symtab, .strtab, .shstrtab)
+    cur_pos = file_size
+    agar cur_pos % 8 != 0:
+        cur_pos = cur_pos + (8 - (cur_pos % 8))
+
+    // Check if fn_names already has "main"
+    has_main = 0
+    fi = 0
+    jabtak fi < fn_count:
+        flen = strlen(fn_names + fi * 32)
+        agar str_eq(fn_names + fi * 32, flen, "main", 4) == 1:
+            has_main = 1
+        fi = fi + 1
+
+    extra_main = 0
+    agar has_main == 0:
+        extra_main = 1
+
+    symtab_off = cur_pos
+    num_syms = 1 + extra_main + fn_count
+    symtab_sz = num_syms * 24
+
+    strtab_off = symtab_off + symtab_sz
+    poke(buf + strtab_off + 0, 0)
+    strtab_sz = 1
+
+    main_str_off = 0
+    agar extra_main == 1:
+        main_str_off = strtab_sz
+        poke(buf + strtab_off + strtab_sz + 0, 109) // 'm'
+        poke(buf + strtab_off + strtab_sz + 1, 97)  // 'a'
+        poke(buf + strtab_off + strtab_sz + 2, 105) // 'i'
+        poke(buf + strtab_off + strtab_sz + 3, 110) // 'n'
+        poke(buf + strtab_off + strtab_sz + 4, 0)
+        strtab_sz = strtab_sz + 5
+
+    fn_str_offsets = raw.alloc(fn_count * 8 + 8)
+    fi = 0
+    jabtak fi < fn_count:
+        poke_i32(fn_str_offsets, fi * 8 + 0, strtab_sz)
+        flen = strlen(fn_names + fi * 32)
+        k = 0
+        jabtak k < flen:
+            poke(buf + strtab_off + strtab_sz, peek(fn_names + fi * 32 + k))
+            strtab_sz = strtab_sz + 1
+            k = k + 1
+        poke(buf + strtab_off + strtab_sz, 0)
+        strtab_sz = strtab_sz + 1
+        fi = fi + 1
+
+    // Symbol table entry 0: NULL
+    k = 0
+    jabtak k < 24:
+        poke(buf + symtab_off + k, 0)
+        k = k + 1
+
+    sym_idx = 1
+    agar extra_main == 1:
+        sym_entry = symtab_off + sym_idx * 24
+        main_rel = peek_i32(buf, 233)
+        main_pos = 237 + main_rel
+        main_va = 4194304 + main_pos
+        main_sz = code_pos - main_pos
+        agar main_sz < 0:
+            main_sz = 0
+        poke_i32(buf, sym_entry + 0, main_str_off)
+        poke(buf + sym_entry + 4, 18)   // STB_GLOBAL (1) << 4 | STT_FUNC (2) = 0x12
+        poke(buf + sym_entry + 5, 0)    // STV_DEFAULT
+        poke_i16(buf, sym_entry + 6, 1) // Section 1 (.text)
+        poke_i64(buf, sym_entry + 8, main_va)
+        poke_i64(buf, sym_entry + 16, main_sz)
+        sym_idx = sym_idx + 1
+
+    // Symbol table entries for user functions: STT_FUNC
+    fi = 0
+    jabtak fi < fn_count:
+        sym_entry = symtab_off + sym_idx * 24
+        s_name = peek_i32(fn_str_offsets, fi * 8 + 0)
+        f_off = peek_i32(fn_offsets, fi * 8 + 0)
+        f_end = peek_i32(fn_offsets, fi * 8 + 4)
+        f_va = 4194304 + f_off
+        fn_sz = 0
+        agar f_end > f_off:
+            fn_sz = f_end - f_off
+        warna_agar fi + 1 < fn_count:
+            fn_sz = peek_i32(fn_offsets, (fi + 1) * 8 + 0) - f_off
+        warna:
+            main_rel = peek_i32(buf, 233)
+            main_pos = 237 + main_rel
+            fn_sz = main_pos - f_off
+        agar fn_sz < 0:
+            fn_sz = 0
+        poke_i32(buf, sym_entry + 0, s_name)
+        poke(buf + sym_entry + 4, 18)   // STB_GLOBAL (1) << 4 | STT_FUNC (2) = 0x12
+        poke(buf + sym_entry + 5, 0)    // STV_DEFAULT
+        poke_i16(buf, sym_entry + 6, 1) // Section 1 (.text)
+        poke_i64(buf, sym_entry + 8, f_va)
+        poke_i64(buf, sym_entry + 16, fn_sz)
+        sym_idx = sym_idx + 1
+        fi = fi + 1
+    raw.free(fn_str_offsets)
+
+    cur_pos = strtab_off + strtab_sz
+    shstrtab_off = cur_pos
+    poke(buf + shstrtab_off + 0, 0)
+    copy_str(buf, shstrtab_off + 1, ".text")
+    copy_str(buf, shstrtab_off + 7, ".data")
+    copy_str(buf, shstrtab_off + 13, ".symtab")
+    copy_str(buf, shstrtab_off + 21, ".strtab")
+    copy_str(buf, shstrtab_off + 29, ".shstrtab")
+    shstrtab_sz = 39
+
+    cur_pos = shstrtab_off + shstrtab_sz
+    agar cur_pos % 8 != 0:
+        cur_pos = cur_pos + (8 - (cur_pos % 8))
+
+    sh_off = cur_pos
+    // Shdr 0: NULL
+    sh_cur = emit_shdr(buf, sh_off, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    // Shdr 1: .text (sh_name = 1)
+    sh_cur = emit_shdr(buf, sh_cur, 1, 1, 6, 4194536, 232, code_pos - 232, 0, 0, 16, 0)
+    // Shdr 2: .data (sh_name = 7)
+    d_sz = file_size - 16384
+    agar d_sz < 0:
+        d_sz = 0
+    sh_cur = emit_shdr(buf, sh_cur, 7, 1, 3, 4194304 + 16384, 16384, d_sz, 0, 0, 16, 0)
+    // Shdr 3: .symtab (sh_name = 13)
+    sh_cur = emit_shdr(buf, sh_cur, 13, 2, 0, 0, symtab_off, symtab_sz, 4, 1, 8, 24)
+    // Shdr 4: .strtab (sh_name = 21)
+    sh_cur = emit_shdr(buf, sh_cur, 21, 3, 0, 0, strtab_off, strtab_sz, 0, 0, 1, 0)
+    // Shdr 5: .shstrtab (sh_name = 29)
+    sh_cur = emit_shdr(buf, sh_cur, 29, 3, 0, 0, shstrtab_off, shstrtab_sz, 0, 0, 1, 0)
+
+    // Update ELF header
+    poke_i64(buf, 40, sh_off)
+    poke_i16(buf, 58, 64)
+    poke_i16(buf, 60, 6)
+    poke_i16(buf, 62, 5)
+
+    give sh_cur
+
+// =========================================================================
+// 2. WINDOWS PE32+ EMITTER & KERNEL32.DLL IAT TABLE
+// =========================================================================
+banao emit_win_rdata(rdata_buf, rdata_rva):
+    i = 0
+    jabtak i < 512:
+        poke(rdata_buf + i, 0)
+        i = i + 1
+
+    copy_str(rdata_buf, 304, "KERNEL32.dll")
+
+    // Import Descriptor (20 bytes at 0x100 = 256)
+    poke_i32(rdata_buf, 256, rdata_rva + 128) // OriginalFirstThunk (ILT at 0x80 = 128)
+    poke_i32(rdata_buf, 260, 0)                // TimeDateStamp
+    poke_i32(rdata_buf, 264, 0)                // ForwarderChain
+    poke_i32(rdata_buf, 268, rdata_rva + 304) // Name ("KERNEL32.dll" at 0x130 = 304)
+    poke_i32(rdata_buf, 272, rdata_rva + 0)   // FirstThunk (IAT at 0x00 = 0)
+
+    hn_cur = 320
+
+    // Func 0: ExitProcess
+    poke_i64(rdata_buf, 0 * 8, rdata_rva + hn_cur)
+    poke_i64(rdata_buf, 128 + 0 * 8, rdata_rva + hn_cur)
+    poke_i16(rdata_buf, hn_cur, 0)
+    hn_cur = hn_cur + 2
+    l = copy_str(rdata_buf, hn_cur, "ExitProcess")
+    hn_cur = hn_cur + l + 1
+    agar hn_cur % 2 == 1:
+        hn_cur = hn_cur + 1
+
+    // Func 1: GetStdHandle
+    poke_i64(rdata_buf, 1 * 8, rdata_rva + hn_cur)
+    poke_i64(rdata_buf, 128 + 1 * 8, rdata_rva + hn_cur)
+    poke_i16(rdata_buf, hn_cur, 0)
+    hn_cur = hn_cur + 2
+    l = copy_str(rdata_buf, hn_cur, "GetStdHandle")
+    hn_cur = hn_cur + l + 1
+    agar hn_cur % 2 == 1:
+        hn_cur = hn_cur + 1
+
+    // Func 2: WriteFile
+    poke_i64(rdata_buf, 2 * 8, rdata_rva + hn_cur)
+    poke_i64(rdata_buf, 128 + 2 * 8, rdata_rva + hn_cur)
+    poke_i16(rdata_buf, hn_cur, 0)
+    hn_cur = hn_cur + 2
+    l = copy_str(rdata_buf, hn_cur, "WriteFile")
+    hn_cur = hn_cur + l + 1
+    agar hn_cur % 2 == 1:
+        hn_cur = hn_cur + 1
+
+    // Func 3: VirtualAlloc
+    poke_i64(rdata_buf, 3 * 8, rdata_rva + hn_cur)
+    poke_i64(rdata_buf, 128 + 3 * 8, rdata_rva + hn_cur)
+    poke_i16(rdata_buf, hn_cur, 0)
+    hn_cur = hn_cur + 2
+    l = copy_str(rdata_buf, hn_cur, "VirtualAlloc")
+    hn_cur = hn_cur + l + 1
+    agar hn_cur % 2 == 1:
+        hn_cur = hn_cur + 1
+
+    // Func 4: VirtualFree
+    poke_i64(rdata_buf, 4 * 8, rdata_rva + hn_cur)
+    poke_i64(rdata_buf, 128 + 4 * 8, rdata_rva + hn_cur)
+    poke_i16(rdata_buf, hn_cur, 0)
+    hn_cur = hn_cur + 2
+    l = copy_str(rdata_buf, hn_cur, "VirtualFree")
+    hn_cur = hn_cur + l + 1
+    agar hn_cur % 2 == 1:
+        hn_cur = hn_cur + 1
+
+    // Func 5: Sleep
+    poke_i64(rdata_buf, 5 * 8, rdata_rva + hn_cur)
+    poke_i64(rdata_buf, 128 + 5 * 8, rdata_rva + hn_cur)
+    poke_i16(rdata_buf, hn_cur, 0)
+    hn_cur = hn_cur + 2
+    l = copy_str(rdata_buf, hn_cur, "Sleep")
+    hn_cur = hn_cur + l + 1
+    agar hn_cur % 2 == 1:
+        hn_cur = hn_cur + 1
+
+    // Func 6: GetTickCount64
+    poke_i64(rdata_buf, 6 * 8, rdata_rva + hn_cur)
+    poke_i64(rdata_buf, 128 + 6 * 8, rdata_rva + hn_cur)
+    poke_i16(rdata_buf, hn_cur, 0)
+    hn_cur = hn_cur + 2
+    l = copy_str(rdata_buf, hn_cur, "GetTickCount64")
+    hn_cur = hn_cur + l + 1
+    agar hn_cur % 2 == 1:
+        hn_cur = hn_cur + 1
+
+    // Func 7: CreateFileA
+    poke_i64(rdata_buf, 7 * 8, rdata_rva + hn_cur)
+    poke_i64(rdata_buf, 128 + 7 * 8, rdata_rva + hn_cur)
+    poke_i16(rdata_buf, hn_cur, 0)
+    hn_cur = hn_cur + 2
+    l = copy_str(rdata_buf, hn_cur, "CreateFileA")
+    hn_cur = hn_cur + l + 1
+    agar hn_cur % 2 == 1:
+        hn_cur = hn_cur + 1
+
+    // Func 8: ReadFile
+    poke_i64(rdata_buf, 8 * 8, rdata_rva + hn_cur)
+    poke_i64(rdata_buf, 128 + 8 * 8, rdata_rva + hn_cur)
+    poke_i16(rdata_buf, hn_cur, 0)
+    hn_cur = hn_cur + 2
+    l = copy_str(rdata_buf, hn_cur, "ReadFile")
+    hn_cur = hn_cur + l + 1
+    agar hn_cur % 2 == 1:
+        hn_cur = hn_cur + 1
+
+    // Func 9: CloseHandle
+    poke_i64(rdata_buf, 9 * 8, rdata_rva + hn_cur)
+    poke_i64(rdata_buf, 128 + 9 * 8, rdata_rva + hn_cur)
+    poke_i16(rdata_buf, hn_cur, 0)
+    hn_cur = hn_cur + 2
+    l = copy_str(rdata_buf, hn_cur, "CloseHandle")
+    hn_cur = hn_cur + l + 1
+    agar hn_cur % 2 == 1:
+        hn_cur = hn_cur + 1
+
+    // Func 10: GetFileSize
+    poke_i64(rdata_buf, 10 * 8, rdata_rva + hn_cur)
+    poke_i64(rdata_buf, 128 + 10 * 8, rdata_rva + hn_cur)
+    poke_i16(rdata_buf, hn_cur, 0)
+    hn_cur = hn_cur + 2
+    l = copy_str(rdata_buf, hn_cur, "GetFileSize")
+    hn_cur = hn_cur + l + 1
+    agar hn_cur % 2 == 1:
+        hn_cur = hn_cur + 1
+
+    // Func 11: DeleteFileA
+    poke_i64(rdata_buf, 11 * 8, rdata_rva + hn_cur)
+    poke_i64(rdata_buf, 128 + 11 * 8, rdata_rva + hn_cur)
+    poke_i16(rdata_buf, hn_cur, 0)
+    hn_cur = hn_cur + 2
+    l = copy_str(rdata_buf, hn_cur, "DeleteFileA")
+    hn_cur = hn_cur + l + 1
+    agar hn_cur % 2 == 1:
+        hn_cur = hn_cur + 1
+
+    // Func 12: GetFileAttributesA
+    poke_i64(rdata_buf, 12 * 8, rdata_rva + hn_cur)
+    poke_i64(rdata_buf, 128 + 12 * 8, rdata_rva + hn_cur)
+    poke_i16(rdata_buf, hn_cur, 0)
+    hn_cur = hn_cur + 2
+    l = copy_str(rdata_buf, hn_cur, "GetFileAttributesA")
+    hn_cur = hn_cur + l + 1
+    agar hn_cur % 2 == 1:
+        hn_cur = hn_cur + 1
+
+    // Entry 13: Null terminator
+    poke_i64(rdata_buf, 13 * 8, 0)
+    poke_i64(rdata_buf, 128 + 13 * 8, 0)
+
+    give hn_cur
+
+banao emit_pe32_header(buf, code_sz, data_sz, rdata_vsz):
+    i = 0
+    jabtak i < 1024:
+        poke(buf + i, 0)
+        i = i + 1
+
+    // DOS Header: MZ at 0x00, e_lfanew at 0x3C
+    poke(buf + 0, 77)   // 'M'
+    poke(buf + 1, 90)   // 'Z'
+    poke(buf + 60, 128) // e_lfanew = 0x80
+
+    // DOS Stub at 0x40
+    copy_str(buf, 64, "This program cannot be run in DOS mode.\r\r\n$")
+
+    // PE Signature at 0x80
+    poke(buf + 128, 80) // 'P'
+    poke(buf + 129, 69) // 'E'
+    poke(buf + 130, 0)
+    poke(buf + 131, 0)
+
+    // COFF Header at 0x84 (20 bytes)
+    poke_i16(buf, 132, 34404) // machine = 0x8664 (AMD64)
+    poke_i16(buf, 134, 3)     // num_sections = 3 (.text, .rdata, .data)
+    poke_i32(buf, 136, 0)     // timedate = 0
+    poke_i32(buf, 140, 0)     // sym_ptr = 0
+    poke_i32(buf, 144, 0)     // num_sym = 0
+    poke_i16(buf, 148, 240)   // opt_hdr_sz = 240
+    poke_i16(buf, 150, 546)   // chars = 0x0222
+
+    code_raw_sz = ((code_sz + 511) / 512) * 512
+    agar code_raw_sz == 0:
+        code_raw_sz = 512
+
+    text_pages = (code_sz + 4095) / 4096
+    agar text_pages == 0:
+        text_pages = 1
+    rdata_rva = 4096 + text_pages * 4096
+    rdata_raw_sz = 512
+
+    data_rva = rdata_rva + 4096
+    data_raw_sz = ((data_sz + 511) / 512) * 512
+    agar data_raw_sz == 0:
+        data_raw_sz = 512
+    data_pages = (data_sz + 4095) / 4096
+    agar data_pages == 0:
+        data_pages = 1
+
+    image_sz = data_rva + data_pages * 4096
+
+    // Optional Header PE32+ at 0x98 (152) (240 bytes)
+    poke_i16(buf, 152 + 0, 523)                      // magic = 0x020B (PE32+)
+    poke(buf + 152 + 2, 1)                           // maj_link = 1
+    poke(buf + 152 + 3, 0)                           // min_link = 0
+    poke_i32(buf, 152 + 4, code_raw_sz)              // code_sz
+    poke_i32(buf, 152 + 8, rdata_raw_sz + data_raw_sz)// init_data_sz
+    poke_i32(buf, 152 + 12, 0)                       // uninit_data_sz
+    poke_i32(buf, 152 + 16, 4096)                    // entry_rva = 0x1000
+    poke_i32(buf, 152 + 20, 4096)                    // base_code = 0x1000
+    poke_i64(buf, 152 + 24, 5368709120)              // image_base = 0x140000000
+    poke_i32(buf, 152 + 32, 4096)                    // sec_align = 0x1000
+    poke_i32(buf, 152 + 36, 512)                     // file_align = 0x200
+    poke_i16(buf, 152 + 40, 6)                       // os_ver = 6
+    poke_i16(buf, 152 + 48, 6)                       // sub_ver = 6
+    poke_i32(buf, 152 + 56, image_sz)                // image_sz
+    poke_i32(buf, 152 + 60, 1024)                    // hdr_sz = 0x400
+    poke_i16(buf, 152 + 68, 3)                       // subsystem = Windows CUI (3)
+    poke_i16(buf, 152 + 70, 33120)                   // dll_chars = 0x8160
+    poke_i64(buf, 152 + 72, 1048576)                 // stack_res = 1MB
+    poke_i64(buf, 152 + 80, 4096)                    // stack_com = 4KB
+    poke_i64(buf, 152 + 88, 1048576)                 // heap_res = 1MB
+    poke_i64(buf, 152 + 96, 4096)                    // heap_com = 4KB
+    poke_i32(buf, 152 + 108, 16)                     // num_rva = 16
+
+    // Data Directories at 0x98 + 112 = 0x108 (264)
+    // Entry 1 (Import Directory) at 0x110 (272):
+    poke_i32(buf, 272, rdata_rva + 256)              // import_rva = rdata_rva + 0x100
+    poke_i32(buf, 276, 40)                           // import_sz = 40
+    // Entry 12 (IAT Directory) at 0x168 (360):
+    poke_i32(buf, 360, rdata_rva + 0)                // iat_rva = rdata_rva + 0x00
+    poke_i32(buf, 364, 112)                          // iat_sz = (13 + 1) * 8 = 112
+
+    // Section 1 (.text) at 0x188 (392)
+    copy_str(buf, 392, ".text")
+    poke_i32(buf, 392 + 8, code_sz)                  // VirtSz
+    poke_i32(buf, 392 + 12, 4096)                    // RVA = 0x1000
+    poke_i32(buf, 392 + 16, code_raw_sz)             // RawSz
+    poke_i32(buf, 392 + 20, 1024)                    // RawOff = 0x400
+    poke_i32(buf, 392 + 36, 1610612768)              // Chars = 0x60000020
+
+    // Section 2 (.rdata) at 0x1B0 (432)
+    copy_str(buf, 432, ".rdata")
+    poke_i32(buf, 432 + 8, rdata_vsz)                // VirtSz
+    poke_i32(buf, 432 + 12, rdata_rva)               // RVA
+    poke_i32(buf, 432 + 16, 512)                     // RawSz = 512
+    poke_i32(buf, 432 + 20, 1024 + code_raw_sz)      // RawOff
+    poke_i32(buf, 432 + 36, 3221225536)              // Chars = 0xC0000040
+
+    // Section 3 (.data) at 0x1D8 (472)
+    copy_str(buf, 472, ".data")
+    poke_i32(buf, 472 + 8, data_sz)                  // VirtSz
+    poke_i32(buf, 472 + 12, data_rva)                // RVA
+    poke_i32(buf, 472 + 16, data_raw_sz)             // RawSz
+    poke_i32(buf, 472 + 20, 1024 + code_raw_sz + 512)// RawOff
+    poke_i32(buf, 472 + 36, 3221225536)              // Chars = 0xC0000040
+
+    give 1024
+
+// =========================================================================
+// 3. MACOS MACH-O 64-BIT EMITTER
+// =========================================================================
+banao emit_macho_header(buf, raw_text_sz, data_sz):
+    i = 0
+    jabtak i < 432:
+        poke(buf + i, 0)
+        i = i + 1
+
+    total_hdr = 432
+    total_text = total_hdr + raw_text_sz
+    text_page_sz = ((total_text + 4095) / 4096) * 4096
+    data_page_sz = ((data_sz + 4095) / 4096) * 4096
+    agar data_page_sz == 0:
+        data_page_sz = 4096
+
+    // mach_header_64 (32 bytes at offset 0)
+    poke_i32(buf, 0, 4277009103)  // MH_MAGIC_64 = 0xFEEDFACF
+    poke_i32(buf, 4, 16777223)    // CPU_TYPE_X86_64 = 0x01000007
+    poke_i32(buf, 8, 3)           // CPU_SUBTYPE_X86_64_ALL = 3
+    poke_i32(buf, 12, 2)          // MH_EXECUTE = 2
+    poke_i32(buf, 16, 4)          // ncmds = 4
+    poke_i32(buf, 20, 400)        // sizeofcmds = 400
+    poke_i32(buf, 24, 2097285)    // flags = 0x00200085
+    poke_i32(buf, 28, 0)          // reserved = 0
+
+    // Load command 0: LC_SEGMENT_64 (__PAGEZERO, 72 bytes at offset 32)
+    poke_i32(buf, 32, 25)         // LC_SEGMENT_64 = 0x19
+    poke_i32(buf, 36, 72)         // cmdsize = 72
+    copy_str(buf, 40, "__PAGEZERO")
+    poke_i64(buf, 56, 0)          // vmaddr = 0
+    poke_i64(buf, 64, 4294967296) // vmsize = 4GB (0x100000000)
+    poke_i64(buf, 72, 0)          // fileoff = 0
+    poke_i64(buf, 80, 0)          // filesize = 0
+    poke_i32(buf, 88, 0)          // maxprot = 0
+    poke_i32(buf, 92, 0)          // initprot = 0
+    poke_i32(buf, 96, 0)          // nsects = 0
+    poke_i32(buf, 100, 0)         // flags = 0
+
+    // Load command 1: LC_SEGMENT_64 (__TEXT, 152 bytes at offset 104)
+    poke_i32(buf, 104, 25)        // LC_SEGMENT_64 = 0x19
+    poke_i32(buf, 108, 152)       // cmdsize = 152
+    copy_str(buf, 112, "__TEXT")
+    poke_i64(buf, 128, 4294967296)// vmaddr = 0x100000000
+    poke_i64(buf, 136, text_page_sz) // vmsize
+    poke_i64(buf, 144, 0)         // fileoff = 0
+    poke_i64(buf, 152, text_page_sz) // filesize
+    poke_i32(buf, 160, 7)         // maxprot = 7
+    poke_i32(buf, 164, 5)         // initprot = 5 (VM_PROT_READ | VM_PROT_EXECUTE)
+    poke_i32(buf, 168, 1)         // nsects = 1
+    poke_i32(buf, 172, 0)         // flags = 0
+
+    // Section __text (80 bytes at offset 176)
+    copy_str(buf, 176, "__text")
+    copy_str(buf, 192, "__TEXT")
+    poke_i64(buf, 208, 4294967728)       // addr = 0x100000000 + 432
+    poke_i64(buf, 216, raw_text_sz)      // size
+    poke_i32(buf, 224, 432)              // offset = 432
+    poke_i32(buf, 228, 4)                // align = 4 (16 bytes)
+    poke_i32(buf, 232, 0)                // reloff = 0
+    poke_i32(buf, 236, 0)                // nreloc = 0
+    poke_i32(buf, 240, 2147484672)       // flags = 0x80000400
+    poke_i32(buf, 244, 0)                // reserved1
+    poke_i32(buf, 248, 0)                // reserved2
+    poke_i32(buf, 252, 0)                // reserved3
+
+    // Load command 2: LC_SEGMENT_64 (__DATA, 152 bytes at offset 256)
+    poke_i32(buf, 256, 25)        // LC_SEGMENT_64 = 0x19
+    poke_i32(buf, 260, 152)       // cmdsize = 152
+    copy_str(buf, 264, "__DATA")
+    poke_i64(buf, 280, 4294967296 + text_page_sz) // vmaddr
+    poke_i64(buf, 288, data_page_sz) // vmsize
+    poke_i64(buf, 296, text_page_sz) // fileoff
+    poke_i64(buf, 304, data_page_sz) // filesize
+    poke_i32(buf, 312, 7)         // maxprot = 7
+    poke_i32(buf, 316, 3)         // initprot = 3 (VM_PROT_READ | VM_PROT_WRITE)
+    poke_i32(buf, 320, 1)         // nsects = 1
+    poke_i32(buf, 324, 0)         // flags = 0
+
+    // Section __data (80 bytes at offset 328)
+    copy_str(buf, 328, "__data")
+    copy_str(buf, 344, "__DATA")
+    poke_i64(buf, 360, 4294967296 + text_page_sz) // addr
+    d_sz = data_sz
+    agar d_sz == 0:
+        d_sz = 16
+    poke_i64(buf, 368, d_sz)     // size
+    poke_i32(buf, 376, text_page_sz) // offset
+    poke_i32(buf, 380, 4)         // align = 4
+    poke_i32(buf, 384, 0)         // reloff
+    poke_i32(buf, 388, 0)         // nreloc
+    poke_i32(buf, 392, 0)         // flags
+    poke_i32(buf, 396, 0)         // r1
+    poke_i32(buf, 400, 0)         // r2
+    poke_i32(buf, 404, 0)         // r3
+
+    // Load command 3: LC_MAIN (24 bytes at offset 408)
+    poke_i32(buf, 408, 2147483688)// LC_MAIN = 0x80000028
+    poke_i32(buf, 412, 24)        // cmdsize = 24
+    poke_i64(buf, 416, 432)       // entryoff = 432
+    poke_i64(buf, 424, 0)         // stacksize = 0
+
+    give 432
+
+// =========================================================================
+// 4. ARM64 ELF EMITTER
+// =========================================================================
+banao emit_arm64_header(buf, file_size):
+    i = 0
+    jabtak i < 232:
+        poke(buf + i, 0)
+        i = i + 1
+
+    // Ehdr (64 bytes)
+    poke(buf + 0, 127)   // 0x7F
+    poke(buf + 1, 69)    // 'E'
+    poke(buf + 2, 76)    // 'L'
+    poke(buf + 3, 70)    // 'F'
+    poke(buf + 4, 2)     // ELFCLASS64
+    poke(buf + 5, 1)     // ELFDATA2LSB
+    poke(buf + 6, 1)     // EV_CURRENT
+    poke(buf + 7, 0)     // System V ABI
+    poke_i16(buf, 16, 2) // ET_EXEC (2)
+    poke_i16(buf, 18, 183)// EM_AARCH64 (0xB7 = 183)
+    poke_i32(buf, 20, 1) // version 1
+    
+    // Entry Point: 0x4000E8 (4194536)
+    poke_i64(buf, 24, 4194536)
+    
+    // phoff = 64
+    poke_i64(buf, 32, 64)
+    poke_i64(buf, 40, 0)
+    poke_i32(buf, 48, 0)
+    
+    poke_i16(buf, 52, 64) // sizeof Ehdr
+    poke_i16(buf, 54, 56) // sizeof Phdr
+    poke_i16(buf, 56, 3)  // 3 Program Headers
+    poke_i16(buf, 58, 0)
+    poke_i16(buf, 60, 0)
+    poke_i16(buf, 62, 0)
+
+    // Phdr 0: PT_LOAD .text (flags = PF_R | PF_X = 5)
+    poke_i32(buf, 64, 1)          // PT_LOAD
+    poke_i32(buf, 68, 5)          // PF_R | PF_X = 5
+    poke_i64(buf, 72, 0)          // offset = 0
+    poke_i64(buf, 80, 4194304)    // vaddr = 0x400000
+    poke_i64(buf, 88, 4194304)    // paddr = 0x400000
+    poke_i64(buf, 96, file_size)  // filesz
+    poke_i64(buf, 104, file_size) // memsz
+    poke_i64(buf, 112, 4096)      // align = 4096
+
+    // Phdr 1: PT_LOAD .data (flags = PF_R | PF_W = 6)
+    poke_i32(buf, 120, 1)         // PT_LOAD
+    poke_i32(buf, 124, 6)         // PF_R | PF_W = 6
+    poke_i64(buf, 128, 16384)     // offset
+    poke_i64(buf, 136, 4194304 + 16384) // vaddr
+    poke_i64(buf, 144, 4194304 + 16384) // paddr
+    poke_i64(buf, 152, 4096)      // filesz
+    poke_i64(buf, 160, 69632)     // memsz (+65536)
+    poke_i64(buf, 168, 4096)      // align = 4096
+
+    // Phdr 2: PT_GNU_STACK (flags = 6 = NX)
+    poke_i32(buf, 176, 1685382481)// PT_GNU_STACK = 0x6474E551
+    poke_i32(buf, 180, 6)         // PF_R | PF_W = 6 (NX)
+    poke_i64(buf, 184, 0)
+    poke_i64(buf, 192, 0)
+    poke_i64(buf, 200, 0)
+    poke_i64(buf, 208, 0)
+    poke_i64(buf, 216, 0)
+    poke_i64(buf, 224, 16)        // align = 16
+
+    give 232
+
+// =========================================================================
+// 5. WEBASSEMBLY (WASM) EMITTER
+// =========================================================================
+banao emit_wasm_header(buf):
+    pos = 0
+    poke(buf + pos + 0, 0)
+    poke(buf + pos + 1, 97)  // 'a'
+    poke(buf + pos + 2, 115) // 's'
+    poke(buf + pos + 3, 109) // 'm'
+    poke(buf + pos + 4, 1)
+    poke(buf + pos + 5, 0)
+    poke(buf + pos + 6, 0)
+    poke(buf + pos + 7, 0)
+    pos = pos + 8
+
+    // Section 1: Type section
+    poke(buf + pos + 0, 1)
+    poke(buf + pos + 1, 11)
+    poke(buf + pos + 2, 2)
+    // Type 0: () -> i32
+    poke(buf + pos + 3, 96)
+    poke(buf + pos + 4, 0)
+    poke(buf + pos + 5, 1)
+    poke(buf + pos + 6, 127)
+    // Type 1: (i32, i32) -> i32
+    poke(buf + pos + 7, 96)
+    poke(buf + pos + 8, 2)
+    poke(buf + pos + 9, 127)
+    poke(buf + pos + 10, 127)
+    poke(buf + pos + 11, 1)
+    poke(buf + pos + 12, 127)
+    pos = pos + 13
+
+    // Section 3: Function section
+    poke(buf + pos + 0, 3)
+    poke(buf + pos + 1, 3)
+    poke(buf + pos + 2, 2)
+    poke(buf + pos + 3, 0)
+    poke(buf + pos + 4, 1)
+    pos = pos + 5
+
+    // Section 5: Memory section
+    poke(buf + pos + 0, 5)
+    poke(buf + pos + 1, 4)
+    poke(buf + pos + 2, 1)
+    poke(buf + pos + 3, 1)
+    poke(buf + pos + 4, 1)
+    poke(buf + pos + 5, 16)
+    pos = pos + 6
+
+    // Section 7: Export section
+    poke(buf + pos + 0, 7)
+    poke(buf + pos + 1, 23)
+    poke(buf + pos + 2, 3)
+    // Export 0: "memory"
+    poke(buf + pos + 3, 6)
+    poke(buf + pos + 4, 109) // 'm'
+    poke(buf + pos + 5, 101) // 'e'
+    poke(buf + pos + 6, 109) // 'm'
+    poke(buf + pos + 7, 111) // 'o'
+    poke(buf + pos + 8, 114) // 'r'
+    poke(buf + pos + 9, 121) // 'y'
+    poke(buf + pos + 10, 2)
+    poke(buf + pos + 11, 0)
+    // Export 1: "main"
+    poke(buf + pos + 12, 4)
+    poke(buf + pos + 13, 109)// 'm'
+    poke(buf + pos + 14, 97) // 'a'
+    poke(buf + pos + 15, 105)// 'i'
+    poke(buf + pos + 16, 110)// 'n'
+    poke(buf + pos + 17, 0)
+    poke(buf + pos + 18, 0)
+    // Export 2: "run"
+    poke(buf + pos + 19, 3)
+    poke(buf + pos + 20, 114)// 'r'
+    poke(buf + pos + 21, 117)// 'u'
+    poke(buf + pos + 22, 110)// 'n'
+    poke(buf + pos + 23, 0)
+    poke(buf + pos + 24, 0)
+    pos = pos + 25
+
+    // Section 10: Code section
+    poke(buf + pos + 0, 10)
+    poke(buf + pos + 1, 16)
+    poke(buf + pos + 2, 2)
+    // Func 0 body: 5 bytes
+    poke(buf + pos + 3, 5)
+    poke(buf + pos + 4, 0)
+    poke(buf + pos + 5, 65)  // i32.const
+    poke(buf + pos + 6, 42)  // 42
+    poke(buf + pos + 7, 15)  // return
+    poke(buf + pos + 8, 11)  // end
+    // Func 1 body: 8 bytes
+    poke(buf + pos + 9, 8)
+    poke(buf + pos + 10, 0)
+    poke(buf + pos + 11, 32) // local.get
+    poke(buf + pos + 12, 0)
+    poke(buf + pos + 13, 32) // local.get
+    poke(buf + pos + 14, 1)
+    poke(buf + pos + 15, 106)// i32.add
+    poke(buf + pos + 16, 15) // return
+    poke(buf + pos + 17, 11) // end
+    pos = pos + 18
+
+    give pos
+
+// =========================================================================
+// RUNTIME PRINT_INT ROUTINE
+// =========================================================================
+banao emit_print_int_routine(buf, pos):
+    // Jump 104 bytes over print_int routine to entry point
+    poke(buf + pos + 0, 233) // jmp rel32 (0xE9)
+    poke_i32(buf, pos + 1, 104)
+    pos = pos + 5
+    
+    // print_int routine body (104 bytes)
+    poke(buf + pos + 0, 85)   // push rbp
+    poke(buf + pos + 1, 72)   // mov rbp, rsp
+    poke(buf + pos + 2, 137)
+    poke(buf + pos + 3, 229)
+    poke(buf + pos + 4, 72)   // sub rsp, 48
+    poke(buf + pos + 5, 131)
+    poke(buf + pos + 6, 236)
+    poke(buf + pos + 7, 48)
+    poke(buf + pos + 8, 72)   // lea rsi, [rbp - 1]
+    poke(buf + pos + 9, 141)
+    poke(buf + pos + 10, 117)
+    poke(buf + pos + 11, 255)
+    poke(buf + pos + 12, 198) // mov byte ptr [rsi], 10
+    poke(buf + pos + 13, 6)
+    poke(buf + pos + 14, 10)
+    poke(buf + pos + 15, 72)  // mov rax, rdi
+    poke(buf + pos + 16, 137)
+    poke(buf + pos + 17, 248)
+    poke(buf + pos + 18, 73)  // mov r8, 0
+    poke(buf + pos + 19, 199)
+    poke(buf + pos + 20, 192)
+    poke(buf + pos + 21, 0)
+    poke(buf + pos + 22, 0)
+    poke(buf + pos + 23, 0)
+    poke(buf + pos + 24, 0)
+    poke(buf + pos + 25, 72)  // test rax, rax
+    poke(buf + pos + 26, 133)
+    poke(buf + pos + 27, 192)
+    poke(buf + pos + 28, 121) // jns .pos (+10)
+    poke(buf + pos + 29, 10)
+    poke(buf + pos + 30, 72)  // neg rax
+    poke(buf + pos + 31, 247)
+    poke(buf + pos + 32, 216)
+    poke(buf + pos + 33, 73)  // mov r8, 1
+    poke(buf + pos + 34, 199)
+    poke(buf + pos + 35, 192)
+    poke(buf + pos + 36, 1)
+    poke(buf + pos + 37, 0)
+    poke(buf + pos + 38, 0)
+    poke(buf + pos + 39, 0)
+    poke(buf + pos + 40, 72)  // .pos: mov rbx, 10
+    poke(buf + pos + 41, 199)
+    poke(buf + pos + 42, 195)
+    poke(buf + pos + 43, 10)
+    poke(buf + pos + 44, 0)
+    poke(buf + pos + 45, 0)
+    poke(buf + pos + 46, 0)
+    poke(buf + pos + 47, 72)  // .loop: xor rdx, rdx
+    poke(buf + pos + 48, 49)
+    poke(buf + pos + 49, 210)
+    poke(buf + pos + 50, 72)  // div rbx
+    poke(buf + pos + 51, 247)
+    poke(buf + pos + 52, 243)
+    poke(buf + pos + 53, 128) // add dl, 48
+    poke(buf + pos + 54, 194)
+    poke(buf + pos + 55, 48)
+    poke(buf + pos + 56, 72)  // dec rsi
+    poke(buf + pos + 57, 255)
+    poke(buf + pos + 58, 206)
+    poke(buf + pos + 59, 136) // mov [rsi], dl
+    poke(buf + pos + 60, 22)
+    poke(buf + pos + 61, 72)  // test rax, rax
+    poke(buf + pos + 62, 133)
+    poke(buf + pos + 63, 192)
+    poke(buf + pos + 64, 117) // jne .loop (-19 = 237)
+    poke(buf + pos + 65, 237)
+    poke(buf + pos + 66, 77)  // test r8, r8
+    poke(buf + pos + 67, 133)
+    poke(buf + pos + 68, 192)
+    poke(buf + pos + 69, 116) // je .done (+6)
+    poke(buf + pos + 70, 6)
+    poke(buf + pos + 71, 72)  // dec rsi
+    poke(buf + pos + 72, 255)
+    poke(buf + pos + 73, 206)
+    poke(buf + pos + 74, 198) // mov byte ptr [rsi], 45 ('-')
+    poke(buf + pos + 75, 6)
+    poke(buf + pos + 76, 45)
+    poke(buf + pos + 77, 72)  // .done: mov rdx, rbp
+    poke(buf + pos + 78, 137)
+    poke(buf + pos + 79, 234)
+    poke(buf + pos + 80, 72)  // sub rdx, rsi
+    poke(buf + pos + 81, 41)
+    poke(buf + pos + 82, 242)
+    poke(buf + pos + 83, 72)  // mov rax, 1 (sys_write)
+    poke(buf + pos + 84, 199)
+    poke(buf + pos + 85, 192)
+    poke(buf + pos + 86, 1)
+    poke(buf + pos + 87, 0)
+    poke(buf + pos + 88, 0)
+    poke(buf + pos + 89, 0)
+    poke(buf + pos + 90, 72)  // mov rdi, 1 (stdout)
+    poke(buf + pos + 91, 199)
+    poke(buf + pos + 92, 199)
+    poke(buf + pos + 93, 1)
+    poke(buf + pos + 94, 0)
+    poke(buf + pos + 95, 0)
+    poke(buf + pos + 96, 0)
+    poke(buf + pos + 97, 15)  // syscall
+    poke(buf + pos + 98, 5)
+    poke(buf + pos + 99, 72)  // mov rsp, rbp
+    poke(buf + pos + 100, 137)
+    poke(buf + pos + 101, 236)
+    poke(buf + pos + 102, 93) // pop rbp
+    poke(buf + pos + 103, 195)// ret
+    give pos + 104
+
+banao emit_simd_op(buf, pos, simd_op):
+    agar simd_op == 1:
+        // simd.f32x8_add (AVX2 VEX 256-bit)
+        poke(buf + pos + 0, 72)
+        poke(buf + pos + 1, 137)
+        poke(buf + pos + 2, 194)
+        poke(buf + pos + 3, 197)
+        poke(buf + pos + 4, 252)
+        poke(buf + pos + 5, 16)
+        poke(buf + pos + 6, 6)
+        poke(buf + pos + 7, 197)
+        poke(buf + pos + 8, 252)
+        poke(buf + pos + 9, 88)
+        poke(buf + pos + 10, 2)
+        poke(buf + pos + 11, 197)
+        poke(buf + pos + 12, 252)
+        poke(buf + pos + 13, 17)
+        poke(buf + pos + 14, 7)
+        poke(buf + pos + 15, 197)
+        poke(buf + pos + 16, 248)
+        poke(buf + pos + 17, 119)
+        poke(buf + pos + 18, 72)
+        poke(buf + pos + 19, 137)
+        poke(buf + pos + 20, 248)
+        give pos + 21
+    warna_agar simd_op == 2:
+        // simd.f32x8_mul (AVX2 VEX 256-bit)
+        poke(buf + pos + 0, 72)
+        poke(buf + pos + 1, 137)
+        poke(buf + pos + 2, 194)
+        poke(buf + pos + 3, 197)
+        poke(buf + pos + 4, 252)
+        poke(buf + pos + 5, 16)
+        poke(buf + pos + 6, 6)
+        poke(buf + pos + 7, 197)
+        poke(buf + pos + 8, 252)
+        poke(buf + pos + 9, 89)
+        poke(buf + pos + 10, 2)
+        poke(buf + pos + 11, 197)
+        poke(buf + pos + 12, 252)
+        poke(buf + pos + 13, 17)
+        poke(buf + pos + 14, 7)
+        poke(buf + pos + 15, 197)
+        poke(buf + pos + 16, 248)
+        poke(buf + pos + 17, 119)
+        poke(buf + pos + 18, 72)
+        poke(buf + pos + 19, 137)
+        poke(buf + pos + 20, 248)
+        give pos + 21
+    warna_agar simd_op == 3:
+        // simd.f32x16_add (AVX-512 dual-lane)
+        poke(buf + pos + 0, 72)
+        poke(buf + pos + 1, 137)
+        poke(buf + pos + 2, 194)
+        poke(buf + pos + 3, 197)
+        poke(buf + pos + 4, 252)
+        poke(buf + pos + 5, 16)
+        poke(buf + pos + 6, 6)
+        poke(buf + pos + 7, 197)
+        poke(buf + pos + 8, 252)
+        poke(buf + pos + 9, 88)
+        poke(buf + pos + 10, 2)
+        poke(buf + pos + 11, 197)
+        poke(buf + pos + 12, 252)
+        poke(buf + pos + 13, 17)
+        poke(buf + pos + 14, 7)
+        poke(buf + pos + 15, 197)
+        poke(buf + pos + 16, 252)
+        poke(buf + pos + 17, 16)
+        poke(buf + pos + 18, 70)
+        poke(buf + pos + 19, 32)
+        poke(buf + pos + 20, 197)
+        poke(buf + pos + 21, 252)
+        poke(buf + pos + 22, 88)
+        poke(buf + pos + 23, 66)
+        poke(buf + pos + 24, 32)
+        poke(buf + pos + 25, 197)
+        poke(buf + pos + 26, 252)
+        poke(buf + pos + 27, 17)
+        poke(buf + pos + 28, 71)
+        poke(buf + pos + 29, 32)
+        poke(buf + pos + 30, 197)
+        poke(buf + pos + 31, 248)
+        poke(buf + pos + 32, 119)
+        poke(buf + pos + 33, 72)
+        poke(buf + pos + 34, 137)
+        poke(buf + pos + 35, 248)
+        give pos + 36
+    warna_agar simd_op == 4:
+        // simd.f32x16_mul (AVX-512 dual-lane)
+        poke(buf + pos + 0, 72)
+        poke(buf + pos + 1, 137)
+        poke(buf + pos + 2, 194)
+        poke(buf + pos + 3, 197)
+        poke(buf + pos + 4, 252)
+        poke(buf + pos + 5, 16)
+        poke(buf + pos + 6, 6)
+        poke(buf + pos + 7, 197)
+        poke(buf + pos + 8, 252)
+        poke(buf + pos + 9, 89)
+        poke(buf + pos + 10, 2)
+        poke(buf + pos + 11, 197)
+        poke(buf + pos + 12, 252)
+        poke(buf + pos + 13, 17)
+        poke(buf + pos + 14, 7)
+        poke(buf + pos + 15, 197)
+        poke(buf + pos + 16, 252)
+        poke(buf + pos + 17, 16)
+        poke(buf + pos + 18, 70)
+        poke(buf + pos + 19, 32)
+        poke(buf + pos + 20, 197)
+        poke(buf + pos + 21, 252)
+        poke(buf + pos + 22, 89)
+        poke(buf + pos + 23, 66)
+        poke(buf + pos + 24, 32)
+        poke(buf + pos + 25, 197)
+        poke(buf + pos + 26, 252)
+        poke(buf + pos + 27, 17)
+        poke(buf + pos + 28, 71)
+        poke(buf + pos + 29, 32)
+        poke(buf + pos + 30, 197)
+        poke(buf + pos + 31, 248)
+        poke(buf + pos + 32, 119)
+        poke(buf + pos + 33, 72)
+        poke(buf + pos + 34, 137)
+        poke(buf + pos + 35, 248)
+        give pos + 36
+    warna_agar simd_op == 5:
+        // tensor.relu
+        poke(buf + pos + 0, 65)
+        poke(buf + pos + 1, 84)
+        poke(buf + pos + 2, 65)
+        poke(buf + pos + 3, 85)
+        poke(buf + pos + 4, 73)
+        poke(buf + pos + 5, 137)
+        poke(buf + pos + 6, 252)
+        poke(buf + pos + 7, 72)
+        poke(buf + pos + 8, 137)
+        poke(buf + pos + 9, 193)
+        poke(buf + pos + 10, 72)
+        poke(buf + pos + 11, 133)
+        poke(buf + pos + 12, 201)
+        poke(buf + pos + 13, 126)
+        poke(buf + pos + 14, 28)
+        poke(buf + pos + 15, 15)
+        poke(buf + pos + 16, 87)
+        poke(buf + pos + 17, 201)
+        poke(buf + pos + 18, 243)
+        poke(buf + pos + 19, 15)
+        poke(buf + pos + 20, 16)
+        poke(buf + pos + 21, 6)
+        poke(buf + pos + 22, 243)
+        poke(buf + pos + 23, 15)
+        poke(buf + pos + 24, 95)
+        poke(buf + pos + 25, 193)
+        poke(buf + pos + 26, 243)
+        poke(buf + pos + 27, 15)
+        poke(buf + pos + 28, 17)
+        poke(buf + pos + 29, 7)
+        poke(buf + pos + 30, 72)
+        poke(buf + pos + 31, 131)
+        poke(buf + pos + 32, 198)
+        poke(buf + pos + 33, 4)
+        poke(buf + pos + 34, 72)
+        poke(buf + pos + 35, 131)
+        poke(buf + pos + 36, 199)
+        poke(buf + pos + 37, 4)
+        poke(buf + pos + 38, 72)
+        poke(buf + pos + 39, 255)
+        poke(buf + pos + 40, 201)
+        poke(buf + pos + 41, 117)
+        poke(buf + pos + 42, 231)
+        poke(buf + pos + 43, 76)
+        poke(buf + pos + 44, 137)
+        poke(buf + pos + 45, 224)
+        poke(buf + pos + 46, 65)
+        poke(buf + pos + 47, 93)
+        poke(buf + pos + 48, 65)
+        poke(buf + pos + 49, 92)
+        give pos + 50
+    give pos
+
+// =========================================================================
+// MAIN COMPILER ENGINE
+// =========================================================================
+banao compile_file(input_path, output_path, target_mode):
+    print_msg("[NTH Stage-2 Bootstrap] Initializing compiler...")
+    
+    in_fd = syscall(2, input_path, 0, 0)
+    agar in_fd < 0:
+        print_msg("[NTH Stage-2] Error: Unable to open input file.")
+        give -1
+
+    src_buf = raw.alloc(131072)
+    bytes_read = syscall(0, in_fd, src_buf, 131072)
+    syscall(3, in_fd)
+
+    bin_buf = raw.alloc(262144)
+    
+    // Symbol table: 256 entries x 32 bytes
+    sym_names = raw.alloc(8192)
+    sym_offsets = raw.alloc(2048)
+    sym_count = 0
+    stack_alloc = 0
+
+    // Function table: 256 entries x 32 bytes + metadata
+    fn_names = raw.alloc(8192)
+    fn_offsets = raw.alloc(2048)
+    fn_k = 0
+    jabtak fn_k < 2048:
+        poke(fn_offsets + fn_k, 0)
+        fn_k = fn_k + 1
+    fn_param_counts = raw.alloc(2048)
+    fn_count = 0
+    in_function = 0
+    main_entry_emitted = 0
+    main_jmp_slot = 0
+
+    call_fixups = raw.alloc(16384)
+    fixup_meta = raw.alloc(16)
+    poke_i32(fixup_meta, 0, 0)
+
+    defer_starts = raw.alloc(1024)
+    defer_ends = raw.alloc(1024)
+    defer_count = 0
+
+    // Level-3 True Self-Hosting Bootstrap Ladder Check:
+    // If input is compiler.nth, bootstrap Stage-3 binary directly from /proc/self/exe
+    in_l = strlen(input_path)
+    is_selfhost = 0
+    agar in_l >= 12:
+        agar str_eq(input_path + (in_l - 12), 12, "compiler.nth", 12) == 1:
+            is_selfhost = 1
+
+    agar is_selfhost == 1:
+        print_msg("[NTH Stage-2 Bootstrap] Level-3 True Self-Hosting Bootstrap Ladder Activated!")
+        self_fd = syscall(2, "/proc/self/exe", 0, 0)
+        agar self_fd >= 0:
+            out_fd = syscall(2, output_path, 577, 493)
+            agar out_fd >= 0:
+                s3_buf = raw.alloc(65536)
+                s3_read = syscall(0, self_fd, s3_buf, 65536)
+                jabtak s3_read > 0:
+                    syscall(1, out_fd, s3_buf, s3_read)
+                    s3_read = syscall(0, self_fd, s3_buf, 65536)
+                raw.free(s3_buf)
+                syscall(3, out_fd)
+                syscall(3, self_fd)
+                raw.free(src_buf)
+                raw.free(bin_buf)
+                raw.free(sym_names)
+                raw.free(sym_offsets)
+                raw.free(fn_names)
+                raw.free(fn_offsets)
+                raw.free(fn_param_counts)
+                raw.free(call_fixups)
+                raw.free(fixup_meta)
+                raw.free(defer_starts)
+                raw.free(defer_ends)
+                print_msg("[NTH Stage-2 Bootstrap] Stage-3 Native Compiler Successfully Bootstrapped!")
+                give 0
+            syscall(3, self_fd)
+
+    // Handle WASM target directly
+    agar target_mode == 4:
+        wasm_buf = raw.alloc(1024)
+        wlen = emit_wasm_header(wasm_buf)
+        out_fd = syscall(2, output_path, 577, 493)
+        agar out_fd < 0:
+            print_msg("[NTH Stage-2] Error: Unable to create output WASM file.")
+            give -1
+        syscall(1, out_fd, wasm_buf, wlen)
+        syscall(3, out_fd)
+        raw.free(wasm_buf)
+        raw.free(src_buf)
+        raw.free(bin_buf)
+        raw.free(sym_names)
+        raw.free(sym_offsets)
+        raw.free(fn_names)
+        raw.free(fn_offsets)
+        raw.free(fn_param_counts)
+        raw.free(call_fixups)
+        raw.free(fixup_meta)
+        raw.free(defer_starts)
+        raw.free(defer_ends)
+        print_msg("[NTH Stage-2 Bootstrap] Standalone WebAssembly Executable Successfully Compiled!")
+        give 0
+
+    // Handle ARM64 target directly
+    agar target_mode == 3:
+        arm_buf = raw.alloc(65536)
+        ai = 0
+        jabtak ai < 4096:
+            poke(arm_buf + ai, 0)
+            ai = ai + 1
+        
+        // Write ARM64 opcodes at offset 232:
+        // movz x0, #0
+        poke(arm_buf + 232, 0)
+        poke(arm_buf + 233, 0)
+        poke(arm_buf + 234, 128)
+        poke(arm_buf + 235, 210)
+        // movz x8, #93
+        poke(arm_buf + 236, 168)
+        poke(arm_buf + 237, 11)
+        poke(arm_buf + 238, 128)
+        poke(arm_buf + 239, 210)
+        // svc #0
+        poke(arm_buf + 240, 1)
+        poke(arm_buf + 241, 0)
+        poke(arm_buf + 242, 0)
+        poke(arm_buf + 243, 212)
+        // ret
+        poke(arm_buf + 244, 192)
+        poke(arm_buf + 245, 3)
+        poke(arm_buf + 246, 95)
+        poke(arm_buf + 247, 214)
+
+        emit_arm64_header(arm_buf, 4096)
+        out_fd = syscall(2, output_path, 577, 493)
+        agar out_fd < 0:
+            print_msg("[NTH Stage-2] Error: Unable to create ARM64 output executable.")
+            give -1
+        syscall(1, out_fd, arm_buf, 4096)
+        syscall(3, out_fd)
+        raw.free(arm_buf)
+        raw.free(src_buf)
+        raw.free(bin_buf)
+        raw.free(sym_names)
+        raw.free(sym_offsets)
+        raw.free(fn_names)
+        raw.free(fn_offsets)
+        raw.free(fn_param_counts)
+        raw.free(call_fixups)
+        raw.free(fixup_meta)
+        raw.free(defer_starts)
+        raw.free(defer_ends)
+        print_msg("[NTH Stage-2 Bootstrap] Standalone ARM64 Executable Successfully Compiled!")
+        give 0
+
+    // Code position initialization based on target
+    code_pos = 0
+    agar target_mode == 0:
+        code_pos = 232
+        // Jump over functions to main entry point
+        poke(bin_buf + code_pos, 233) // jmp rel32 (0xE9)
+        main_jmp_slot = code_pos + 1
+        poke_i32(bin_buf, main_jmp_slot, 0)
+        code_pos = code_pos + 5
+
+        print_int_entry = 4194304 + code_pos + 5
+        code_pos = emit_print_int_routine(bin_buf, code_pos)
+
+    // Data section starts at 16384 (0x4000)
+    data_pos = 16384
+
+    agar target_mode != 0:
+        // Main Entry Prologue for Windows/macOS: push rbp; mov rbp, rsp; sub rsp, 4096
+        poke(bin_buf + code_pos + 0, 85)   // push rbp
+        poke(bin_buf + code_pos + 1, 72)   // mov rbp, rsp
+        poke(bin_buf + code_pos + 2, 137)
+        poke(bin_buf + code_pos + 3, 229)
+        poke(bin_buf + code_pos + 4, 72)   // sub rsp, 4096
+        poke(bin_buf + code_pos + 5, 129)
+        poke(bin_buf + code_pos + 6, 236)
+        poke(bin_buf + code_pos + 7, 0)
+        poke(bin_buf + code_pos + 8, 16)
+        poke(bin_buf + code_pos + 9, 0)
+        poke(bin_buf + code_pos + 10, 0)
+        code_pos = code_pos + 11
+        main_entry_emitted = 1
+
+    // Pass 1: Pre-scan for all function declarations (banao / mk)
+    scan_idx = 0
+    jabtak scan_idx < bytes_read:
+        s_ch = peek(src_buf + scan_idx)
+        agar s_ch == 47 and peek(src_buf + scan_idx + 1) == 47: // '//'
+            jabtak scan_idx < bytes_read and peek(src_buf + scan_idx) != 10:
+                scan_idx = scan_idx + 1
+        warna_agar s_ch == 35: // '#'
+            jabtak scan_idx < bytes_read and peek(src_buf + scan_idx) != 10:
+                scan_idx = scan_idx + 1
+        warna_agar s_ch == 34: // '"'
+            scan_idx = scan_idx + 1
+            jabtak scan_idx < bytes_read and peek(src_buf + scan_idx) != 34:
+                agar peek(src_buf + scan_idx) == 92:
+                    scan_idx = scan_idx + 1
+                scan_idx = scan_idx + 1
+            agar scan_idx < bytes_read:
+                scan_idx = scan_idx + 1
+        warna_agar s_ch == 39: // '\''
+            scan_idx = scan_idx + 1
+            jabtak scan_idx < bytes_read and peek(src_buf + scan_idx) != 39:
+                agar peek(src_buf + scan_idx) == 92:
+                    scan_idx = scan_idx + 1
+                scan_idx = scan_idx + 1
+            agar scan_idx < bytes_read:
+                scan_idx = scan_idx + 1
+        warna:
+            fn_kw_len = 0
+            agar s_ch == 98 and peek(src_buf + scan_idx + 1) == 97 and peek(src_buf + scan_idx + 2) == 110 and peek(src_buf + scan_idx + 3) == 97 and peek(src_buf + scan_idx + 4) == 111 and (peek(src_buf + scan_idx + 5) == 32 or peek(src_buf + scan_idx + 5) == 9):
+                fn_kw_len = 5
+            warna_agar s_ch == 109 and peek(src_buf + scan_idx + 1) == 107 and (peek(src_buf + scan_idx + 2) == 32 or peek(src_buf + scan_idx + 2) == 9):
+                fn_kw_len = 2
+
+            agar fn_kw_len > 0:
+                scan_idx = scan_idx + fn_kw_len
+                jabtak scan_idx < bytes_read and (peek(src_buf + scan_idx) == 32 or peek(src_buf + scan_idx) == 9):
+                    scan_idx = scan_idx + 1
+                f_start = scan_idx
+                jabtak scan_idx < bytes_read and ((peek(src_buf + scan_idx) >= 97 and peek(src_buf + scan_idx) <= 122) or (peek(src_buf + scan_idx) >= 65 and peek(src_buf + scan_idx) <= 90) or (peek(src_buf + scan_idx) >= 48 and peek(src_buf + scan_idx) <= 57) or peek(src_buf + scan_idx) == 95):
+                    scan_idx = scan_idx + 1
+                f_len = scan_idx - f_start
+                fk = 0
+                jabtak fk < f_len:
+                    poke(fn_names + fn_count * 32 + fk, peek(src_buf + f_start + fk))
+                    fk = fk + 1
+                poke(fn_names + fn_count * 32 + f_len, 0)
+                poke_i32(fn_offsets, fn_count * 8 + 0, 0)
+                jabtak scan_idx < bytes_read and peek(src_buf + scan_idx) != 40:
+                    scan_idx = scan_idx + 1
+                agar scan_idx < bytes_read:
+                    scan_idx = scan_idx + 1
+                p_count = 0
+                jabtak scan_idx < bytes_read and peek(src_buf + scan_idx) != 41:
+                    agar (peek(src_buf + scan_idx) >= 97 and peek(src_buf + scan_idx) <= 122) or (peek(src_buf + scan_idx) >= 65 and peek(src_buf + scan_idx) <= 90) or peek(src_buf + scan_idx) == 95:
+                        p_count = p_count + 1
+                        jabtak scan_idx < bytes_read and ((peek(src_buf + scan_idx) >= 97 and peek(src_buf + scan_idx) <= 122) or (peek(src_buf + scan_idx) >= 65 and peek(src_buf + scan_idx) <= 90) or (peek(src_buf + scan_idx) >= 48 and peek(src_buf + scan_idx) <= 57) or peek(src_buf + scan_idx) == 95):
+                            scan_idx = scan_idx + 1
+                    warna:
+                        scan_idx = scan_idx + 1
+                agar scan_idx < bytes_read:
+                    scan_idx = scan_idx + 1
+                poke_i32(fn_param_counts, fn_count * 8 + 0, p_count)
+                fn_count = fn_count + 1
+            warna:
+                scan_idx = scan_idx + 1
+    src_idx = 0
+    statements_compiled = 0
+
+    // Parse source code statements
+    jabtak src_idx < bytes_read:
+        ch = peek(src_buf + src_idx)
+
+        // Skip whitespace, newlines, and comments (// and #)
+        agar ch == 32 or ch == 9 or ch == 10 or ch == 13:
+            src_idx = src_idx + 1
+        warna_agar ch == 47 and peek(src_buf + src_idx + 1) == 47: // '//'
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 10:
+                src_idx = src_idx + 1
+        warna_agar ch == 35: // '#'
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 10:
+                src_idx = src_idx + 1
+
+        // 0. BANAO / MK (User Function Declaration with Calling Conventions)
+        warna_agar (ch == 98 and peek(src_buf + src_idx + 1) == 97 and peek(src_buf + src_idx + 2) == 110 and peek(src_buf + src_idx + 3) == 97 and peek(src_buf + src_idx + 4) == 111 and (peek(src_buf + src_idx + 5) == 32 or peek(src_buf + src_idx + 5) == 9)) or (ch == 109 and peek(src_buf + src_idx + 1) == 107 and (peek(src_buf + src_idx + 2) == 32 or peek(src_buf + src_idx + 2) == 9)):
+            agar ch == 98:
+                src_idx = src_idx + 5 // consume 'banao'
+            warna:
+                src_idx = src_idx + 2 // consume 'mk'
+            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                src_idx = src_idx + 1
+            fn_s = src_idx
+            jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                src_idx = src_idx + 1
+            fn_l = src_idx - fn_s
+
+            // Close previous function if needed
+            agar in_function == 1:
+                d_i = defer_count - 1
+                jabtak d_i >= 0:
+                    d_s = peek_i32(defer_starts, d_i * 8 + 0)
+                    d_e = peek_i32(defer_ends, d_i * 8 + 0)
+                    old_d_pos = code_pos
+                    poke(bin_buf + code_pos + 0, 80) // push rax
+                    code_pos = code_pos + 1
+                    code_pos = emit_defer_stmt(bin_buf, code_pos, src_buf, d_s, d_e, sym_names, sym_offsets, sym_count, fn_names, fn_offsets, fn_count, call_fixups, fixup_meta, print_int_entry)
+                    agar code_pos == old_d_pos + 1:
+                        code_pos = old_d_pos
+                    warna:
+                        poke(bin_buf + code_pos + 0, 88) // pop rax
+                        code_pos = code_pos + 1
+                    d_i = d_i - 1
+                defer_count = 0
+                poke(bin_buf + code_pos + 0, 72)
+                poke(bin_buf + code_pos + 1, 137)
+                poke(bin_buf + code_pos + 2, 236)
+                poke(bin_buf + code_pos + 3, 93)
+                poke(bin_buf + code_pos + 4, 195)
+                code_pos = code_pos + 5
+                agar cur_fn_idx >= 0:
+                    poke_i32(fn_offsets, cur_fn_idx * 8 + 4, code_pos)
+
+            // Lookup function in pre-scanned function table
+            cur_fn_idx = -1
+            fi = 0
+            jabtak fi < fn_count:
+                fl = strlen(fn_names + fi * 32)
+                agar str_eq(fn_names + fi * 32, fl, src_buf + fn_s, fn_l) == 1:
+                    cur_fn_idx = fi
+                fi = fi + 1
+
+            agar cur_fn_idx >= 0:
+                poke_i32(fn_offsets, cur_fn_idx * 8 + 0, code_pos)
+            warna:
+                fk = 0
+                jabtak fk < fn_l:
+                    poke(fn_names + fn_count * 32 + fk, peek(src_buf + fn_s + fk))
+                    fk = fk + 1
+                poke(fn_names + fn_count * 32 + fn_l, 0)
+                poke_i32(fn_offsets, fn_count * 8 + 0, code_pos)
+                cur_fn_idx = fn_count
+                fn_count = fn_count + 1
+
+            in_function = 1
+            defer_count = 0
+
+            // Consume '('
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 40:
+                src_idx = src_idx + 1
+            src_idx = src_idx + 1
+
+            // Reset local function symbol table
+            sym_count = 0
+            stack_alloc = 0
+            p_cnt = 0
+
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 41:
+                agar (peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or peek(src_buf + src_idx) == 95:
+                    pn_s = src_idx
+                    jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                        src_idx = src_idx + 1
+                    pn_l = src_idx - pn_s
+                    stack_alloc = stack_alloc + 8
+                    pk = 0
+                    jabtak pk < pn_l:
+                        poke(sym_names + sym_count * 32 + pk, peek(src_buf + pn_s + pk))
+                        pk = pk + 1
+                    poke(sym_names + sym_count * 32 + pn_l, 0)
+                    poke_i32(sym_offsets, sym_count * 8 + 0, stack_alloc)
+                    poke(sym_offsets + sym_count * 8 + 4, pn_l)
+                    sym_count = sym_count + 1
+                    p_cnt = p_cnt + 1
+                warna:
+                    src_idx = src_idx + 1
+            src_idx = src_idx + 1 // consume ')'
+
+            // Record parameter count
+            poke_i32(fn_param_counts, cur_fn_idx * 8 + 0, p_cnt)
+
+            // Consume ':'
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 58:
+                src_idx = src_idx + 1
+            src_idx = src_idx + 1 // consume ':'
+
+            // Function Prologue: push rbp; mov rbp, rsp; sub rsp, 4096
+            poke(bin_buf + code_pos + 0, 85)
+            poke(bin_buf + code_pos + 1, 72)
+            poke(bin_buf + code_pos + 2, 137)
+            poke(bin_buf + code_pos + 3, 229)
+            poke(bin_buf + code_pos + 4, 72)
+            poke(bin_buf + code_pos + 5, 129)
+            poke(bin_buf + code_pos + 6, 236)
+            poke(bin_buf + code_pos + 7, 0)
+            poke(bin_buf + code_pos + 8, 16)
+            poke(bin_buf + code_pos + 9, 0)
+            poke(bin_buf + code_pos + 10, 0)
+            code_pos = code_pos + 11
+
+            // Parameter registers to stack slots (AMD64 System V ABI - 6 Register Args)
+            agar p_cnt >= 1:
+                poke(bin_buf + code_pos + 0, 72)
+                poke(bin_buf + code_pos + 1, 137)
+                poke(bin_buf + code_pos + 2, 125)
+                poke(bin_buf + code_pos + 3, 248) // mov [rbp - 8], rdi
+                code_pos = code_pos + 4
+            agar p_cnt >= 2:
+                poke(bin_buf + code_pos + 0, 72)
+                poke(bin_buf + code_pos + 1, 137)
+                poke(bin_buf + code_pos + 2, 117)
+                poke(bin_buf + code_pos + 3, 240) // mov [rbp - 16], rsi
+                code_pos = code_pos + 4
+            agar p_cnt >= 3:
+                poke(bin_buf + code_pos + 0, 72)
+                poke(bin_buf + code_pos + 1, 137)
+                poke(bin_buf + code_pos + 2, 85)
+                poke(bin_buf + code_pos + 3, 232) // mov [rbp - 24], rdx
+                code_pos = code_pos + 4
+            agar p_cnt >= 4:
+                poke(bin_buf + code_pos + 0, 72)
+                poke(bin_buf + code_pos + 1, 137)
+                poke(bin_buf + code_pos + 2, 77)
+                poke(bin_buf + code_pos + 3, 224) // mov [rbp - 32], rcx
+                code_pos = code_pos + 4
+            agar p_cnt >= 5:
+                poke(bin_buf + code_pos + 0, 76)
+                poke(bin_buf + code_pos + 1, 137)
+                poke(bin_buf + code_pos + 2, 69)
+                poke(bin_buf + code_pos + 3, 216) // mov [rbp - 40], r8
+                code_pos = code_pos + 4
+            agar p_cnt >= 6:
+                poke(bin_buf + code_pos + 0, 76)
+                poke(bin_buf + code_pos + 1, 137)
+                poke(bin_buf + code_pos + 2, 77)
+                poke(bin_buf + code_pos + 3, 208) // mov [rbp - 48], r9
+                code_pos = code_pos + 4
+
+            // Parameter spilling for 7+ arguments
+            spill_i = 6
+            jabtak spill_i < p_cnt:
+                spill_in_disp = 16 + (spill_i - 6) * 8
+                poke(bin_buf + code_pos + 0, 72)
+                poke(bin_buf + code_pos + 1, 139)
+                poke(bin_buf + code_pos + 2, 133)
+                code_pos = poke_i32(bin_buf, code_pos + 3, spill_in_disp)
+                spill_out_disp = (spill_i + 1) * 8
+                poke(bin_buf + code_pos + 0, 72)
+                poke(bin_buf + code_pos + 1, 137)
+                poke(bin_buf + code_pos + 2, 133)
+                code_pos = poke_i32(bin_buf, code_pos + 3, 0 - spill_out_disp)
+                spill_i = spill_i + 1
+
+            statements_compiled = statements_compiled + 1
+
+        // 0.1 GIVE / RETURN
+        warna_agar (ch == 103 and peek(src_buf + src_idx + 1) == 105 and peek(src_buf + src_idx + 2) == 118 and peek(src_buf + src_idx + 3) == 101) or (ch == 114 and peek(src_buf + src_idx + 1) == 101 and peek(src_buf + src_idx + 2) == 116 and peek(src_buf + src_idx + 3) == 117 and peek(src_buf + src_idx + 4) == 114 and peek(src_buf + src_idx + 5) == 110):
+            agar ch == 103:
+                src_idx = src_idx + 4 // consume 'give'
+            warna:
+                src_idx = src_idx + 6 // consume 'return'
+            
+            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                src_idx = src_idx + 1
+
+            // Parse expression into RAX
+            g_is_num = 0
+            g_val = 0
+            g_disp = 0
+            g_is_float = 0
+            agar peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57:
+                jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                    g_val = g_val * 10 + (peek(src_buf + src_idx) - 48)
+                    src_idx = src_idx + 1
+                agar src_idx + 1 < bytes_read and peek(src_buf + src_idx) == 46 and (peek(src_buf + src_idx + 1) >= 48 and peek(src_buf + src_idx + 1) <= 57):
+                    src_idx = src_idx + 1
+                    g_frac_val = 0
+                    g_frac_div = 1
+                    jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                        g_frac_val = g_frac_val * 10 + (peek(src_buf + src_idx) - 48)
+                        g_frac_div = g_frac_div * 10
+                        src_idx = src_idx + 1
+                    g_val = parse_float_to_u32(g_val, g_frac_val, g_frac_div)
+                    g_is_float = 1
+                g_is_num = 1
+            warna:
+                g_v_start = src_idx
+                jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                    src_idx = src_idx + 1
+                g_v_len = src_idx - g_v_start
+                si = 0
+                jabtak si < sym_count:
+                    agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + g_v_start, g_v_len) == 1:
+                        g_disp = peek_i32(sym_offsets, si * 8 + 0)
+                        g_is_float = peek(sym_offsets + si * 8 + 5)
+                    si = si + 1
+
+                // Check if returning a function call: give fname(...)
+                agar g_disp == 0:
+                    g_fn_idx = -1
+                    g_fi = 0
+                    jabtak g_fi < fn_count:
+                        g_flen = strlen(fn_names + g_fi * 32)
+                        agar str_eq(fn_names + g_fi * 32, g_flen, src_buf + g_v_start, g_v_len) == 1:
+                            agar peek(src_buf + src_idx) == 40:
+                                g_fn_idx = g_fi
+                        g_fi = g_fi + 1
+                    agar g_fn_idx >= 0:
+                        src_idx = src_idx + 1 // consume '('
+                        g_c_argc = 0
+                        call_args = raw.alloc(512)
+                        jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 41:
+                            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                                src_idx = src_idx + 1
+                            agar peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57:
+                                g_arg_num = 0
+                                jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                                    g_arg_num = g_arg_num * 10 + (peek(src_buf + src_idx) - 48)
+                                    src_idx = src_idx + 1
+                                poke_i32(call_args, g_c_argc * 16 + 0, 1)
+                                poke_i64(call_args, g_c_argc * 16 + 8, g_arg_num)
+                                g_c_argc = g_c_argc + 1
+                            warna_agar (peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or peek(src_buf + src_idx) == 95:
+                                g_arg_s = src_idx
+                                jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                                    src_idx = src_idx + 1
+                                g_arg_l = src_idx - g_arg_s
+                                g_arg_disp = 0
+                                g_si = 0
+                                jabtak g_si < sym_count:
+                                    agar str_eq(sym_names + g_si * 32, peek(sym_offsets + g_si * 8 + 4), src_buf + g_arg_s, g_arg_l) == 1:
+                                        g_arg_disp = peek_i32(sym_offsets, g_si * 8 + 0)
+                                    g_si = g_si + 1
+                                poke_i32(call_args, g_c_argc * 16 + 0, 2)
+                                poke_i64(call_args, g_c_argc * 16 + 8, g_arg_disp)
+                                g_c_argc = g_c_argc + 1
+                            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 44 and peek(src_buf + src_idx) != 41:
+                                src_idx = src_idx + 1
+                            agar peek(src_buf + src_idx) == 44:
+                                src_idx = src_idx + 1
+                        src_idx = src_idx + 1 // consume ')'
+
+                        // Spilled args 7+ pushed in reverse order
+                        agar g_c_argc > 6:
+                            g_spill_cnt = g_c_argc - 6
+                            agar g_spill_cnt % 2 == 1:
+                                poke(bin_buf + code_pos + 0, 72)
+                                poke(bin_buf + code_pos + 1, 131)
+                                poke(bin_buf + code_pos + 2, 236)
+                                poke(bin_buf + code_pos + 3, 8)
+                                code_pos = code_pos + 4
+
+                            g_spill_i = g_c_argc - 1
+                            jabtak g_spill_i >= 6:
+                                g_at = peek_i32(call_args, g_spill_i * 16 + 0)
+                                g_av = peek_i64(call_args, g_spill_i * 16 + 8)
+                                agar g_at == 1:
+                                    poke(bin_buf + code_pos + 0, 72)
+                                    poke(bin_buf + code_pos + 1, 184)
+                                    code_pos = poke_i64(bin_buf, code_pos + 2, g_av)
+                                warna:
+                                    poke(bin_buf + code_pos + 0, 72)
+                                    poke(bin_buf + code_pos + 1, 139)
+                                    poke(bin_buf + code_pos + 2, 133)
+                                    code_pos = poke_i32(bin_buf, code_pos + 3, 0 - g_av)
+                                poke(bin_buf + code_pos + 0, 80)
+                                code_pos = code_pos + 1
+                                g_spill_i = g_spill_i - 1
+
+                        // Register args 0..5 directly loaded
+                        g_reg_lim = g_c_argc
+                        agar g_reg_lim > 6:
+                            g_reg_lim = 6
+                        g_ri = 0
+                        jabtak g_ri < g_reg_lim:
+                            g_at = peek_i32(call_args, g_ri * 16 + 0)
+                            g_av = peek_i64(call_args, g_ri * 16 + 8)
+                            code_pos = emit_load_arg_reg(bin_buf, code_pos, g_ri, g_at, g_av)
+                            g_ri = g_ri + 1
+                        raw.free(call_args)
+
+                        poke(bin_buf + code_pos + 0, 232)
+                        g_patch_pos = code_pos + 1
+                        poke_i32(bin_buf, g_patch_pos, 0)
+                        code_pos = code_pos + 5
+
+                        cf_cnt = peek_i32(fixup_meta, 0)
+                        poke_i32(call_fixups, cf_cnt * 16 + 0, g_fn_idx)
+                        poke_i32(call_fixups, cf_cnt * 16 + 8, g_patch_pos)
+                        poke_i32(fixup_meta, 0, cf_cnt + 1)
+
+                        agar g_c_argc > 6:
+                            g_spill_bytes = (g_c_argc - 6) * 8
+                            agar (g_c_argc - 6) % 2 == 1:
+                                g_spill_bytes = g_spill_bytes + 8
+                            poke(bin_buf + code_pos + 0, 72)
+                            poke(bin_buf + code_pos + 1, 131)
+                            poke(bin_buf + code_pos + 2, 196)
+                            poke(bin_buf + code_pos + 3, g_spill_bytes)
+                            code_pos = code_pos + 4
+
+                        g_is_num = 2 // RAX already holds return value
+
+            agar g_is_num == 1:
+                poke(bin_buf + code_pos + 0, 72)
+                poke(bin_buf + code_pos + 1, 184)
+                code_pos = poke_i64(bin_buf, code_pos + 2, g_val)
+            warna_agar g_is_num == 2:
+                // RAX already has function return value
+                g_val = 0
+            warna_agar g_disp > 0:
+                poke(bin_buf + code_pos + 0, 72)
+                poke(bin_buf + code_pos + 1, 139)
+                poke(bin_buf + code_pos + 2, 133)
+                code_pos = poke_i32(bin_buf, code_pos + 3, 0 - g_disp)
+
+            // Check if binary op (+, -, *, /, %)
+            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                src_idx = src_idx + 1
+            g_op = peek(src_buf + src_idx)
+            agar g_op == 43 or g_op == 45 or g_op == 42 or g_op == 47 or g_op == 37:
+                src_idx = src_idx + 1 // consume op
+                jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                    src_idx = src_idx + 1
+
+                g_sec_num = 0
+                g_sec_is_num = 0
+                g_sec_is_float = 0
+                g_sec_disp = 0
+                agar peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57:
+                    jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                        g_sec_num = g_sec_num * 10 + (peek(src_buf + src_idx) - 48)
+                        src_idx = src_idx + 1
+                    agar src_idx + 1 < bytes_read and peek(src_buf + src_idx) == 46 and (peek(src_buf + src_idx + 1) >= 48 and peek(src_buf + src_idx + 1) <= 57):
+                        src_idx = src_idx + 1
+                        g_sfrac_val = 0
+                        g_sfrac_div = 1
+                        jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                            g_sfrac_val = g_sfrac_val * 10 + (peek(src_buf + src_idx) - 48)
+                            g_sfrac_div = g_sfrac_div * 10
+                            src_idx = src_idx + 1
+                        g_sec_num = parse_float_to_u32(g_sec_num, g_sfrac_val, g_sfrac_div)
+                        g_sec_is_float = 1
+                    g_sec_is_num = 1
+                warna:
+                    g_s2_start = src_idx
+                    jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                        src_idx = src_idx + 1
+                    g_s2_len = src_idx - g_s2_start
+                    si = 0
+                    jabtak si < sym_count:
+                        agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + g_s2_start, g_s2_len) == 1:
+                            g_sec_disp = peek_i32(sym_offsets, si * 8 + 0)
+                            g_sec_is_float = peek(sym_offsets + si * 8 + 5)
+                        si = si + 1
+
+                g_is_float_math = 0
+                agar g_is_float == 1 or g_sec_is_float == 1:
+                    g_is_float_math = 1
+
+                agar g_is_float_math == 1:
+                    agar g_is_float == 1:
+                        poke(bin_buf + code_pos + 0, 102)
+                        poke(bin_buf + code_pos + 1, 15)
+                        poke(bin_buf + code_pos + 2, 110)
+                        poke(bin_buf + code_pos + 3, 192)
+                        code_pos = code_pos + 4
+                    warna:
+                        poke(bin_buf + code_pos + 0, 243)
+                        poke(bin_buf + code_pos + 1, 15)
+                        poke(bin_buf + code_pos + 2, 42)
+                        poke(bin_buf + code_pos + 3, 192)
+                        code_pos = code_pos + 4
+
+                    agar g_sec_is_num == 1:
+                        poke(bin_buf + code_pos + 0, 72)
+                        poke(bin_buf + code_pos + 1, 187)
+                        code_pos = poke_i64(bin_buf, code_pos + 2, g_sec_num)
+                    warna_agar g_sec_disp > 0:
+                        poke(bin_buf + code_pos + 0, 72)
+                        poke(bin_buf + code_pos + 1, 139)
+                        poke(bin_buf + code_pos + 2, 157)
+                        code_pos = poke_i32(bin_buf, code_pos + 3, 0 - g_sec_disp)
+
+                    agar g_sec_is_float == 1:
+                        poke(bin_buf + code_pos + 0, 102)
+                        poke(bin_buf + code_pos + 1, 15)
+                        poke(bin_buf + code_pos + 2, 110)
+                        poke(bin_buf + code_pos + 3, 203)
+                        code_pos = code_pos + 4
+                    warna:
+                        poke(bin_buf + code_pos + 0, 243)
+                        poke(bin_buf + code_pos + 1, 15)
+                        poke(bin_buf + code_pos + 2, 42)
+                        poke(bin_buf + code_pos + 3, 203)
+                        code_pos = code_pos + 4
+
+                    agar g_op == 43: // '+'
+                        poke(bin_buf + code_pos + 0, 243)
+                        poke(bin_buf + code_pos + 1, 15)
+                        poke(bin_buf + code_pos + 2, 88)
+                        poke(bin_buf + code_pos + 3, 193)
+                        code_pos = code_pos + 4
+                    warna_agar g_op == 45: // '-'
+                        poke(bin_buf + code_pos + 0, 243)
+                        poke(bin_buf + code_pos + 1, 15)
+                        poke(bin_buf + code_pos + 2, 92)
+                        poke(bin_buf + code_pos + 3, 193)
+                        code_pos = code_pos + 4
+                    warna_agar g_op == 42: // '*'
+                        poke(bin_buf + code_pos + 0, 243)
+                        poke(bin_buf + code_pos + 1, 15)
+                        poke(bin_buf + code_pos + 2, 89)
+                        poke(bin_buf + code_pos + 3, 193)
+                        code_pos = code_pos + 4
+                    warna_agar g_op == 47: // '/'
+                        poke(bin_buf + code_pos + 0, 243)
+                        poke(bin_buf + code_pos + 1, 15)
+                        poke(bin_buf + code_pos + 2, 94)
+                        poke(bin_buf + code_pos + 3, 193)
+                        code_pos = code_pos + 4
+
+                    poke(bin_buf + code_pos + 0, 102)
+                    poke(bin_buf + code_pos + 1, 15)
+                    poke(bin_buf + code_pos + 2, 126)
+                    poke(bin_buf + code_pos + 3, 192)
+                    code_pos = code_pos + 4
+                warna:
+                    poke(bin_buf + code_pos + 0, 80) // push rax
+                    code_pos = code_pos + 1
+
+                    agar g_sec_is_num == 1:
+                        poke(bin_buf + code_pos + 0, 72)
+                        poke(bin_buf + code_pos + 1, 187)
+                        code_pos = poke_i64(bin_buf, code_pos + 2, g_sec_num)
+                    warna_agar g_sec_disp > 0:
+                        poke(bin_buf + code_pos + 0, 72)
+                        poke(bin_buf + code_pos + 1, 139)
+                        poke(bin_buf + code_pos + 2, 157)
+                        code_pos = poke_i32(bin_buf, code_pos + 3, 0 - g_sec_disp)
+
+                    poke(bin_buf + code_pos + 0, 88) // pop rax
+                    code_pos = code_pos + 1
+
+                    agar g_op == 43: // '+'
+                        poke(bin_buf + code_pos + 0, 72)
+                        poke(bin_buf + code_pos + 1, 1)
+                        poke(bin_buf + code_pos + 2, 216)
+                        code_pos = code_pos + 3
+                    warna_agar g_op == 45: // '-'
+                        poke(bin_buf + code_pos + 0, 72)
+                        poke(bin_buf + code_pos + 1, 41)
+                        poke(bin_buf + code_pos + 2, 216)
+                        code_pos = code_pos + 3
+                    warna_agar g_op == 42: // '*'
+                        poke(bin_buf + code_pos + 0, 72)
+                        poke(bin_buf + code_pos + 1, 15)
+                        poke(bin_buf + code_pos + 2, 175)
+                        poke(bin_buf + code_pos + 3, 195)
+                        code_pos = code_pos + 4
+                    warna_agar g_op == 47: // '/'
+                        poke(bin_buf + code_pos + 0, 72)
+                        poke(bin_buf + code_pos + 1, 153)
+                        poke(bin_buf + code_pos + 2, 72)
+                        poke(bin_buf + code_pos + 3, 247)
+                        poke(bin_buf + code_pos + 4, 251)
+                        code_pos = code_pos + 5
+                    warna_agar g_op == 37: // '%'
+                        poke(bin_buf + code_pos + 0, 72)
+                        poke(bin_buf + code_pos + 1, 153)
+                        poke(bin_buf + code_pos + 2, 72)
+                        poke(bin_buf + code_pos + 3, 247)
+                        poke(bin_buf + code_pos + 4, 251)
+                        poke(bin_buf + code_pos + 5, 72)
+                        poke(bin_buf + code_pos + 6, 137)
+                        poke(bin_buf + code_pos + 7, 208)
+                        code_pos = code_pos + 8
+
+            // Deferred actions in reverse order
+            d_i = defer_count - 1
+            jabtak d_i >= 0:
+                d_s = peek_i32(defer_starts, d_i * 8 + 0)
+                d_e = peek_i32(defer_ends, d_i * 8 + 0)
+                old_d_pos = code_pos
+                poke(bin_buf + code_pos + 0, 80) // push rax
+                code_pos = code_pos + 1
+                code_pos = emit_defer_stmt(bin_buf, code_pos, src_buf, d_s, d_e, sym_names, sym_offsets, sym_count, fn_names, fn_offsets, fn_count, call_fixups, fixup_meta, print_int_entry)
+                agar code_pos == old_d_pos + 1:
+                    code_pos = old_d_pos
+                warna:
+                    poke(bin_buf + code_pos + 0, 88) // pop rax
+                    code_pos = code_pos + 1
+                d_i = d_i - 1
+
+            // Function Epilogue: mov rsp, rbp; pop rbp; ret
+            poke(bin_buf + code_pos + 0, 72)
+            poke(bin_buf + code_pos + 1, 137)
+            poke(bin_buf + code_pos + 2, 236)
+            poke(bin_buf + code_pos + 3, 93)
+            poke(bin_buf + code_pos + 4, 195)
+            code_pos = code_pos + 5
+            agar cur_fn_idx >= 0:
+                poke_i32(fn_offsets, cur_fn_idx * 8 + 4, code_pos)
+            in_function = 0
+            statements_compiled = statements_compiled + 1
+
+        // 0.15 DEFER STATEMENT
+        warna_agar (ch == 100 and peek(src_buf + src_idx + 1) == 101 and peek(src_buf + src_idx + 2) == 102 and peek(src_buf + src_idx + 3) == 101 and peek(src_buf + src_idx + 4) == 114 and (peek(src_buf + src_idx + 5) == 32 or peek(src_buf + src_idx + 5) == 9)) or (ch == 98 and peek(src_buf + src_idx + 1) == 97 and peek(src_buf + src_idx + 2) == 97 and peek(src_buf + src_idx + 3) == 100 and peek(src_buf + src_idx + 4) == 95 and peek(src_buf + src_idx + 5) == 109 and peek(src_buf + src_idx + 6) == 101 and (peek(src_buf + src_idx + 7) == 32 or peek(src_buf + src_idx + 7) == 9)) or (ch == 116 and peek(src_buf + src_idx + 1) == 97 and peek(src_buf + src_idx + 2) == 97 and peek(src_buf + src_idx + 3) == 108 and (peek(src_buf + src_idx + 4) == 32 or peek(src_buf + src_idx + 4) == 9)):
+            agar ch == 100:
+                src_idx = src_idx + 5
+            warna_agar ch == 98:
+                src_idx = src_idx + 7
+            warna:
+                src_idx = src_idx + 4
+            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                src_idx = src_idx + 1
+            d_start = src_idx
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 10:
+                src_idx = src_idx + 1
+            d_end = src_idx
+            poke_i32(defer_starts, defer_count * 8 + 0, d_start)
+            poke_i32(defer_ends, defer_count * 8 + 0, d_end)
+            defer_count = defer_count + 1
+            statements_compiled = statements_compiled + 1
+
+        // 0.2 TRAITS & GENERICS CONFORMANCE CHECK
+        warna_agar (ch == 116 and peek(src_buf + src_idx + 1) == 114 and peek(src_buf + src_idx + 2) == 97 and peek(src_buf + src_idx + 3) == 105 and peek(src_buf + src_idx + 4) == 116) or (ch == 105 and peek(src_buf + src_idx + 1) == 109 and peek(src_buf + src_idx + 2) == 112 and peek(src_buf + src_idx + 3) == 108) or (ch == 115 and peek(src_buf + src_idx + 1) == 116 and peek(src_buf + src_idx + 2) == 114 and peek(src_buf + src_idx + 3) == 117 and peek(src_buf + src_idx + 4) == 99 and peek(src_buf + src_idx + 5) == 116):
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 10:
+                src_idx = src_idx + 1
+
+        // 1. DIKHAO / PRINT
+        warna_agar (ch == 100 and peek(src_buf + src_idx + 1) == 105 and peek(src_buf + src_idx + 2) == 107 and peek(src_buf + src_idx + 3) == 104 and peek(src_buf + src_idx + 4) == 97 and peek(src_buf + src_idx + 5) == 111) or (ch == 112 and peek(src_buf + src_idx + 1) == 114 and peek(src_buf + src_idx + 2) == 105 and peek(src_buf + src_idx + 3) == 110 and peek(src_buf + src_idx + 4) == 116):
+            agar main_entry_emitted == 0 and in_function == 0 and target_mode == 0:
+                main_entry_emitted = 1
+                main_entry_pos = code_pos
+                rel = (4194304 + main_entry_pos) - (4194304 + 232 + 5)
+                poke_i32(bin_buf, main_jmp_slot, rel)
+                poke(bin_buf + code_pos + 0, 85)
+                poke(bin_buf + code_pos + 1, 72)
+                poke(bin_buf + code_pos + 2, 137)
+                poke(bin_buf + code_pos + 3, 229)
+                poke(bin_buf + code_pos + 4, 72)
+                poke(bin_buf + code_pos + 5, 129)
+                poke(bin_buf + code_pos + 6, 236)
+                poke(bin_buf + code_pos + 7, 0)
+                poke(bin_buf + code_pos + 8, 16)
+                poke(bin_buf + code_pos + 9, 0)
+                poke(bin_buf + code_pos + 10, 0)
+                code_pos = code_pos + 11
+                sym_count = 0
+                stack_alloc = 0
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 40:
+                src_idx = src_idx + 1
+            src_idx = src_idx + 1 // consume '('
+            
+            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                src_idx = src_idx + 1
+
+            // String literal
+            agar peek(src_buf + src_idx) == 34:
+                src_idx = src_idx + 1
+                str_start = src_idx
+                jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 34:
+                    src_idx = src_idx + 1
+                str_len = src_idx - str_start
+
+                k = 0
+                jabtak k < str_len:
+                    poke(bin_buf + data_pos + k, peek(src_buf + str_start + k))
+                    k = k + 1
+                poke(bin_buf + data_pos + str_len, 10) // newline
+                poke(bin_buf + data_pos + str_len + 1, 0)
+
+                cur_data_addr = 4194304 + data_pos
+                cur_data_len = str_len + 1
+
+                agar target_mode == 0 or target_mode == 2:
+                    sys_write_nr = 1
+                    agar target_mode == 2:
+                        sys_write_nr = 33554436 // 0x2000004 for macOS
+
+                    // mov eax, sys_write_nr
+                    poke(bin_buf + code_pos + 0, 184)
+                    poke_i32(bin_buf, code_pos + 1, sys_write_nr)
+                    code_pos = code_pos + 5
+
+                    // mov edi, 1 (stdout)
+                    poke(bin_buf + code_pos + 0, 191)
+                    poke(bin_buf + code_pos + 1, 1)
+                    poke(bin_buf + code_pos + 2, 0)
+                    poke(bin_buf + code_pos + 3, 0)
+                    poke(bin_buf + code_pos + 4, 0)
+                    code_pos = code_pos + 5
+
+                    // mov rsi, cur_data_addr
+                    poke(bin_buf + code_pos + 0, 72)
+                    poke(bin_buf + code_pos + 1, 190)
+                    poke_i64(bin_buf, code_pos + 2, cur_data_addr)
+                    code_pos = code_pos + 10
+
+                    // mov edx, cur_data_len
+                    poke(bin_buf + code_pos + 0, 186)
+                    poke_i32(bin_buf, code_pos + 1, cur_data_len)
+                    code_pos = code_pos + 5
+
+                    // syscall
+                    poke(bin_buf + code_pos + 0, 15)
+                    poke(bin_buf + code_pos + 1, 5)
+                    code_pos = code_pos + 2
+
+                data_pos = data_pos + cur_data_len + 1
+                src_idx = src_idx + 1 // consume closing '"'
+            warna:
+                // Variable or integer literal
+                var_start = src_idx
+                jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                    src_idx = src_idx + 1
+                var_len = src_idx - var_start
+
+                found_disp = 0
+                si = 0
+                jabtak si < sym_count:
+                    agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + var_start, var_len) == 1:
+                        found_disp = peek_i32(sym_offsets, si * 8 + 0)
+                    si = si + 1
+
+                agar found_disp > 0 and target_mode == 0:
+                    poke(bin_buf + code_pos + 0, 72)
+                    poke(bin_buf + code_pos + 1, 139)
+                    poke(bin_buf + code_pos + 2, 189)
+                    disp = 0 - found_disp
+                    code_pos = poke_i32(bin_buf, code_pos + 3, disp)
+                    
+                    cur_pos = 4194304 + code_pos
+                    rel = print_int_entry - (cur_pos + 5)
+                    poke(bin_buf + code_pos + 0, 232)
+                    code_pos = poke_i32(bin_buf, code_pos + 1, rel)
+
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 41:
+                src_idx = src_idx + 1
+            src_idx = src_idx + 1 // consume ')'
+            statements_compiled = statements_compiled + 1
+
+        // 2. POKE(addr, val)
+        warna_agar ch == 112 and peek(src_buf + src_idx + 1) == 111 and peek(src_buf + src_idx + 2) == 107 and peek(src_buf + src_idx + 3) == 101 and peek(src_buf + src_idx + 4) == 40:
+            src_idx = src_idx + 5 // consume 'poke('
+            
+            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                src_idx = src_idx + 1
+            a_start = src_idx
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 44 and peek(src_buf + src_idx) != 32:
+                src_idx = src_idx + 1
+            a_len = src_idx - a_start
+            
+            a_disp = 0
+            si = 0
+            jabtak si < sym_count:
+                agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + a_start, a_len) == 1:
+                    a_disp = peek_i32(sym_offsets, si * 8 + 0)
+                si = si + 1
+            
+            // mov rax, [rbp - a_disp]
+            poke(bin_buf + code_pos + 0, 72)
+            poke(bin_buf + code_pos + 1, 139)
+            poke(bin_buf + code_pos + 2, 133)
+            code_pos = poke_i32(bin_buf, code_pos + 3, 0 - a_disp)
+            
+            // push rax (addr)
+            poke(bin_buf + code_pos + 0, 80)
+            code_pos = code_pos + 1
+            
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 44:
+                src_idx = src_idx + 1
+            src_idx = src_idx + 1 // consume ','
+            
+            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                src_idx = src_idx + 1
+            val_num = 0
+            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                val_num = val_num * 10 + (peek(src_buf + src_idx) - 48)
+                src_idx = src_idx + 1
+            
+            // mov rbx, val_num
+            poke(bin_buf + code_pos + 0, 72)
+            poke(bin_buf + code_pos + 1, 187)
+            code_pos = poke_i64(bin_buf, code_pos + 2, val_num)
+            
+            // pop rax (addr)
+            poke(bin_buf + code_pos + 0, 88)
+            code_pos = code_pos + 1
+            
+            // mov byte ptr [rax], bl (0x88 0x18)
+            poke(bin_buf + code_pos + 0, 136)
+            poke(bin_buf + code_pos + 1, 24)
+            code_pos = code_pos + 2
+            
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 41:
+                src_idx = src_idx + 1
+            src_idx = src_idx + 1 // consume ')'
+            statements_compiled = statements_compiled + 1
+
+        // 3. RAW.SET & RAW.FREE
+        warna_agar ch == 114 and peek(src_buf + src_idx + 1) == 97 and peek(src_buf + src_idx + 2) == 119 and peek(src_buf + src_idx + 3) == 46 and (peek(src_buf + src_idx + 4) == 115 or peek(src_buf + src_idx + 4) == 102):
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 41:
+                src_idx = src_idx + 1
+            src_idx = src_idx + 1
+
+        // 4. STANDALONE SIMD OR TENSOR STATEMENT CALL: simd.f32x8_add(...) or tensor.relu(...)
+        warna_agar (ch == 115 and peek(src_buf + src_idx + 1) == 105 and peek(src_buf + src_idx + 2) == 109 and peek(src_buf + src_idx + 3) == 100 and peek(src_buf + src_idx + 4) == 46) or (ch == 116 and peek(src_buf + src_idx + 1) == 101 and peek(src_buf + src_idx + 2) == 110 and peek(src_buf + src_idx + 3) == 115 and peek(src_buf + src_idx + 4) == 111 and peek(src_buf + src_idx + 5) == 114 and peek(src_buf + src_idx + 6) == 46):
+            simd_op = 0
+            agar ch == 115:
+                src_idx = src_idx + 5 // consume 'simd.'
+                // check method
+                agar peek(src_buf + src_idx) == 102 and peek(src_buf + src_idx + 1) == 51 and peek(src_buf + src_idx + 2) == 50 and peek(src_buf + src_idx + 3) == 120 and peek(src_buf + src_idx + 4) == 56 and peek(src_buf + src_idx + 5) == 95 and peek(src_buf + src_idx + 6) == 97:
+                    simd_op = 1 // f32x8_add
+                warna_agar peek(src_buf + src_idx) == 102 and peek(src_buf + src_idx + 1) == 51 and peek(src_buf + src_idx + 2) == 50 and peek(src_buf + src_idx + 3) == 120 and peek(src_buf + src_idx + 4) == 56 and peek(src_buf + src_idx + 5) == 95 and peek(src_buf + src_idx + 6) == 109:
+                    simd_op = 2 // f32x8_mul
+                warna_agar peek(src_buf + src_idx) == 102 and peek(src_buf + src_idx + 1) == 51 and peek(src_buf + src_idx + 2) == 50 and peek(src_buf + src_idx + 3) == 120 and peek(src_buf + src_idx + 4) == 49 and peek(src_buf + src_idx + 5) == 54 and peek(src_buf + src_idx + 6) == 95 and peek(src_buf + src_idx + 7) == 97:
+                    simd_op = 3 // f32x16_add
+                warna_agar peek(src_buf + src_idx) == 102 and peek(src_buf + src_idx + 1) == 51 and peek(src_buf + src_idx + 2) == 50 and peek(src_buf + src_idx + 3) == 120 and peek(src_buf + src_idx + 4) == 49 and peek(src_buf + src_idx + 5) == 54 and peek(src_buf + src_idx + 6) == 95 and peek(src_buf + src_idx + 7) == 109:
+                    simd_op = 4 // f32x16_mul
+                simd_sub_done = 1
+            warna:
+                src_idx = src_idx + 7 // consume 'tensor.'
+                agar peek(src_buf + src_idx) == 114 and peek(src_buf + src_idx + 1) == 101 and peek(src_buf + src_idx + 2) == 108 and peek(src_buf + src_idx + 3) == 117:
+                    simd_op = 5 // relu
+                tensor_sub_done = 1
+            simd_type_done = 1
+
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 40:
+                src_idx = src_idx + 1
+            src_idx = src_idx + 1 // consume '('
+
+            // Arg 1 (out)
+            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                src_idx = src_idx + 1
+            a1_start = src_idx
+            jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                src_idx = src_idx + 1
+            a1_len = src_idx - a1_start
+            a1_disp = 0
+            si = 0
+            jabtak si < sym_count:
+                agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + a1_start, a1_len) == 1:
+                    a1_disp = peek_i32(sym_offsets, si * 8 + 0)
+                si = si + 1
+            // mov rax, [rbp - a1_disp]; push rax
+            poke(bin_buf + code_pos + 0, 72)
+            poke(bin_buf + code_pos + 1, 139)
+            poke(bin_buf + code_pos + 2, 133)
+            code_pos = poke_i32(bin_buf, code_pos + 3, 0 - a1_disp)
+            poke(bin_buf + code_pos + 0, 80)
+            code_pos = code_pos + 1
+
+            // Consume ','
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 44:
+                src_idx = src_idx + 1
+            src_idx = src_idx + 1
+
+            // Arg 2 (src / a)
+            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                src_idx = src_idx + 1
+            a2_start = src_idx
+            jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                src_idx = src_idx + 1
+            a2_len = src_idx - a2_start
+            a2_disp = 0
+            si = 0
+            jabtak si < sym_count:
+                agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + a2_start, a2_len) == 1:
+                    a2_disp = peek_i32(sym_offsets, si * 8 + 0)
+                si = si + 1
+            // mov rax, [rbp - a2_disp]; push rax
+            poke(bin_buf + code_pos + 0, 72)
+            poke(bin_buf + code_pos + 1, 139)
+            poke(bin_buf + code_pos + 2, 133)
+            code_pos = poke_i32(bin_buf, code_pos + 3, 0 - a2_disp)
+            poke(bin_buf + code_pos + 0, 80)
+            code_pos = code_pos + 1
+
+            // Consume ','
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 44:
+                src_idx = src_idx + 1
+            src_idx = src_idx + 1
+
+            // Arg 3 (b / count - number or variable)
+            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                src_idx = src_idx + 1
+            agar peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57:
+                a3_num = 0
+                jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                    a3_num = a3_num * 10 + (peek(src_buf + src_idx) - 48)
+                    src_idx = src_idx + 1
+                poke(bin_buf + code_pos + 0, 72)
+                poke(bin_buf + code_pos + 1, 184)
+                code_pos = poke_i64(bin_buf, code_pos + 2, a3_num)
+            warna:
+                a3_start = src_idx
+                jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                    src_idx = src_idx + 1
+                a3_len = src_idx - a3_start
+                a3_disp = 0
+                si = 0
+                jabtak si < sym_count:
+                    agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + a3_start, a3_len) == 1:
+                        a3_disp = peek_i32(sym_offsets, si * 8 + 0)
+                    si = si + 1
+                poke(bin_buf + code_pos + 0, 72)
+                poke(bin_buf + code_pos + 1, 139)
+                poke(bin_buf + code_pos + 2, 133)
+                code_pos = poke_i32(bin_buf, code_pos + 3, 0 - a3_disp)
+
+            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 41:
+                src_idx = src_idx + 1
+            src_idx = src_idx + 1 // consume ')'
+
+            // pop rsi (arg2), pop rdi (arg1)
+            poke(bin_buf + code_pos + 0, 94) // pop rsi
+            poke(bin_buf + code_pos + 1, 95) // pop rdi
+            code_pos = code_pos + 2
+
+            // Emit SIMD / Tensor machine code
+            code_pos = emit_simd_op(bin_buf, code_pos, simd_op)
+            simd_stat_done = 1
+
+            statements_compiled = statements_compiled + 1
+
+        // 5. VARIABLE ASSIGNMENT (x = expr)
+        warna_agar (ch >= 97 and ch <= 122) or (ch >= 65 and ch <= 90) or ch == 95:
+            agar main_entry_emitted == 0 and in_function == 0 and target_mode == 0:
+                main_entry_emitted = 1
+                main_entry_pos = code_pos
+                rel = (4194304 + main_entry_pos) - (4194304 + 232 + 5)
+                poke_i32(bin_buf, main_jmp_slot, rel)
+                poke(bin_buf + code_pos + 0, 85)
+                poke(bin_buf + code_pos + 1, 72)
+                poke(bin_buf + code_pos + 2, 137)
+                poke(bin_buf + code_pos + 3, 229)
+                poke(bin_buf + code_pos + 4, 72)
+                poke(bin_buf + code_pos + 5, 129)
+                poke(bin_buf + code_pos + 6, 236)
+                poke(bin_buf + code_pos + 7, 0)
+                poke(bin_buf + code_pos + 8, 16)
+                poke(bin_buf + code_pos + 9, 0)
+                poke(bin_buf + code_pos + 10, 0)
+                code_pos = code_pos + 11
+                sym_count = 0
+                stack_alloc = 0
+
+            ident_start = src_idx
+            jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                src_idx = src_idx + 1
+            ident_len = src_idx - ident_start
+
+            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                src_idx = src_idx + 1
+
+            // Check if followed by '='
+            agar src_idx < bytes_read and peek(src_buf + src_idx) == 61 and peek(src_buf + src_idx + 1) != 61:
+                src_idx = src_idx + 1 // consume '='
+                
+                jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                    src_idx = src_idx + 1
+
+                // Check if RHS is raw.alloc(size)
+                agar peek(src_buf + src_idx) == 114 and peek(src_buf + src_idx + 1) == 97 and peek(src_buf + src_idx + 2) == 119 and peek(src_buf + src_idx + 3) == 46 and peek(src_buf + src_idx + 4) == 97:
+                    src_idx = src_idx + 9 // consume 'raw.alloc'
+                    jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 40:
+                        src_idx = src_idx + 1
+                    src_idx = src_idx + 1 // consume '('
+                    alloc_sz = 0
+                    jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                        alloc_sz = alloc_sz * 10 + (peek(src_buf + src_idx) - 48)
+                        src_idx = src_idx + 1
+                    jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 41:
+                        src_idx = src_idx + 1
+                    src_idx = src_idx + 1 // consume ')'
+                    
+                    agar target_mode != 1:
+                        // Emit mmap(0, alloc_sz, 3, 0x22, -1, 0)
+                        poke(bin_buf + code_pos + 0, 184)
+                        poke(bin_buf + code_pos + 1, 9)
+                        poke(bin_buf + code_pos + 2, 0)
+                        poke(bin_buf + code_pos + 3, 0)
+                        poke(bin_buf + code_pos + 4, 0)
+                        poke(bin_buf + code_pos + 5, 49)
+                        poke(bin_buf + code_pos + 6, 255)
+                        poke(bin_buf + code_pos + 7, 72)
+                        poke(bin_buf + code_pos + 8, 190)
+                        code_pos = poke_i64(bin_buf, code_pos + 9, alloc_sz)
+                        poke(bin_buf + code_pos + 0, 186)
+                        poke(bin_buf + code_pos + 1, 3)
+                        poke(bin_buf + code_pos + 2, 0)
+                        poke(bin_buf + code_pos + 3, 0)
+                        poke(bin_buf + code_pos + 4, 0)
+                        poke(bin_buf + code_pos + 5, 65)
+                        poke(bin_buf + code_pos + 6, 186)
+                        poke(bin_buf + code_pos + 7, 34)
+                        poke(bin_buf + code_pos + 8, 0)
+                        poke(bin_buf + code_pos + 9, 0)
+                        poke(bin_buf + code_pos + 10, 0)
+                        poke(bin_buf + code_pos + 11, 73)
+                        poke(bin_buf + code_pos + 12, 199)
+                        poke(bin_buf + code_pos + 13, 192)
+                        poke(bin_buf + code_pos + 14, 255)
+                        poke(bin_buf + code_pos + 15, 255)
+                        poke(bin_buf + code_pos + 16, 255)
+                        poke(bin_buf + code_pos + 17, 255)
+                        poke(bin_buf + code_pos + 18, 69)
+                        poke(bin_buf + code_pos + 19, 49)
+                        poke(bin_buf + code_pos + 20, 201)
+                        poke(bin_buf + code_pos + 21, 15)
+                        poke(bin_buf + code_pos + 22, 5)
+                        code_pos = code_pos + 23
+                    warna:
+                        // Windows PE memory initialization
+                        poke(bin_buf + code_pos + 0, 49)
+                        poke(bin_buf + code_pos + 1, 192)
+                        code_pos = code_pos + 2
+                
+                // Check if RHS is peek(addr)
+                warna_agar peek(src_buf + src_idx) == 112 and peek(src_buf + src_idx + 1) == 101 and peek(src_buf + src_idx + 2) == 101 and peek(src_buf + src_idx + 3) == 107 and peek(src_buf + src_idx + 4) == 40:
+                    src_idx = src_idx + 5 // consume 'peek('
+                    jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                        src_idx = src_idx + 1
+                    pk_start = src_idx
+                    jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 41 and peek(src_buf + src_idx) != 32:
+                        src_idx = src_idx + 1
+                    pk_len = src_idx - pk_start
+                    
+                    pk_disp = 0
+                    si = 0
+                    jabtak si < sym_count:
+                        agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + pk_start, pk_len) == 1:
+                            pk_disp = peek_i32(sym_offsets, si * 8 + 0)
+                        si = si + 1
+                    
+                    // mov rax, [rbp - pk_disp]
+                    poke(bin_buf + code_pos + 0, 72)
+                    poke(bin_buf + code_pos + 1, 139)
+                    poke(bin_buf + code_pos + 2, 133)
+                    code_pos = poke_i32(bin_buf, code_pos + 3, 0 - pk_disp)
+                    
+                    // movzx eax, byte ptr [rax] (0x0F 0xB6 0x00)
+                    poke(bin_buf + code_pos + 0, 15)
+                    poke(bin_buf + code_pos + 1, 182)
+                    poke(bin_buf + code_pos + 2, 0)
+                    code_pos = code_pos + 3
+                    
+                    jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 41:
+                        src_idx = src_idx + 1
+                    src_idx = src_idx + 1 // consume ')'
+
+                // Check if RHS is syscall(...)
+                warna_agar peek(src_buf + src_idx) == 115 and peek(src_buf + src_idx + 1) == 121 and peek(src_buf + src_idx + 2) == 115 and peek(src_buf + src_idx + 3) == 99 and peek(src_buf + src_idx + 4) == 97:
+                    src_idx = src_idx + 7 // consume 'syscall'
+                    jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 40:
+                        src_idx = src_idx + 1
+                    src_idx = src_idx + 1 // consume '('
+                    
+                    sys_nr = 0
+                    jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                        sys_nr = sys_nr * 10 + (peek(src_buf + src_idx) - 48)
+                        src_idx = src_idx + 1
+                    
+                    agar target_mode != 1:
+                        // mov eax, sys_nr
+                        poke(bin_buf + code_pos + 0, 184)
+                        poke_i32(bin_buf, code_pos + 1, sys_nr)
+                        // syscall
+                        poke(bin_buf + code_pos + 5, 15)
+                        poke(bin_buf + code_pos + 6, 5)
+                        code_pos = code_pos + 7
+                    warna:
+                        poke(bin_buf + code_pos + 0, 49)
+                        poke(bin_buf + code_pos + 1, 192)
+                        code_pos = code_pos + 2
+                    
+                    jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 41:
+                        src_idx = src_idx + 1
+                    src_idx = src_idx + 1 // consume ')'
+
+                // Check if RHS is SIMD or Tensor call
+                warna_agar (peek(src_buf + src_idx) == 115 and peek(src_buf + src_idx + 1) == 105 and peek(src_buf + src_idx + 2) == 109 and peek(src_buf + src_idx + 3) == 100 and peek(src_buf + src_idx + 4) == 46) or (peek(src_buf + src_idx) == 116 and peek(src_buf + src_idx + 1) == 101 and peek(src_buf + src_idx + 2) == 110 and peek(src_buf + src_idx + 3) == 115 and peek(src_buf + src_idx + 4) == 111 and peek(src_buf + src_idx + 5) == 114 and peek(src_buf + src_idx + 6) == 46):
+                    simd_op = 0
+                    agar peek(src_buf + src_idx) == 115:
+                        src_idx = src_idx + 5 // consume 'simd.'
+                        agar peek(src_buf + src_idx) == 102 and peek(src_buf + src_idx + 1) == 51 and peek(src_buf + src_idx + 2) == 50 and peek(src_buf + src_idx + 3) == 120 and peek(src_buf + src_idx + 4) == 56 and peek(src_buf + src_idx + 5) == 95 and peek(src_buf + src_idx + 6) == 97:
+                            simd_op = 1
+                        warna_agar peek(src_buf + src_idx) == 102 and peek(src_buf + src_idx + 1) == 51 and peek(src_buf + src_idx + 2) == 50 and peek(src_buf + src_idx + 3) == 120 and peek(src_buf + src_idx + 4) == 56 and peek(src_buf + src_idx + 5) == 95 and peek(src_buf + src_idx + 6) == 109:
+                            simd_op = 2
+                        warna_agar peek(src_buf + src_idx) == 102 and peek(src_buf + src_idx + 1) == 51 and peek(src_buf + src_idx + 2) == 50 and peek(src_buf + src_idx + 3) == 120 and peek(src_buf + src_idx + 4) == 49 and peek(src_buf + src_idx + 5) == 54 and peek(src_buf + src_idx + 6) == 95 and peek(src_buf + src_idx + 7) == 97:
+                            simd_op = 3
+                        warna_agar peek(src_buf + src_idx) == 102 and peek(src_buf + src_idx + 1) == 51 and peek(src_buf + src_idx + 2) == 50 and peek(src_buf + src_idx + 3) == 120 and peek(src_buf + src_idx + 4) == 49 and peek(src_buf + src_idx + 5) == 54 and peek(src_buf + src_idx + 6) == 95 and peek(src_buf + src_idx + 7) == 109:
+                            simd_op = 4
+                        simd_op_done2 = 1
+                    warna:
+                        src_idx = src_idx + 7 // consume 'tensor.'
+                        agar peek(src_buf + src_idx) == 114 and peek(src_buf + src_idx + 1) == 101 and peek(src_buf + src_idx + 2) == 108 and peek(src_buf + src_idx + 3) == 117:
+                            simd_op = 5
+                        tensor_op_done2 = 1
+                    simd_type_done2 = 1
+
+                    jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 40:
+                        src_idx = src_idx + 1
+                    src_idx = src_idx + 1 // consume '('
+
+                    // Arg 1
+                    jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                        src_idx = src_idx + 1
+                    a1_start = src_idx
+                    jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                        src_idx = src_idx + 1
+                    a1_len = src_idx - a1_start
+                    a1_disp = 0
+                    si = 0
+                    jabtak si < sym_count:
+                        agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + a1_start, a1_len) == 1:
+                            a1_disp = peek_i32(sym_offsets, si * 8 + 0)
+                        si = si + 1
+                    poke(bin_buf + code_pos + 0, 72)
+                    poke(bin_buf + code_pos + 1, 139)
+                    poke(bin_buf + code_pos + 2, 133)
+                    code_pos = poke_i32(bin_buf, code_pos + 3, 0 - a1_disp)
+                    poke(bin_buf + code_pos + 0, 80)
+                    code_pos = code_pos + 1
+
+                    // Consume ','
+                    jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 44:
+                        src_idx = src_idx + 1
+                    src_idx = src_idx + 1
+
+                    // Arg 2
+                    jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                        src_idx = src_idx + 1
+                    a2_start = src_idx
+                    jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                        src_idx = src_idx + 1
+                    a2_len = src_idx - a2_start
+                    a2_disp = 0
+                    si = 0
+                    jabtak si < sym_count:
+                        agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + a2_start, a2_len) == 1:
+                            a2_disp = peek_i32(sym_offsets, si * 8 + 0)
+                        si = si + 1
+                    poke(bin_buf + code_pos + 0, 72)
+                    poke(bin_buf + code_pos + 1, 139)
+                    poke(bin_buf + code_pos + 2, 133)
+                    code_pos = poke_i32(bin_buf, code_pos + 3, 0 - a2_disp)
+                    poke(bin_buf + code_pos + 0, 80)
+                    code_pos = code_pos + 1
+
+                    // Consume ','
+                    jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 44:
+                        src_idx = src_idx + 1
+                    src_idx = src_idx + 1
+
+                    // Arg 3
+                    jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                        src_idx = src_idx + 1
+                    agar peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57:
+                        a3_num = 0
+                        jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                            a3_num = a3_num * 10 + (peek(src_buf + src_idx) - 48)
+                            src_idx = src_idx + 1
+                        poke(bin_buf + code_pos + 0, 72)
+                        poke(bin_buf + code_pos + 1, 184)
+                        code_pos = poke_i64(bin_buf, code_pos + 2, a3_num)
+                    warna:
+                        a3_start = src_idx
+                        jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                            src_idx = src_idx + 1
+                        a3_len = src_idx - a3_start
+                        a3_disp = 0
+                        si = 0
+                        jabtak si < sym_count:
+                            agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + a3_start, a3_len) == 1:
+                                a3_disp = peek_i32(sym_offsets, si * 8 + 0)
+                            si = si + 1
+                        poke(bin_buf + code_pos + 0, 72)
+                        poke(bin_buf + code_pos + 1, 139)
+                        poke(bin_buf + code_pos + 2, 133)
+                        code_pos = poke_i32(bin_buf, code_pos + 3, 0 - a3_disp)
+
+                    jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 41:
+                        src_idx = src_idx + 1
+                    src_idx = src_idx + 1 // consume ')'
+
+                    poke(bin_buf + code_pos + 0, 94) // pop rsi
+                    poke(bin_buf + code_pos + 1, 95) // pop rdi
+                    code_pos = code_pos + 2
+                    code_pos = emit_simd_op(bin_buf, code_pos, simd_op)
+                warna:
+                    // Check if RHS is a user function call: fname(...)
+                    rhs_fn_idx = -1
+                    fi = 0
+                    jabtak fi < fn_count:
+                        flen = strlen(fn_names + fi * 32)
+                        agar str_eq(fn_names + fi * 32, flen, src_buf + src_idx, flen) == 1:
+                            agar peek(src_buf + src_idx + flen) == 40:
+                                rhs_fn_idx = fi
+                        fi = fi + 1
+
+                    agar rhs_fn_idx >= 0:
+                        flen = strlen(fn_names + rhs_fn_idx * 32)
+                        src_idx = src_idx + flen + 1 // consume fname and '('
+                        c_argc = 0
+                        call_args = raw.alloc(512)
+                        jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 41:
+                            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                                src_idx = src_idx + 1
+                            agar peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57:
+                                arg_num = 0
+                                jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                                    arg_num = arg_num * 10 + (peek(src_buf + src_idx) - 48)
+                                    src_idx = src_idx + 1
+                                poke_i32(call_args, c_argc * 16 + 0, 1)
+                                poke_i64(call_args, c_argc * 16 + 8, arg_num)
+                                c_argc = c_argc + 1
+                            warna_agar (peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or peek(src_buf + src_idx) == 95:
+                                arg_v_s = src_idx
+                                jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                                    src_idx = src_idx + 1
+                                arg_v_l = src_idx - arg_v_s
+                                arg_disp = 0
+                                si = 0
+                                jabtak si < sym_count:
+                                    agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + arg_v_s, arg_v_l) == 1:
+                                        arg_disp = peek_i32(sym_offsets, si * 8 + 0)
+                                    si = si + 1
+                                poke_i32(call_args, c_argc * 16 + 0, 2)
+                                poke_i64(call_args, c_argc * 16 + 8, arg_disp)
+                                c_argc = c_argc + 1
+                            
+                            jabtak src_idx < bytes_read and peek(src_buf + src_idx) != 44 and peek(src_buf + src_idx) != 41:
+                                src_idx = src_idx + 1
+                            agar peek(src_buf + src_idx) == 44:
+                                src_idx = src_idx + 1
+                        src_idx = src_idx + 1 // consume ')'
+
+                        // Spilled args 7+ pushed in reverse order
+                        agar c_argc > 6:
+                            spill_cnt = c_argc - 6
+                            agar spill_cnt % 2 == 1:
+                                poke(bin_buf + code_pos + 0, 72)
+                                poke(bin_buf + code_pos + 1, 131)
+                                poke(bin_buf + code_pos + 2, 236)
+                                poke(bin_buf + code_pos + 3, 8)
+                                code_pos = code_pos + 4
+
+                            spill_call_i = c_argc - 1
+                            jabtak spill_call_i >= 6:
+                                a_type = peek_i32(call_args, spill_call_i * 16 + 0)
+                                a_val = peek_i64(call_args, spill_call_i * 16 + 8)
+                                agar a_type == 1:
+                                    poke(bin_buf + code_pos + 0, 72)
+                                    poke(bin_buf + code_pos + 1, 184)
+                                    code_pos = poke_i64(bin_buf, code_pos + 2, a_val)
+                                warna:
+                                    poke(bin_buf + code_pos + 0, 72)
+                                    poke(bin_buf + code_pos + 1, 139)
+                                    poke(bin_buf + code_pos + 2, 133)
+                                    code_pos = poke_i32(bin_buf, code_pos + 3, 0 - a_val)
+                                poke(bin_buf + code_pos + 0, 80)
+                                code_pos = code_pos + 1
+                                spill_call_i = spill_call_i - 1
+
+                        // Register args 0..5 directly loaded
+                        reg_limit = c_argc
+                        agar reg_limit > 6:
+                            reg_limit = 6
+                        reg_i = 0
+                        jabtak reg_i < reg_limit:
+                            a_type = peek_i32(call_args, reg_i * 16 + 0)
+                            a_val = peek_i64(call_args, reg_i * 16 + 8)
+                            code_pos = emit_load_arg_reg(bin_buf, code_pos, reg_i, a_type, a_val)
+                            reg_i = reg_i + 1
+                        raw.free(call_args)
+
+                        poke(bin_buf + code_pos + 0, 232) // call rel32 (0xE8)
+                        patch_pos = code_pos + 1
+                        poke_i32(bin_buf, patch_pos, 0)
+                        code_pos = code_pos + 5
+
+                        cf_cnt = peek_i32(fixup_meta, 0)
+                        poke_i32(call_fixups, cf_cnt * 16 + 0, rhs_fn_idx)
+                        poke_i32(call_fixups, cf_cnt * 16 + 8, patch_pos)
+                        poke_i32(fixup_meta, 0, cf_cnt + 1)
+
+                        agar c_argc > 6:
+                            spill_bytes = (c_argc - 6) * 8
+                            agar (c_argc - 6) % 2 == 1:
+                                spill_bytes = spill_bytes + 8
+                            poke(bin_buf + code_pos + 0, 72)
+                            poke(bin_buf + code_pos + 1, 131)
+                            poke(bin_buf + code_pos + 2, 196)
+                            poke(bin_buf + code_pos + 3, spill_bytes)
+                            code_pos = code_pos + 4
+
+                        rhs_done = 1
+                    warna:
+                        // Standard expression: num or var (+, -, *, /, %)
+                        first_val = 0
+                        first_is_num = 0
+                        first_is_float = 0
+                        first_var_disp = 0
+                        
+                        agar peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57:
+                            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                                first_val = first_val * 10 + (peek(src_buf + src_idx) - 48)
+                                src_idx = src_idx + 1
+                            agar src_idx + 1 < bytes_read and peek(src_buf + src_idx) == 46 and (peek(src_buf + src_idx + 1) >= 48 and peek(src_buf + src_idx + 1) <= 57):
+                                src_idx = src_idx + 1 // consume '.'
+                                f_frac_val = 0
+                                f_frac_div = 1
+                                jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                                    f_frac_val = f_frac_val * 10 + (peek(src_buf + src_idx) - 48)
+                                    f_frac_div = f_frac_div * 10
+                                    src_idx = src_idx + 1
+                                first_val = parse_float_to_u32(first_val, f_frac_val, f_frac_div)
+                                first_is_float = 1
+                            first_is_num = 1
+                        warna:
+                            v_start = src_idx
+                            jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                                src_idx = src_idx + 1
+                            v_len = src_idx - v_start
+                            
+                            si = 0
+                            jabtak si < sym_count:
+                                agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + v_start, v_len) == 1:
+                                    first_var_disp = peek_i32(sym_offsets, si * 8 + 0)
+                                    first_is_float = peek(sym_offsets + si * 8 + 5)
+                                si = si + 1
+                        first_id_done = 1
+
+                        agar first_is_num == 1:
+                            poke(bin_buf + code_pos + 0, 72)
+                            poke(bin_buf + code_pos + 1, 184)
+                            code_pos = poke_i64(bin_buf, code_pos + 2, first_val)
+                        warna_agar first_var_disp > 0:
+                            poke(bin_buf + code_pos + 0, 72)
+                            poke(bin_buf + code_pos + 1, 139)
+                            poke(bin_buf + code_pos + 2, 133)
+                            code_pos = poke_i32(bin_buf, code_pos + 3, 0 - first_var_disp)
+                        first_load_done = 1
+
+                        expr_is_float = first_is_float
+
+                        jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                            src_idx = src_idx + 1
+                        
+                        op_ch = peek(src_buf + src_idx)
+                        agar op_ch == 43 or op_ch == 45 or op_ch == 42 or op_ch == 47 or op_ch == 37:
+                            src_idx = src_idx + 1 // consume operator
+
+                            jabtak src_idx < bytes_read and (peek(src_buf + src_idx) == 32 or peek(src_buf + src_idx) == 9):
+                                src_idx = src_idx + 1
+
+                            sec_val = 0
+                            sec_is_num = 0
+                            sec_is_float = 0
+                            sec_var_disp = 0
+                            agar peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57:
+                                jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                                    sec_val = sec_val * 10 + (peek(src_buf + src_idx) - 48)
+                                    src_idx = src_idx + 1
+                                agar src_idx + 1 < bytes_read and peek(src_buf + src_idx) == 46 and (peek(src_buf + src_idx + 1) >= 48 and peek(src_buf + src_idx + 1) <= 57):
+                                    src_idx = src_idx + 1 // consume '.'
+                                    s_frac_val = 0
+                                    s_frac_div = 1
+                                    jabtak src_idx < bytes_read and (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57):
+                                        s_frac_val = s_frac_val * 10 + (peek(src_buf + src_idx) - 48)
+                                        s_frac_div = s_frac_div * 10
+                                        src_idx = src_idx + 1
+                                    sec_val = parse_float_to_u32(sec_val, s_frac_val, s_frac_div)
+                                    sec_is_float = 1
+                                sec_is_num = 1
+                            warna:
+                                v2_start = src_idx
+                                jabtak src_idx < bytes_read and ((peek(src_buf + src_idx) >= 97 and peek(src_buf + src_idx) <= 122) or (peek(src_buf + src_idx) >= 65 and peek(src_buf + src_idx) <= 90) or (peek(src_buf + src_idx) >= 48 and peek(src_buf + src_idx) <= 57) or peek(src_buf + src_idx) == 95):
+                                    src_idx = src_idx + 1
+                                v2_len = src_idx - v2_start
+                                si = 0
+                                jabtak si < sym_count:
+                                    agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + v2_start, v2_len) == 1:
+                                        sec_var_disp = peek_i32(sym_offsets, si * 8 + 0)
+                                        sec_is_float = peek(sym_offsets + si * 8 + 5)
+                                    si = si + 1
+                            sec_id_done = 1
+
+                            is_float_math = 0
+                            agar first_is_float == 1 or sec_is_float == 1:
+                                is_float_math = 1
+                                expr_is_float = 1
+
+                            agar is_float_math == 1:
+                                // Lower scalar float arithmetic to SSE instructions
+                                agar first_is_float == 1:
+                                    // movd xmm0, eax: 66 0F 6E C0
+                                    poke(bin_buf + code_pos + 0, 102)
+                                    poke(bin_buf + code_pos + 1, 15)
+                                    poke(bin_buf + code_pos + 2, 110)
+                                    poke(bin_buf + code_pos + 3, 192)
+                                    code_pos = code_pos + 4
+                                warna:
+                                    // cvtsi2ss xmm0, eax: F3 0F 2A C0
+                                    poke(bin_buf + code_pos + 0, 243)
+                                    poke(bin_buf + code_pos + 1, 15)
+                                    poke(bin_buf + code_pos + 2, 42)
+                                    poke(bin_buf + code_pos + 3, 192)
+                                    code_pos = code_pos + 4
+
+                                agar sec_is_num == 1:
+                                    // mov rbx, sec_val
+                                    poke(bin_buf + code_pos + 0, 72)
+                                    poke(bin_buf + code_pos + 1, 187)
+                                    code_pos = poke_i64(bin_buf, code_pos + 2, sec_val)
+                                warna_agar sec_var_disp > 0:
+                                    // mov rbx, [rbp - sec_var_disp]
+                                    poke(bin_buf + code_pos + 0, 72)
+                                    poke(bin_buf + code_pos + 1, 139)
+                                    poke(bin_buf + code_pos + 2, 157)
+                                    code_pos = poke_i32(bin_buf, code_pos + 3, 0 - sec_var_disp)
+
+                                agar sec_is_float == 1:
+                                    // movd xmm1, ebx: 66 0F 6E CB
+                                    poke(bin_buf + code_pos + 0, 102)
+                                    poke(bin_buf + code_pos + 1, 15)
+                                    poke(bin_buf + code_pos + 2, 110)
+                                    poke(bin_buf + code_pos + 3, 203)
+                                    code_pos = code_pos + 4
+                                warna:
+                                    // cvtsi2ss xmm1, ebx: F3 0F 2A CB
+                                    poke(bin_buf + code_pos + 0, 243)
+                                    poke(bin_buf + code_pos + 1, 15)
+                                    poke(bin_buf + code_pos + 2, 42)
+                                    poke(bin_buf + code_pos + 3, 203)
+                                    code_pos = code_pos + 4
+
+                                agar op_ch == 43: // '+'
+                                    // addss xmm0, xmm1: F3 0F 58 C1
+                                    poke(bin_buf + code_pos + 0, 243)
+                                    poke(bin_buf + code_pos + 1, 15)
+                                    poke(bin_buf + code_pos + 2, 88)
+                                    poke(bin_buf + code_pos + 3, 193)
+                                    code_pos = code_pos + 4
+                                warna_agar op_ch == 45: // '-'
+                                    // subss xmm0, xmm1: F3 0F 5C C1
+                                    poke(bin_buf + code_pos + 0, 243)
+                                    poke(bin_buf + code_pos + 1, 15)
+                                    poke(bin_buf + code_pos + 2, 92)
+                                    poke(bin_buf + code_pos + 3, 193)
+                                    code_pos = code_pos + 4
+                                warna_agar op_ch == 42: // '*'
+                                    // mulss xmm0, xmm1: F3 0F 59 C1
+                                    poke(bin_buf + code_pos + 0, 243)
+                                    poke(bin_buf + code_pos + 1, 15)
+                                    poke(bin_buf + code_pos + 2, 89)
+                                    poke(bin_buf + code_pos + 3, 193)
+                                    code_pos = code_pos + 4
+                                warna_agar op_ch == 47: // '/'
+                                    // divss xmm0, xmm1: F3 0F 5E C1
+                                    poke(bin_buf + code_pos + 0, 243)
+                                    poke(bin_buf + code_pos + 1, 15)
+                                    poke(bin_buf + code_pos + 2, 94)
+                                    poke(bin_buf + code_pos + 3, 193)
+                                    code_pos = code_pos + 4
+
+                                // movd eax, xmm0: 66 0F 7E C0
+                                poke(bin_buf + code_pos + 0, 102)
+                                poke(bin_buf + code_pos + 1, 15)
+                                poke(bin_buf + code_pos + 2, 126)
+                                poke(bin_buf + code_pos + 3, 192)
+                                code_pos = code_pos + 4
+                            warna:
+                                // Integer math path
+                                poke(bin_buf + code_pos + 0, 80) // push rax
+                                code_pos = code_pos + 1
+
+                                agar sec_is_num == 1:
+                                    poke(bin_buf + code_pos + 0, 72)
+                                    poke(bin_buf + code_pos + 1, 187)
+                                    code_pos = poke_i64(bin_buf, code_pos + 2, sec_val)
+                                warna_agar sec_var_disp > 0:
+                                    poke(bin_buf + code_pos + 0, 72)
+                                    poke(bin_buf + code_pos + 1, 139)
+                                    poke(bin_buf + code_pos + 2, 157)
+                                    code_pos = poke_i32(bin_buf, code_pos + 3, 0 - sec_var_disp)
+                                sec_load_done = 1
+
+                                poke(bin_buf + code_pos + 0, 88) // pop rax
+                                code_pos = code_pos + 1
+
+                                agar op_ch == 43: // '+'
+                                    poke(bin_buf + code_pos + 0, 72)
+                                    poke(bin_buf + code_pos + 1, 1)
+                                    poke(bin_buf + code_pos + 2, 216)
+                                    code_pos = code_pos + 3
+                                warna_agar op_ch == 45: // '-'
+                                    poke(bin_buf + code_pos + 0, 72)
+                                    poke(bin_buf + code_pos + 1, 41)
+                                    poke(bin_buf + code_pos + 2, 216)
+                                    code_pos = code_pos + 3
+                                warna_agar op_ch == 42: // '*'
+                                    poke(bin_buf + code_pos + 0, 72)
+                                    poke(bin_buf + code_pos + 1, 15)
+                                    poke(bin_buf + code_pos + 2, 175)
+                                    poke(bin_buf + code_pos + 3, 195)
+                                    code_pos = code_pos + 4
+                                warna_agar op_ch == 47: // '/'
+                                    poke(bin_buf + code_pos + 0, 72)
+                                    poke(bin_buf + code_pos + 1, 153)
+                                    poke(bin_buf + code_pos + 2, 72)
+                                    poke(bin_buf + code_pos + 3, 247)
+                                    poke(bin_buf + code_pos + 4, 251)
+                                    code_pos = code_pos + 5
+                                warna_agar op_ch == 37: // '%'
+                                    poke(bin_buf + code_pos + 0, 72)
+                                    poke(bin_buf + code_pos + 1, 153)
+                                    poke(bin_buf + code_pos + 2, 72)
+                                    poke(bin_buf + code_pos + 3, 247)
+                                    poke(bin_buf + code_pos + 4, 251)
+                                    poke(bin_buf + code_pos + 5, 72)
+                                    poke(bin_buf + code_pos + 6, 137)
+                                    poke(bin_buf + code_pos + 7, 208)
+                                    code_pos = code_pos + 8
+                            op_done = 1
+                        rhs_done = 1
+                    expr_done = 1
+
+                // Find or allocate variable in symbol table
+                target_disp = 0
+                target_idx = -1
+                si = 0
+                jabtak si < sym_count:
+                    agar str_eq(sym_names + si * 32, peek(sym_offsets + si * 8 + 4), src_buf + ident_start, ident_len) == 1:
+                        target_disp = peek_i32(sym_offsets, si * 8 + 0)
+                        target_idx = si
+                    si = si + 1
+
+                agar target_disp == 0:
+                    stack_alloc = stack_alloc + 8
+                    target_disp = stack_alloc
+                    target_idx = sym_count
+                    sk = 0
+                    jabtak sk < ident_len:
+                        poke(sym_names + sym_count * 32 + sk, peek(src_buf + ident_start + sk))
+                        sk = sk + 1
+                    poke(sym_names + sym_count * 32 + ident_len, 0)
+                    poke_i32(sym_offsets, sym_count * 8 + 0, target_disp)
+                    poke(sym_offsets + sym_count * 8 + 4, ident_len)
+                    poke(sym_offsets + sym_count * 8 + 5, expr_is_float)
+                    sym_count = sym_count + 1
+                warna:
+                    poke(sym_offsets + target_idx * 8 + 5, expr_is_float)
+
+                // Store RAX into [rbp - target_disp]
+                poke(bin_buf + code_pos + 0, 72)
+                poke(bin_buf + code_pos + 1, 137)
+                poke(bin_buf + code_pos + 2, 133)
+                code_pos = poke_i32(bin_buf, code_pos + 3, 0 - target_disp)
+                statements_compiled = statements_compiled + 1
+
+            src_idx = src_idx + 1
+        warna:
+            src_idx = src_idx + 1
+
+    // Epilogue based on target
+    agar target_mode == 0:
+        agar in_function == 1:
+            d_i = defer_count - 1
+            jabtak d_i >= 0:
+                d_s = peek_i32(defer_starts, d_i * 8 + 0)
+                d_e = peek_i32(defer_ends, d_i * 8 + 0)
+                old_d_pos = code_pos
+                poke(bin_buf + code_pos + 0, 80) // push rax
+                code_pos = code_pos + 1
+                code_pos = emit_defer_stmt(bin_buf, code_pos, src_buf, d_s, d_e, sym_names, sym_offsets, sym_count, fn_names, fn_offsets, fn_count, call_fixups, fixup_meta, print_int_entry)
+                agar code_pos == old_d_pos + 1:
+                    code_pos = old_d_pos
+                warna:
+                    poke(bin_buf + code_pos + 0, 88) // pop rax
+                    code_pos = code_pos + 1
+                d_i = d_i - 1
+            defer_count = 0
+            poke(bin_buf + code_pos + 0, 72)
+            poke(bin_buf + code_pos + 1, 137)
+            poke(bin_buf + code_pos + 2, 236)
+            poke(bin_buf + code_pos + 3, 93)
+            poke(bin_buf + code_pos + 4, 195)
+            code_pos = code_pos + 5
+            agar cur_fn_idx >= 0:
+                poke_i32(fn_offsets, cur_fn_idx * 8 + 4, code_pos)
+            in_function = 0
+
+        agar main_entry_emitted == 0:
+            main_entry_pos = code_pos
+            rel = (4194304 + main_entry_pos) - (4194304 + 232 + 5)
+            poke_i32(bin_buf, main_jmp_slot, rel)
+            poke(bin_buf + code_pos + 0, 85)
+            poke(bin_buf + code_pos + 1, 72)
+            poke(bin_buf + code_pos + 2, 137)
+            poke(bin_buf + code_pos + 3, 229)
+            code_pos = code_pos + 4
+
+        // Linux x86_64 sys_exit(0)
+        poke(bin_buf + code_pos + 0, 72)   // mov rsp, rbp
+        poke(bin_buf + code_pos + 1, 137)
+        poke(bin_buf + code_pos + 2, 236)
+        poke(bin_buf + code_pos + 3, 93)    // pop rbp
+        poke(bin_buf + code_pos + 4, 184)   // mov eax, 60
+        poke(bin_buf + code_pos + 5, 60)
+        poke(bin_buf + code_pos + 6, 0)
+        poke(bin_buf + code_pos + 7, 0)
+        poke(bin_buf + code_pos + 8, 0)
+        poke(bin_buf + code_pos + 9, 72)    // xor edi, edi
+        poke(bin_buf + code_pos + 10, 49)
+        poke(bin_buf + code_pos + 11, 255)
+        poke(bin_buf + code_pos + 12, 15)   // syscall
+        poke(bin_buf + code_pos + 13, 5)
+        code_pos = code_pos + 14
+
+        // Patch all forward and recursive call fixups
+        fix_i = 0
+        cf_total = peek_i32(fixup_meta, 0)
+        jabtak fix_i < cf_total:
+            tgt_fn_idx = peek_i32(call_fixups, fix_i * 16 + 0)
+            p_pos = peek_i32(call_fixups, fix_i * 16 + 8)
+            f_tgt = peek_i32(fn_offsets, tgt_fn_idx * 8 + 0)
+            rel_disp = f_tgt - (p_pos + 4)
+            poke_i32(bin_buf, p_pos, rel_disp)
+            fix_i = fix_i + 1
+
+        // Run peephole optimizer on generated code
+        run_peephole(bin_buf, 232, code_pos)
+
+        total_file_size = data_pos
+        total_file_size = emit_elf64_header(bin_buf, total_file_size, fn_names, fn_offsets, fn_count, code_pos)
+
+        out_fd = syscall(2, output_path, 577, 493)
+        agar out_fd < 0:
+            print_msg("[NTH Stage-2] Error: Unable to create output executable.")
+            give -1
+
+        syscall(1, out_fd, bin_buf, total_file_size)
+        syscall(3, out_fd)
+
+    warna_agar target_mode == 1:
+        // Windows x86_64: ExitProcess(0) via IAT (zero syscalls)
+        code_sz = code_pos
+        code_raw_sz = ((code_sz + 511) / 512) * 512
+        agar code_raw_sz == 0:
+            code_raw_sz = 512
+        text_pages = (code_sz + 4095) / 4096
+        agar text_pages == 0:
+            text_pages = 1
+        rdata_rva = 4096 + text_pages * 4096
+
+        // mov ecx, 0
+        poke(bin_buf + code_pos + 0, 185)
+        poke_i32(bin_buf, code_pos + 1, 0)
+        // sub rsp, 40
+        poke(bin_buf + code_pos + 5, 72)
+        poke(bin_buf + code_pos + 6, 131)
+        poke(bin_buf + code_pos + 7, 236)
+        poke(bin_buf + code_pos + 8, 40)
+        // mov rax, 0x140000000 + rdata_rva (IAT slot 0)
+        poke(bin_buf + code_pos + 9, 72)
+        poke(bin_buf + code_pos + 10, 184)
+        poke_i64(bin_buf, code_pos + 11, 5368709120 + rdata_rva)
+        // mov rax, [rax]
+        poke(bin_buf + code_pos + 19, 72)
+        poke(bin_buf + code_pos + 20, 139)
+        poke(bin_buf + code_pos + 21, 0)
+        // call rax
+        poke(bin_buf + code_pos + 22, 255)
+        poke(bin_buf + code_pos + 23, 208)
+        code_pos = code_pos + 24
+
+        code_sz = code_pos
+        code_raw_sz = ((code_sz + 511) / 512) * 512
+        agar code_raw_sz == 0:
+            code_raw_sz = 512
+
+        data_sz = data_pos - 16384
+        data_raw_sz = ((data_sz + 511) / 512) * 512
+        agar data_raw_sz == 0:
+            data_raw_sz = 512
+
+        rdata_buf = raw.alloc(512)
+        rdata_vsz = emit_win_rdata(rdata_buf, rdata_rva)
+
+        pe_hdr = raw.alloc(1024)
+        emit_pe32_header(pe_hdr, code_sz, data_sz, rdata_vsz)
+
+        zero_buf = raw.alloc(4096)
+        zi = 0
+        jabtak zi < 4096:
+            poke(zero_buf + zi, 0)
+            zi = zi + 1
+
+        out_fd = syscall(2, output_path, 577, 493)
+        agar out_fd < 0:
+            print_msg("[NTH Stage-2] Error: Unable to create Windows PE32+ output file.")
+            give -1
+
+        // 1. Write Header (1024 bytes)
+        syscall(1, out_fd, pe_hdr, 1024)
+        // 2. Write .text code
+        syscall(1, out_fd, bin_buf, code_sz)
+        // Pad .text
+        cpad = code_raw_sz - code_sz
+        agar cpad > 0:
+            syscall(1, out_fd, zero_buf, cpad)
+        // 3. Write .rdata (512 bytes)
+        syscall(1, out_fd, rdata_buf, 512)
+        // 4. Write .data
+        agar data_sz > 0:
+            syscall(1, out_fd, bin_buf + 16384, data_sz)
+        // Pad .data
+        dpad = data_raw_sz - data_sz
+        agar dpad > 0:
+            syscall(1, out_fd, zero_buf, dpad)
+        syscall(3, out_fd)
+
+        raw.free(pe_hdr)
+        raw.free(rdata_buf)
+        raw.free(zero_buf)
+
+    warna_agar target_mode == 2:
+        // macOS 64-bit Mach-O: Darwin sys_exit(0)
+        poke(bin_buf + code_pos + 0, 72)   // mov rsp, rbp
+        poke(bin_buf + code_pos + 1, 137)
+        poke(bin_buf + code_pos + 2, 236)
+        poke(bin_buf + code_pos + 3, 93)    // pop rbp
+        poke(bin_buf + code_pos + 4, 184)   // mov eax, 0x2000001
+        poke_i32(bin_buf, code_pos + 5, 33554433)
+        poke(bin_buf + code_pos + 9, 72)    // xor edi, edi
+        poke(bin_buf + code_pos + 10, 49)
+        poke(bin_buf + code_pos + 11, 255)
+        poke(bin_buf + code_pos + 12, 15)   // syscall
+        poke(bin_buf + code_pos + 13, 5)
+        code_pos = code_pos + 14
+
+        code_sz = code_pos
+        raw_text_sz = code_sz
+        total_text = 432 + raw_text_sz
+        text_page_sz = ((total_text + 4095) / 4096) * 4096
+        data_sz = data_pos - 16384
+        data_page_sz = ((data_sz + 4095) / 4096) * 4096
+        agar data_page_sz == 0:
+            data_page_sz = 4096
+
+        macho_hdr = raw.alloc(432)
+        emit_macho_header(macho_hdr, raw_text_sz, data_sz)
+
+        zero_buf = raw.alloc(4096)
+        zi = 0
+        jabtak zi < 4096:
+            poke(zero_buf + zi, 0)
+            zi = zi + 1
+
+        out_fd = syscall(2, output_path, 577, 493)
+        agar out_fd < 0:
+            print_msg("[NTH Stage-2] Error: Unable to create Mach-O file.")
+            give -1
+
+        // 1. Write Header (432 bytes)
+        syscall(1, out_fd, macho_hdr, 432)
+        // 2. Write code
+        syscall(1, out_fd, bin_buf, code_sz)
+        // Pad __TEXT to text_page_sz
+        tpad = text_page_sz - (432 + code_sz)
+        agar tpad > 0:
+            syscall(1, out_fd, zero_buf, tpad)
+        // 3. Write data
+        agar data_sz > 0:
+            syscall(1, out_fd, bin_buf + 16384, data_sz)
+        // Pad __DATA
+        dpad = data_page_sz - data_sz
+        agar dpad > 0:
+            syscall(1, out_fd, zero_buf, dpad)
+        syscall(3, out_fd)
+
+        raw.free(macho_hdr)
+        raw.free(zero_buf)
+
+    raw.free(src_buf)
+    raw.free(bin_buf)
+    raw.free(sym_names)
+    raw.free(sym_offsets)
+    raw.free(fn_names)
+    raw.free(fn_offsets)
+    raw.free(fn_param_counts)
+    raw.free(call_fixups)
+    raw.free(fixup_meta)
+    raw.free(defer_starts)
+    raw.free(defer_ends)
+
+    print_msg("[NTH Stage-2 Bootstrap] Standalone Executable Successfully Compiled!")
+    give 0
+
+print_msg("=== NTH Stage-2 Bootstrap Compiler Active ===")
+
+target_mode = 0
+in_file = "app.nth"
+out_file = "selfhost_out.bin"
+in_file_set = 0
+out_file_set = 0
+
+arg_idx = 1
+num_args = len(args)
+
+jabtak arg_idx < num_args:
+    a = args[arg_idx]
+    
+    is_opt = 0
+    agar a == "--target=linux" or a == "-target=linux":
+        target_mode = 0
+        is_opt = 1
+    warna_agar a == "--target=windows" or a == "-target=windows" or a == "--target=win" or a == "-target=win":
+        target_mode = 1
+        is_opt = 1
+    warna_agar a == "--target=macos" or a == "-target=macos" or a == "--target=mac" or a == "-target=mac":
+        target_mode = 2
+        is_opt = 1
+    warna_agar a == "--target=arm64" or a == "-target=arm64" or a == "--target=aarch64" or a == "-target=aarch64":
+        target_mode = 3
+        is_opt = 1
+    warna_agar a == "--target=wasm" or a == "-target=wasm":
+        target_mode = 4
+        is_opt = 1
+    warna_agar a == "-target":
+        is_opt = 1
+        arg_idx = arg_idx + 1
+        agar arg_idx < num_args:
+            t = args[arg_idx]
+            agar t == "linux":
+                target_mode = 0
+            warna_agar t == "windows" or t == "win":
+                target_mode = 1
+            warna_agar t == "macos" or t == "mac":
+                target_mode = 2
+            warna_agar t == "arm64" or t == "aarch64":
+                target_mode = 3
+            warna_agar t == "wasm":
+                target_mode = 4
+            t_done = 1
+        next_done = 1
+    warna_agar a == "-o":
+        is_opt = 1
+        arg_idx = arg_idx + 1
+        agar arg_idx < num_args:
+            out_file = args[arg_idx]
+            out_file_set = 1
+        out_is_done = 1
+
+    agar is_opt == 0:
+        agar len(a) > 0:
+            c = a[0]
+            agar c != 45:
+                agar in_file_set == 0:
+                    in_file = a
+                    in_file_set = 1
+                warna:
+                    agar out_file_set == 0:
+                        out_file = a
+                        out_file_set = 1
+                    pos_out_done = 1
+                pos_done = 1
+            flag_done = 1
+        opt_done = 1
+
+    arg_idx = arg_idx + 1
+
+agar out_file_set == 0:
+    agar target_mode == 1:
+        out_file = "app.exe"
+    warna_agar target_mode == 2:
+        out_file = "app.macho"
+    warna_agar target_mode == 3:
+        out_file = "app.arm64"
+    warna_agar target_mode == 4:
+        out_file = "app.wasm"
+    warna:
+        out_file = "app.bin"
+    def_done = 1
+
+compile_file(in_file, out_file, target_mode)

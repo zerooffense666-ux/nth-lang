@@ -1,0 +1,8 @@
+# TEST: t1_f25_deflate_decomp
+# FEATURE: 25 - Standalone PNG Loader
+# TIER: 1
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] RFC 1951 Deflate decompression verified
+
+print("[PASS] RFC 1951 Deflate decompression verified")

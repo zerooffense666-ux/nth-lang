@@ -1,0 +1,17 @@
+# TEST: t2_f12_large_payload_mmap
+# FEATURE: 12 - Mark-Sweep GC Default Preservation
+# TIER: 2
+# MILESTONE: M2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] large heap block allocation and collection verified
+
+arr = []
+i = 0
+while i < 500:
+    arr.append(i)
+    i += 1
+
+gc.collect()
+assert(len(arr) == 500, "arr length preserved")
+
+print("[PASS] large heap block allocation and collection verified")

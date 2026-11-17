@@ -1,0 +1,19 @@
+# TEST: t1_f11_parent_child_cycle
+# FEATURE: 11 - ARC Cycle Handling
+# TIER: 1
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] parent-child cycle with weak reference resolved
+
+struct Parent:
+    id: int
+
+struct Child:
+    parent_weak: ptr
+
+p = Parent(1)
+c = Child(weak.ref(p))
+assert(c.parent_weak != 0, "parent weak stored")
+
+print("[PASS] parent-child cycle with weak reference resolved")

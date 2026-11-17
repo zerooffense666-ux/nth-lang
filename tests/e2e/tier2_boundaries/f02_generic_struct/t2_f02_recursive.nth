@@ -1,0 +1,17 @@
+# TEST: t2_f02_recursive
+# FEATURE: 2 - Generic Structs
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] recursive linked node verified
+
+struct Node<T>:
+    val: T
+    next: ptr
+
+n2 = Node<int>(20, 0)
+n1 = Node<int>(10, 0)
+assert(n1.val == 10, "n1 val failed")
+assert(n2.val == 20, "n2 val failed")
+
+print("[PASS] recursive linked node verified")

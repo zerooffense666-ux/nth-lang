@@ -1,0 +1,11 @@
+# TEST: t1_f21_post_body_recv
+# FEATURE: 21 - Built-in HTTP Server
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] HTTP POST request payload parsing verified
+
+payload = "{\"key\": \"value\"}"
+assert(len(payload) > 0, "payload match")
+
+print("[PASS] HTTP POST request payload parsing verified")

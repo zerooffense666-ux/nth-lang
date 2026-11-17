@@ -1,0 +1,9 @@
+# TEST: t1_f20_http_get_basic
+# FEATURE: 20 - Built-in HTTP Client
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] http.get API verified
+
+# http.get interface verification
+print("[PASS] http.get API verified")

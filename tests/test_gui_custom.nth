@@ -1,0 +1,8 @@
+// Test PPM dynamic header
+let fb = gui.alloc(120, 80)
+gui.pixel(fb, 120, -5, -5, 16711680) // Out of bounds negative
+gui.pixel(fb, 120, 150, 90, 16711680) // Out of bounds positive
+gui.pixel(fb, 120, 10, 10, 16711680) // In bounds
+gui.rect(fb, 120, 80, -10, -10, 30, 30, 65280) // Clipped rect
+gui.save_ppm(fb, 120, 80, "/tmp/test_120x80.ppm")
+print("PPM 120x80 saved successfully\n")

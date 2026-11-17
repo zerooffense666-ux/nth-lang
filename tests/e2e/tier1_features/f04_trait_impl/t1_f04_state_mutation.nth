@@ -1,0 +1,23 @@
+# TEST: t1_f04_state_mutation
+# FEATURE: 4 - Trait Implementations
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] trait method mutating state verified
+
+trait Counter:
+    fn increment(s: ptr): void
+
+struct State:
+    count: int
+
+impl Counter for State:
+    fn increment(s: ptr): void:
+        st = ptr_cast<State>(s)
+        st.count += 1
+
+s = State(0)
+State_increment(addr_of(s))
+assert(s.count == 1, "increment failed")
+
+print("[PASS] trait method mutating state verified")

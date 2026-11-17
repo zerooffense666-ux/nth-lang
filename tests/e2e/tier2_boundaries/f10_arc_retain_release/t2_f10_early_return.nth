@@ -1,0 +1,22 @@
+# TEST: t2_f10_early_return
+# FEATURE: 10 - Deterministic ARC Retention/Release
+# TIER: 2
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] early return releases all allocated locals
+
+struct Res:
+    v: int
+
+fn test_early_ret(flag: bool): int:
+    r1 = Res(1)
+    if flag:
+        r2 = Res(2)
+        return r1.v + r2.v
+    return r1.v
+
+assert(test_early_ret(true) == 3, "early ret true")
+assert(test_early_ret(false) == 1, "early ret false")
+
+print("[PASS] early return releases all allocated locals")

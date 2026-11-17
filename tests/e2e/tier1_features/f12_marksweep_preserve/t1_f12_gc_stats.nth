@@ -1,0 +1,13 @@
+# TEST: t1_f12_gc_stats
+# FEATURE: 12 - Mark-Sweep GC Default Preservation
+# TIER: 1
+# MILESTONE: M2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] gc.count and gc.bytes report heap metrics
+
+cnt = gc.count()
+b = gc.bytes()
+assert(cnt >= 0, "count non-negative")
+assert(b >= 0, "bytes non-negative")
+
+print("[PASS] gc.count and gc.bytes report heap metrics")

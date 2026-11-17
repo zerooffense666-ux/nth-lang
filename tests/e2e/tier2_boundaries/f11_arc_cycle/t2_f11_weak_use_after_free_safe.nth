@@ -1,0 +1,20 @@
+# TEST: t2_f11_weak_use_after_free_safe
+# FEATURE: 11 - ARC Cycle Handling
+# TIER: 2
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] safe dereference of dead weak pointer verified
+
+struct Hub:
+    data: int
+
+w_ptr = 0
+block:
+    temp_target = Hub(99)
+    w_ptr = weak.ref(temp_target)
+
+res = weak.deref(w_ptr)
+assert(res == 0, "res is 0 after target dies")
+
+print("[PASS] safe dereference of dead weak pointer verified")

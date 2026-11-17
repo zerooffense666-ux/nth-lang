@@ -1,0 +1,12 @@
+# TEST: t1_f24_unset_display
+# FEATURE: 24 - Headless Verification Fallback
+# TIER: 1
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] headless window created without display server
+
+# In environments without X11 DISPLAY, creates virtual window
+win = gui.create_window("Headless Window", 800, 600)
+assert(win != 0, "virtual window handle non-zero")
+
+print("[PASS] headless window created without display server")

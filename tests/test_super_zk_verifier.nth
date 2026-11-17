@@ -1,0 +1,48 @@
+// =============================================================================
+// NTH ZERO-KNOWLEDGE R1CS VERIFIER TEST SUITE
+// =============================================================================
+
+import "lib/zk_verifier.nth"
+
+dikhao("=== NTH ZERO-KNOWLEDGE R1CS ARITHMETIZATION TEST ===")
+
+// Target computation: x^3 + x + 5 = 35
+// Witness for x = 3:
+// w = [one, x, sym_1, sym_2, out]
+// w = [1,   3, 9,     27,    35]
+sys = zk_system_new(5)
+
+// 1. Constraint 1: x * x = sym_1
+// [0, 1, 0, 0, 0] * [0, 1, 0, 0, 0] = [0, 0, 1, 0, 0]
+a1 = [0, 1, 0, 0, 0]
+b1 = [0, 1, 0, 0, 0]
+c1 = [0, 0, 1, 0, 0]
+zk_add_constraint(sys, a1, b1, c1)
+
+// 2. Constraint 2: sym_1 * x = sym_2
+// [0, 0, 1, 0, 0] * [0, 1, 0, 0, 0] = [0, 0, 0, 1, 0]
+a2 = [0, 0, 1, 0, 0]
+b2 = [0, 1, 0, 0, 0]
+c2 = [0, 0, 0, 1, 0]
+zk_add_constraint(sys, a2, b2, c2)
+
+// 3. Constraint 3: (sym_2 + x + 5) * 1 = out
+// [5, 1, 0, 1, 0] * [1, 0, 0, 0, 0] = [0, 0, 0, 0, 1]
+a3 = [5, 1, 0, 1, 0]
+b3 = [1, 0, 0, 0, 0]
+c3 = [0, 0, 0, 0, 1]
+zk_add_constraint(sys, a3, b3, c3)
+
+// Valid witness: [1, 3, 9, 27, 35]
+valid_witness = [1, 3, 9, 27, 35]
+is_valid = zk_verify_all(sys, valid_witness)
+dikhao("[1] Valid witness verification result: ", is_valid, " (expected 1)")
+assert(is_valid == 1, "ZK witness satisfies R1CS circuit")
+
+// Invalid witness (tampered out = 40): [1, 3, 9, 27, 40]
+invalid_witness = [1, 3, 9, 27, 40]
+is_invalid = zk_verify_all(sys, invalid_witness)
+dikhao("[2] Tampered witness verification result: ", is_invalid, " (expected 0 / REJECTED)")
+assert(is_invalid == 0, "ZK rejects invalid witness")
+
+dikhao("\n[SUCCESS] NTH Zero-Knowledge R1CS Arithmetization Engine 100% Verified!")

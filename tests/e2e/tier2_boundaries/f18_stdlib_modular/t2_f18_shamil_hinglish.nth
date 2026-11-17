@@ -1,0 +1,11 @@
+# TEST: t2_f18_shamil_hinglish
+# FEATURE: 18 - Modular stdlib.nth
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] Hinglish shamil keyword verified
+
+shamil math
+
+assert(math.pow(2, 3) == 8, "pow match")
+print("[PASS] Hinglish shamil keyword verified")

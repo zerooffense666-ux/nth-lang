@@ -1,0 +1,45 @@
+// =============================================================================
+// NTH SUPER CSP CHANNELS CONCURRENCY TEST (Go Parity)
+// =============================================================================
+
+import "lib/channel.nth"
+
+dikhao("=== NTH CSP CHANNELS CONCURRENCY TEST ===")
+
+// 1. Channel creation with capacity
+ch = chan_make(3)
+dikhao("[1] Created channel with capacity = ", chan_cap(ch))
+assert(chan_cap(ch) == 3, "Channel capacity match")
+assert(chan_len(ch) == 0, "Initial channel empty")
+
+// 2. FIFO send operations
+chan_send(ch, 101)
+chan_send(ch, 202)
+chan_send(ch, 303)
+dikhao("[2] Sent 3 items. Current channel length = ", chan_len(ch))
+assert(chan_len(ch) == 3, "Channel full length match")
+
+// 3. Overflow prevention (non-blocking)
+full_rc = chan_send(ch, 404)
+dikhao("[3] Sending to full channel returned = ", full_rc)
+assert(full_rc == 0, "Channel full protection")
+
+// 4. FIFO receive operations
+v1 = chan_recv(ch)
+v2 = chan_recv(ch)
+v3 = chan_recv(ch)
+dikhao("[4] Received items in FIFO order: ", v1, ", ", v2, ", ", v3)
+assert(v1 == 101, "FIFO item 1 match")
+assert(v2 == 202, "FIFO item 2 match")
+assert(v3 == 303, "FIFO item 3 match")
+assert(chan_len(ch) == 0, "Channel empty after receive")
+
+// 5. Channel closure
+chan_close(ch)
+dikhao("[5] Closed channel. is_closed = ", chan_is_closed(ch))
+assert(chan_is_closed(ch) == 1, "Channel closed flag match")
+
+closed_send_rc = chan_send(ch, 999)
+assert(closed_send_rc == -1, "Send to closed channel rejected")
+
+dikhao("\n[SUCCESS] NTH Go-Style CSP Concurrency Channels 100% Verified!")

@@ -1,0 +1,61 @@
+// =============================================================================
+// NTH BARE-METAL VGA TEXT BUFFER DRIVER (lib/vga.nth)
+// Memory-Mapped I/O at 0xB8000 (80 columns x 25 rows = 2000 cells)
+// Zero-OS Bare Metal Execution
+// =============================================================================
+
+val VGA_MEM_BASE = 0xB8000
+val VGA_COLS = 80
+val VGA_ROWS = 25
+
+val VGA_BLACK = 0
+val VGA_BLUE = 1
+val VGA_GREEN = 2
+val VGA_CYAN = 3
+val VGA_RED = 4
+val VGA_MAGENTA = 5
+val VGA_BROWN = 6
+val VGA_LIGHT_GREY = 7
+val VGA_DARK_GREY = 8
+val VGA_LIGHT_BLUE = 9
+val VGA_LIGHT_GREEN = 10
+val VGA_LIGHT_CYAN = 11
+val VGA_LIGHT_RED = 12
+val VGA_LIGHT_MAGENTA = 13
+val VGA_YELLOW = 14
+val VGA_WHITE = 15
+
+mk vga_make_color(fg: int, bg: int): int:
+    give ((bg & 0x0F) << 4) | (fg & 0x0F)
+
+mk vga_clear_screen(color_attr: int): int:
+    var i = 0
+    var blank = 0x20 | ((color_attr & 0xFF) << 8)
+    while i < 2000:
+        poke16(VGA_MEM_BASE + i * 2, blank)
+        i = i + 1
+    give 0
+
+mk vga_put_char(col: int, row: int, ch: int, color_attr: int): int:
+    agar col >= 0 and col < 80 and row >= 0 and row < 25:
+        var off = (row * 80 + col) * 2
+        poke16(VGA_MEM_BASE + off, (ch & 0xFF) | ((color_attr & 0xFF) << 8))
+    give 0
+
+mk vga_print_at(col: int, row: int, str_ptr: int, color_attr: int): int:
+    var c = col
+    var r = row
+    var i = 0
+    jabtak peek(str_ptr + i) != 0:
+        var ch = peek(str_ptr + i)
+        agar ch == 10:
+            c = 0
+            r = r + 1
+        warna:
+            vga_put_char(c, r, ch, color_attr)
+            c = c + 1
+            agar c >= 80:
+                c = 0
+                r = r + 1
+        i = i + 1
+    give i

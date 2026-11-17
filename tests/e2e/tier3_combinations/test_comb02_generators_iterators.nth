@@ -1,0 +1,19 @@
+# TEST: test_comb02_generators_iterators
+# FEATURE: 6, 7 - Generators with Iterator Protocol
+# TIER: 3
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] generator loop iteration sum verified
+
+fn squares(limit: int):
+    i = 1
+    while i <= limit:
+        yield i * i
+        i += 1
+
+sum = 0
+for sq in squares(4):
+    sum += sq
+
+assert(sum == 30, "sum of 1+4+9+16 is 30")
+print("[PASS] generator loop iteration sum verified")

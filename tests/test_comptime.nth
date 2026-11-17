@@ -1,0 +1,23 @@
+// Test compile-time evaluation (expressions and blocks)
+COMPILED_FACT = comptime:
+    acc = 1
+    i = 1
+    while i <= 5:
+        acc = acc * i
+        i = i + 1
+    give acc
+
+COMPILED_MATH = comptime(10 * 20 + 42)
+
+print("COMPILED_FACT: ")
+print(COMPILED_FACT)
+print("\n")
+
+print("COMPILED_MATH: ")
+print(COMPILED_MATH)
+print("\n")
+
+agar COMPILED_FACT == 120 and COMPILED_MATH == 242:
+    print("[PASS] Comptime evaluation verified!\n")
+warna:
+    print("[FAIL] Comptime evaluation failed!\n")

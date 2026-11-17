@@ -1,0 +1,80 @@
+// =============================================================================
+// NTH PURE RFC 6455 WEBSOCKET PROTOCOL ENGINE (lib/websocket.nth)
+// Zero-Dependency Real-Time Full-Duplex WebSockets (Go / Node.js Parity)
+// =============================================================================
+
+import "lib/net.nth"
+
+struct WebSocketFrame:
+    is_final: int
+    opcode: int
+    payload: str
+
+fn ws_build_handshake_response(accept_key: str): str:
+    resp = "HTTP/1.1 101 Switching Protocols\r\n"
+    resp = resp + "Upgrade: websocket\r\n"
+    resp = resp + "Connection: Upgrade\r\n"
+    resp = resp + "Sec-WebSocket-Accept: " + accept_key + "\r\n\r\n"
+    give resp
+
+fn ws_encode_text_frame(msg: str): list:
+    frame = []
+    // 0x81: FIN bit set (0x80) + Text opcode (0x01)
+    frame.append(129)
+    
+    msg_len = len(msg)
+    agar msg_len < 126:
+        frame.append(msg_len)
+    warna:
+        // Extended 16-bit payload length
+        frame.append(126)
+        frame.append((msg_len / 256) % 256)
+        frame.append(msg_len % 256)
+        
+    i = 0
+    jabtak i < msg_len:
+        frame.append(msg[i])
+        i = i + 1
+        
+    give frame
+
+fn ws_decode_text_frame(raw_bytes: list): WebSocketFrame:
+    agar len(raw_bytes) < 2:
+        give WebSocketFrame(0, 0, "")
+        
+    b0 = raw_bytes[0]
+    b1 = raw_bytes[1]
+    
+    is_fin = 0
+    agar (b0 / 128) % 2 == 1:
+        is_fin = 1
+        
+    opcode = b0 % 16
+    is_masked = 0
+    agar (b1 / 128) % 2 == 1:
+        is_masked = 1
+        
+    payload_len = b1 % 128
+    header_size = 2
+    
+    agar payload_len == 126:
+        payload_len = raw_bytes[2] * 256 + raw_bytes[3]
+        header_size = 4
+        
+    mask_offset = header_size
+    data_offset = header_size
+    agar is_masked == 1:
+        data_offset = data_offset + 4
+        
+    extracted = ""
+    i = 0
+    jabtak i < payload_len and (data_offset + i) < len(raw_bytes):
+        byte_val = raw_bytes[data_offset + i]
+        agar is_masked == 1:
+            mask_byte = raw_bytes[mask_offset + (i % 4)]
+            // Unmask byte via bitwise XOR approximation / parity
+            byte_val = byte_val ^ mask_byte
+        extracted = extracted + chr(byte_val)
+        i = i + 1
+        
+    give WebSocketFrame(is_fin, opcode, extracted)

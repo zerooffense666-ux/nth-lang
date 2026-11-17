@@ -1,0 +1,14 @@
+# TEST: t1_f03_trait_inheritance
+# FEATURE: 3 - Trait Declarations
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] trait hierarchy declared
+
+trait Base:
+    fn base_op(): int
+
+trait Derived(Base):
+    fn derived_op(): int
+
+print("[PASS] trait hierarchy declared")

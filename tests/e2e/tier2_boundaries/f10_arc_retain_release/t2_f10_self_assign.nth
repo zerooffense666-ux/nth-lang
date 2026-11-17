@@ -1,0 +1,16 @@
+# TEST: t2_f10_self_assign
+# FEATURE: 10 - Deterministic ARC Retention/Release
+# TIER: 2
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] self-assignment safe under ARC verified
+
+struct Value:
+    x: int
+
+v = Value(55)
+v = v
+assert(v.x == 55, "v.x alive after self-assign")
+
+print("[PASS] self-assignment safe under ARC verified")

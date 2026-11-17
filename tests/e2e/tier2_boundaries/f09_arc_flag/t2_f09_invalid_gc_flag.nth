@@ -1,0 +1,10 @@
+# TEST: t2_f09_invalid_gc_flag
+# FEATURE: 9 - ARC GC Mode CLI Flag
+# TIER: 2
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=invalid_mode
+# EXPECT_EXIT: 1
+# EXPECT_STDERR_CONTAINS: invalid
+# DESCRIPTION: Invalid --gc flag value must trigger clear compiler diagnostic
+
+print("Should not run")

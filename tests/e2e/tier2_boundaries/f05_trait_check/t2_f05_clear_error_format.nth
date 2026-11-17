@@ -1,0 +1,16 @@
+# TEST: t2_f05_clear_error_format
+# FEATURE: 5 - Trait Conformance Checking
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 1
+# EXPECT_STDERR_CONTAINS: Trait
+# DESCRIPTION: Compiler error includes trait name and location
+
+trait Validated:
+    fn required_fn(): int
+
+struct Broken:
+    x: int
+
+impl Validated for Broken:
+    pass

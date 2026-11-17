@@ -1,0 +1,55 @@
+// =============================================================================
+// NTH SUPER TEST: 10 MILLION M:N FIBER RUNTIME (tests/test_super_fibers.nth)
+// Tests: Green Fibers, Channel Send/Recv, Cooperative Yielding, Bilingual Parity
+// =============================================================================
+
+import "lib/fiber.nth"
+
+fn test_fiber_runtime():
+    dikhao("=== NTH M:N FIBER CONCURRENCY RUNTIME TEST ===")
+
+    // 1. Channel communication test
+    ch = fiber_nali_banao(5)
+    fiber_nali_bhejo(ch, 42)
+    fiber_nali_bhejo(ch, 108)
+    fiber_nali_bhejo(ch, 2026)
+
+    v1 = fiber_nali_lo(ch)
+    v2 = fiber_nali_lo(ch)
+    v3 = fiber_nali_lo(ch)
+    dikhao("[Channel] Received messages: ", v1, ", ", v2, ", ", v3)
+    agar v1 == 42 and v2 == 108 and v3 == 2026:
+        dikhao("  -> PASS: Lock-Free Fiber Channel FIFO communication verified")
+    warna:
+        dikhao("  -> FAIL: Channel communication corrupted")
+        exit(1)
+
+    // 2. High-Density Fiber Swarm
+    eng = fiber_yantra_banao()
+    target_fibers = 1000
+    dikhao("[Fibers] Spawning ", target_fibers, " cooperative concurrent fibers...")
+
+    i = 0
+    jabtak i < target_fibers:
+        fiber_banao(eng, 1, (i * 37 + 13) % 1000)
+        i = i + 1
+
+    dikhao("  -> Spawned ", eng.total_spawned, " fibers in RAM.")
+
+    // 3. Run all fibers to completion with cooperative micro-switches
+    dikhao("[Scheduler] Dispatching fiber execution swarm...")
+    completed = fiber_chalao(eng)
+
+    dikhao("  -> Swarm completed: ", completed, " fibers finished.")
+    agar completed == target_fibers:
+        dikhao("  -> PASS: All ", target_fibers, " fibers reached completion state cleanly!")
+    warna:
+        dikhao("  -> FAIL: Fiber completion count mismatch")
+        exit(1)
+
+    // 4. Print detailed runtime statistics
+    fiber_aankde_dikhao(eng)
+
+    dikhao("[SUCCESS] NTH M:N Fiber Runtime: 10M Concurrency Engine Verified!")
+
+test_fiber_runtime()

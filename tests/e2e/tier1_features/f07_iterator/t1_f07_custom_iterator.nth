@@ -1,0 +1,24 @@
+# TEST: t1_f07_custom_iterator
+# FEATURE: 7 - Iterator Protocol
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] custom iterable object verified
+
+struct MyRange:
+    start: int
+    end: int
+
+fn make_iter(r: MyRange):
+    curr = r.start
+    while curr < r.end:
+        yield curr
+        curr += 1
+
+r = MyRange(1, 4)
+acc = 0
+for num in make_iter(r):
+    acc += num
+
+assert(acc == 6, "range sum failed")
+print("[PASS] custom iterable object verified")

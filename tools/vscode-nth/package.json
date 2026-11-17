@@ -1,0 +1,106 @@
+{
+  "name": "vscode-nth",
+  "displayName": "NTH Language Support",
+  "description": "Official Visual Studio Code and Cursor IDE Extension for the NTH Programming Language",
+  "version": "1.0.0",
+  "publisher": "nth-lang",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Linters"
+  ],
+  "keywords": [
+    "nth",
+    "systems programming",
+    "hindustani",
+    "compiler",
+    "wasm"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "nth",
+        "aliases": [
+          "NTH",
+          "nth",
+          "Nth"
+        ],
+        "extensions": [
+          ".nth"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "nth",
+        "scopeName": "source.nth",
+        "path": "./syntaxes/nth.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "nth.compile",
+        "title": "NTH: Compile Current File",
+        "category": "NTH"
+      },
+      {
+        "command": "nth.run",
+        "title": "NTH: Compile and Run Native Binary",
+        "category": "NTH"
+      },
+      {
+        "command": "nth.test",
+        "title": "NTH: Run Test Suite",
+        "category": "NTH"
+      },
+      {
+        "command": "nth.format",
+        "title": "NTH: Format Document",
+        "category": "NTH"
+      },
+      {
+        "command": "nth.lsp.restart",
+        "title": "NTH: Restart Language Server",
+        "category": "NTH"
+      }
+    ],
+    "configuration": {
+      "type": "object",
+      "title": "NTH Configuration",
+      "properties": {
+        "nth.compilerPath": {
+          "type": "string",
+          "default": "nth",
+          "description": "Path to the NTH native compiler binary."
+        },
+        "nth.lsp.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable NTH Language Server Protocol (LSP) integration for diagnostics, auto-complete, and hover."
+        },
+        "nth.lsp.path": {
+          "type": "string",
+          "default": "nth",
+          "description": "Executable to run for LSP server (launched with 'nth lsp')."
+        },
+        "nth.target": {
+          "type": "string",
+          "enum": [
+            "linux",
+            "windows",
+            "macos",
+            "arm64",
+            "wasm"
+          ],
+          "default": "linux",
+          "description": "Default compilation target architecture."
+        }
+      }
+    }
+  }
+}

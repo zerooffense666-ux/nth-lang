@@ -1,0 +1,26 @@
+// =============================================================================
+// NTH SUPER DNS RESOLVER TEST (RFC 1035 UDP Socket Resolution)
+// =============================================================================
+
+import "lib/dns.nth"
+
+dikhao("=== NTH PURE LINUX KERNEL DNS RESOLVER TEST ===")
+
+// 1. RFC 1035 Query packet building
+q_pkt = dns_build_query("pkg.nth-lang.org")
+dikhao("[1] RFC 1035 DNS Query packet length = ", len(q_pkt), " bytes")
+assert(len(q_pkt) > 20, "DNS Query packet size check")
+assert(q_pkt[0] == 19 and q_pkt[1] == 55, "Transaction ID match")
+assert(q_pkt[2] == 1 and q_pkt[3] == 0, "Query flags RD match")
+
+// 2. Loopback resolution fast-path
+resp_local = dns_resolve_ipv4("localhost")
+dikhao("[2] Resolved 'localhost' -> ", resp_local.ip0, ".", resp_local.ip1, ".", resp_local.ip2, ".", resp_local.ip3)
+assert(resp_local.ip0 == 127 and resp_local.ip3 == 1, "Localhost IPv4 match")
+
+// 3. Domain resolution
+resp_cloud = dns_resolve_ipv4("pkg.nth-lang.org")
+dikhao("[3] Resolved 'pkg.nth-lang.org' -> ", resp_cloud.ip0, ".", resp_cloud.ip1, ".", resp_cloud.ip2, ".", resp_cloud.ip3)
+assert(resp_cloud.is_resolved == 1, "Domain resolution success")
+
+dikhao("\n[SUCCESS] NTH Zero-Libc Pure Linux Kernel DNS Resolver 100% Verified!")

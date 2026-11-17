@@ -1,0 +1,11 @@
+# TEST: t2_f12_zero_allocation
+# FEATURE: 12 - Mark-Sweep GC Default Preservation
+# TIER: 2
+# MILESTONE: M2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] gc.collect() on zero allocation heap passed
+
+gc.collect()
+gc.collect()
+
+print("[PASS] gc.collect() on zero allocation heap passed")

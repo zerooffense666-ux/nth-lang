@@ -1,0 +1,14 @@
+# TEST: t1_f09_dual_mode_build
+# FEATURE: 9 - ARC GC Mode CLI Flag
+# TIER: 1
+# MILESTONE: M2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] dual mode program functional
+
+struct Entry:
+    v: int
+
+e = Entry(77)
+assert(e.v == 77, "entry match")
+
+print("[PASS] dual mode program functional")

@@ -1,0 +1,14 @@
+# TEST: t2_f07_nested_iteration
+# FEATURE: 7 - Iterator Protocol
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] nested loop iteration verified
+
+pairs = 0
+for i in [1, 2]:
+    for j in [10, 20, 30]:
+        pairs += 1
+
+assert(pairs == 6, "pairs count match")
+print("[PASS] nested loop iteration verified")

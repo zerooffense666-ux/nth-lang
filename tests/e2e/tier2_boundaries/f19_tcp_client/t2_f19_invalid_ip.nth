@@ -1,0 +1,11 @@
+# TEST: t2_f19_invalid_ip
+# FEATURE: 19 - TCP Client Syscall
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] malformed IP string handled safely
+
+fd = net.connect("999.999.999.999", 80)
+assert(fd == -1, "invalid IP rejected")
+
+print("[PASS] malformed IP string handled safely")

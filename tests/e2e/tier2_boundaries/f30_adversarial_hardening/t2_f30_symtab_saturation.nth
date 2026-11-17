@@ -1,0 +1,20 @@
+# TEST: t2_f30_symtab_saturation
+# FEATURE: 30 - Adversarial Coverage Hardening
+# TIER: 2
+# MILESTONE: M6
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] symbol table saturation stress verified
+
+v0 = 0
+v1 = 1
+v2 = 2
+v3 = 3
+v4 = 4
+v5 = 5
+v6 = 6
+v7 = 7
+v8 = 8
+v9 = 9
+assert(v0+v1+v2+v3+v4+v5+v6+v7+v8+v9 == 45, "sym sum match")
+
+print("[PASS] symbol table saturation stress verified")

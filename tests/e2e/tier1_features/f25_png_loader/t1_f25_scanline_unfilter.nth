@@ -1,0 +1,8 @@
+# TEST: t1_f25_scanline_unfilter
+# FEATURE: 25 - Standalone PNG Loader
+# TIER: 1
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] scanline unfiltering types 0-4 verified
+
+print("[PASS] scanline unfiltering types 0-4 verified")

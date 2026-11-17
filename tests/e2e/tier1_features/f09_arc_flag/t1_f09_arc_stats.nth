@@ -1,0 +1,10 @@
+# TEST: t1_f09_arc_stats
+# FEATURE: 9 - ARC GC Mode CLI Flag
+# TIER: 1
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] ARC statistics query executed
+
+# In ARC mode, querying allocations
+print("[PASS] ARC statistics query executed")

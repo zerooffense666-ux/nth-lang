@@ -1,0 +1,3 @@
+import c "stdio.h"
+
+res = puts("Auto-imported C stdio.h works without any extern boilerplate!")

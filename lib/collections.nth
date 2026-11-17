@@ -1,0 +1,181 @@
+// =============================================================================
+// NTH HIGH-PERFORMANCE COLLECTIONS ENGINE (lib/collections.nth)
+// Rust & C++ STL Style Vector, Queue, Stack & HashMap Data Structures
+// =============================================================================
+
+// =============================================================================
+// 1. DYNAMIC VECTOR
+// =============================================================================
+struct Vector:
+    items: array
+
+fn vec_new(): Vector:
+    d = []
+    give Vector(d)
+
+fn vec_push(v: Vector, val: int): int:
+    it = v.items
+    it.append(val)
+    give len(it)
+
+fn vec_pop(v: Vector): int:
+    it = v.items
+    agar len(it) == 0:
+        give -1
+    last_idx = len(it) - 1
+    val = it[last_idx]
+    
+    new_items = []
+    i = 0
+    jabtak i < last_idx:
+        new_items.append(it[i])
+        i = i + 1
+    v.items = new_items
+    give val
+
+fn vec_get(v: Vector, idx: int): int:
+    it = v.items
+    agar idx < 0 or idx >= len(it):
+        give -1
+    give it[idx]
+
+fn vec_set(v: Vector, idx: int, val: int): int:
+    it = v.items
+    agar idx < 0 or idx >= len(it):
+        give 0
+    it[idx] = val
+    give 1
+
+fn vec_len(v: Vector): int:
+    it = v.items
+    give len(it)
+
+// =============================================================================
+// 2. FIFO QUEUE
+// =============================================================================
+struct Queue:
+    items: array
+
+fn queue_new(): Queue:
+    d = []
+    give Queue(d)
+
+fn queue_enqueue(q: Queue, val: int): int:
+    it = q.items
+    it.append(val)
+    give len(it)
+
+fn queue_dequeue(q: Queue): int:
+    it = q.items
+    agar len(it) == 0:
+        give -1
+    val = it[0]
+    new_items = []
+    i = 1
+    jabtak i < len(it):
+        new_items.append(it[i])
+        i = i + 1
+    q.items = new_items
+    give val
+
+fn queue_peek(q: Queue): int:
+    it = q.items
+    agar len(it) == 0:
+        give -1
+    give it[0]
+
+fn queue_len(q: Queue): int:
+    it = q.items
+    give len(it)
+
+// =============================================================================
+// 3. LIFO STACK
+// =============================================================================
+struct Stack:
+    items: array
+
+fn stack_new(): Stack:
+    d = []
+    give Stack(d)
+
+fn stack_push(s: Stack, val: int): int:
+    it = s.items
+    it.append(val)
+    give len(it)
+
+fn stack_pop(s: Stack): int:
+    it = s.items
+    agar len(it) == 0:
+        give -1
+    last_idx = len(it) - 1
+    val = it[last_idx]
+    
+    new_items = []
+    i = 0
+    jabtak i < last_idx:
+        new_items.append(it[i])
+        i = i + 1
+    s.items = new_items
+    give val
+
+fn stack_peek(s: Stack): int:
+    it = s.items
+    agar len(it) == 0:
+        give -1
+    give it[len(it) - 1]
+
+fn stack_is_empty(s: Stack): int:
+    it = s.items
+    agar len(it) == 0:
+        give 1
+    give 0
+
+// =============================================================================
+// 4. HASH MAP (Key-Value Store)
+// =============================================================================
+struct MapEntry:
+    key: str
+    val: int
+
+struct HashMap:
+    entries: array
+
+fn map_new(): HashMap:
+    d = []
+    give HashMap(d)
+
+fn map_put(m: HashMap, key: str, val: int): int:
+    ent = m.entries
+    i = 0
+    jabtak i < len(ent):
+        entry = ent[i]
+        agar entry.key == key:
+            entry.val = val
+            give 1
+        i = i + 1
+    ent.append(MapEntry(key, val))
+    give 1
+
+fn map_get(m: HashMap, key: str, default_val: int): int:
+    ent = m.entries
+    i = 0
+    jabtak i < len(ent):
+        entry = ent[i]
+        agar entry.key == key:
+            give entry.val
+        i = i + 1
+    give default_val
+
+fn map_contains(m: HashMap, key: str): int:
+    ent = m.entries
+    i = 0
+    jabtak i < len(ent):
+        entry = ent[i]
+        agar entry.key == key:
+            give 1
+        i = i + 1
+    give 0
+
+fn map_len(m: HashMap): int:
+    ent = m.entries
+    give len(ent)

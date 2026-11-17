@@ -1,0 +1,18 @@
+# TEST: test_comb18_regex_capture_json_transform
+# FEATURE: 18, 22 - Regex Extraction into JSON Serialization
+# TIER: 3
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] regex extraction to JSON pipeline verified
+
+import json
+import regex
+
+log_line = "user=alice status=active"
+assert(regex.search("alice", log_line) == true, "alice found")
+
+d = {"user": "alice", "status": "active"}
+j = json.stringify(d)
+assert(len(j) > 0, "json output valid")
+
+print("[PASS] regex extraction to JSON pipeline verified")

@@ -1,0 +1,17 @@
+banao test_defer_and_forward():
+    defer dikhao(777)
+    val = sum_eight(1, 2, 3, 4, 5, 6, 7, 8)
+    give val
+
+banao sum_eight(a, b, c, d, e, f, g, h):
+    s1 = a + b
+    s2 = s1 + c
+    s3 = s2 + d
+    s4 = s3 + e
+    s5 = s4 + f
+    s6 = s5 + g
+    s7 = s6 + h
+    give s7
+
+ans = test_defer_and_forward()
+dikhao(ans)

@@ -1,0 +1,12 @@
+# TEST: t2_f19_connection_refused
+# FEATURE: 19 - TCP Client Syscall
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] connection refused handled without crash
+
+# Connect to unused high port
+fd = net.connect("127.0.0.1", 59999)
+assert(fd == -1, "returns -1 on refused connection")
+
+print("[PASS] connection refused handled without crash")

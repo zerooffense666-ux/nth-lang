@@ -1,0 +1,17 @@
+# TEST: t1_f11_weak_deref_valid
+# FEATURE: 11 - ARC Cycle Handling
+# TIER: 1
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] weak dereference while target alive verified
+
+struct Object:
+    id: int
+
+obj = Object(123)
+w = weak.ref(obj)
+deref = weak.deref(w)
+assert(deref != 0, "deref successful")
+
+print("[PASS] weak dereference while target alive verified")

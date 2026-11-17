@@ -1,0 +1,20 @@
+// =============================================================================
+// NTH SUPER MODULE: POLYGLOT NATIVE PYTHON EXTENSION (tests/test_super_py_ext.nth)
+// Pure high-speed mathematical routines compiled directly to native .so + .py
+// =============================================================================
+
+fn fast_add(a: int, b: int): int:
+    give a + b
+
+fn fast_mul(a: int, b: int): int:
+    give a * b
+
+fn fast_collatz(n: int): int:
+    steps = 0
+    jabtak n > 1:
+        agar n % 2 == 0:
+            n = n / 2
+        warna:
+            n = n * 3 + 1
+        steps = steps + 1
+    give steps

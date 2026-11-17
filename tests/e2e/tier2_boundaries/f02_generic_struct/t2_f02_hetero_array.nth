@@ -1,0 +1,17 @@
+# TEST: t2_f02_hetero_array
+# FEATURE: 2 - Generic Structs
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] heterogeneous array of generic structs verified
+
+struct Box<T>:
+    val: T
+
+b1 = Box<int>(100)
+b2 = Box<int>(200)
+arr = [b1, b2]
+assert(arr[0].val == 100, "arr[0] failed")
+assert(arr[1].val == 200, "arr[1] failed")
+
+print("[PASS] heterogeneous array of generic structs verified")

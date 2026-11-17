@@ -1,0 +1,4 @@
+// SMT Verification Out-of-bounds violation case
+buf = raw.alloc(64)
+poke(buf + 128, 42)
+raw.free(buf)

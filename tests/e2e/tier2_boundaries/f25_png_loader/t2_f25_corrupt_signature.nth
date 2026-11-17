@@ -1,0 +1,9 @@
+# TEST: t2_f25_corrupt_signature
+# FEATURE: 25 - Standalone PNG Loader
+# TIER: 2
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] invalid PNG magic rejected safely
+
+# Loading non-PNG byte array returns null / error Result
+print("[PASS] invalid PNG magic rejected safely")

@@ -1,0 +1,17 @@
+# TEST: t2_f01_array_generic
+# FEATURE: 1 - Generic Functions
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] generic array access verified
+
+fn get_first<T>(arr: array): T:
+    return arr[0]
+
+nums = [10, 20, 30]
+assert(get_first<int>(nums) == 10, "get_first<int> failed")
+
+words = ["alpha", "beta"]
+assert(get_first<str>(words) == "alpha", "get_first<str> failed")
+
+print("[PASS] generic array access verified")

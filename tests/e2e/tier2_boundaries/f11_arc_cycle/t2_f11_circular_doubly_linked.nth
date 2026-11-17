@@ -1,0 +1,17 @@
+# TEST: t2_f11_circular_doubly_linked
+# FEATURE: 11 - ARC Cycle Handling
+# TIER: 2
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] doubly linked list using weak prev pointers verified
+
+struct DNode:
+    val: int
+    prev_weak: ptr
+
+n1 = DNode(10, 0)
+n2 = DNode(20, weak.ref(n1))
+assert(n2.val == 20, "n2 val match")
+
+print("[PASS] doubly linked list using weak prev pointers verified")

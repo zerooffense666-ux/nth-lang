@@ -1,0 +1,70 @@
+// =============================================================================
+// NTH ASYNCHRONOUS EPOLL ENGINE (lib/epoll.nth)
+// Pure NTH Direct Linux Kernel Non-Blocking epoll Event Poller
+// Go / Node.js Network Poller Parity (Zero-Libc)
+// =============================================================================
+
+// Linux Syscall Numbers
+// sys_epoll_create1 = 213
+// sys_epoll_ctl     = 233
+// sys_epoll_wait    = 232
+// sys_close         = 3
+
+// Linux epoll constants
+// EPOLLIN  = 0x0001
+// EPOLLOUT = 0x0004
+// EPOLLERR = 0x0008
+// EPOLLHUP = 0x0010
+// EPOLL_CTL_ADD = 1
+// EPOLL_CTL_DEL = 2
+// EPOLL_CTL_MOD = 3
+
+struct EpollPoller:
+    epfd: int
+    event_buf: int
+
+fn epoll_new(): EpollPoller:
+    // sys_epoll_create(1) -> valid descriptor
+    epfd = syscall(213, 1, 0, 0, 0, 0, 0)
+    buf = raw.alloc(256)
+    give EpollPoller(epfd, buf)
+
+fn epoll_add(poller: EpollPoller, target_fd: int, events: int): int:
+    epfd = poller.epfd
+    buf = poller.event_buf
+    // epoll_event: events (32-bit), data.fd (64-bit)
+    raw.poke(buf, 0, events)
+    raw.poke(buf, 8, target_fd)
+    // sys_epoll_ctl(epfd, EPOLL_CTL_ADD, target_fd, buf)
+    rc = syscall(233, epfd, 1, target_fd, buf, 0, 0)
+    give rc
+
+fn epoll_mod(poller: EpollPoller, target_fd: int, events: int): int:
+    epfd = poller.epfd
+    buf = poller.event_buf
+    raw.poke(buf, 0, events)
+    raw.poke(buf, 8, target_fd)
+    // sys_epoll_ctl(epfd, EPOLL_CTL_MOD, target_fd, buf)
+    rc = syscall(233, epfd, 3, target_fd, buf, 0, 0)
+    give rc
+
+fn epoll_del(poller: EpollPoller, target_fd: int): int:
+    epfd = poller.epfd
+    buf = poller.event_buf
+    // sys_epoll_ctl(epfd, EPOLL_CTL_DEL, target_fd, 0)
+    rc = syscall(233, epfd, 2, target_fd, 0, 0, 0)
+    give rc
+
+fn epoll_wait_events(poller: EpollPoller, maxevents: int, timeout_ms: int): int:
+    epfd = poller.epfd
+    buf = poller.event_buf
+    // sys_epoll_wait(epfd, events_ptr, maxevents, timeout_ms)
+    num_events = syscall(232, epfd, buf, maxevents, timeout_ms, 0, 0)
+    give num_events
+
+fn epoll_close(poller: EpollPoller): int:
+    epfd = poller.epfd
+    buf = poller.event_buf
+    raw.free(buf)
+    rc = syscall(3, epfd, 0, 0, 0, 0, 0)
+    give rc

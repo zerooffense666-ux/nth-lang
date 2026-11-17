@@ -1,0 +1,14 @@
+# TEST: t2_f12_interior_pointer_scan
+# FEATURE: 12 - Mark-Sweep GC Default Preservation
+# TIER: 2
+# MILESTONE: M2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] interior pointer preservation verified
+
+struct BigData: pad1, pad2, value
+
+bd = BigData(10, 20, 30)
+gc.collect()
+assert(bd.value == 30, "bd.value match")
+
+print("[PASS] interior pointer preservation verified")

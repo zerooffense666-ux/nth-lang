@@ -1,0 +1,15 @@
+# TEST: t2_f24_stress_headless_loop
+# FEATURE: 24 - Headless Verification Fallback
+# TIER: 2
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] 1,000 headless frames rendered without error
+
+win = gui.create_window("Stress", 64, 64)
+fb = gui.alloc(64, 64)
+i = 0
+while i < 1000:
+    gui.present(win, fb)
+    i += 1
+
+print("[PASS] 1,000 headless frames rendered without error")

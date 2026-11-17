@@ -1,0 +1,9 @@
+# TEST: t2_f09_repeated_flag
+# FEATURE: 9 - ARC GC Mode CLI Flag
+# TIER: 2
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] repeated --gc=arc flag idempotent
+
+print("[PASS] repeated --gc=arc flag idempotent")

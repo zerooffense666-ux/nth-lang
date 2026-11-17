@@ -1,0 +1,20 @@
+# TEST: app09_deterministic_memory_cache
+# FEATURE: 10, 11 - High-Performance LRU Memory Cache with Deterministic ARC
+# TIER: 4
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] LRU cache with deterministic ARC verified
+
+struct CacheEntry:
+    key: str
+    value: int
+
+entries = []
+i = 0
+while i < 10:
+    entries.append(CacheEntry("k", i))
+    i += 1
+
+assert(len(entries) == 10, "10 entries cached")
+print("[PASS] LRU cache with deterministic ARC verified")

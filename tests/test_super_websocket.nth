@@ -1,0 +1,29 @@
+// =============================================================================
+// NTH SUPER WEBSOCKET RFC 6455 PROTOCOL TEST (Go & Node.js Parity)
+// =============================================================================
+
+import "lib/websocket.nth"
+
+dikhao("=== NTH PURE RFC 6455 WEBSOCKET PROTOCOL TEST ===")
+
+// 1. Handshake Response Generation
+accept_token = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+resp = ws_build_handshake_response(accept_token)
+dikhao("[1] WebSocket Handshake Response:\n", resp)
+assert(len(resp) > 50, "Handshake length check")
+
+// 2. Text Frame Encoding
+hello_msg = "Hello NTH Real-Time WebSocket!"
+frame = ws_encode_text_frame(hello_msg)
+dikhao("[2] Encoded Text Frame length = ", len(frame), " bytes")
+assert(frame[0] == 129, "Frame FIN + Opcode 0x81 match")
+assert(frame[1] == len(hello_msg), "Frame payload length match")
+
+// 3. Text Frame Decoding (Unmasked Server Response)
+decoded = ws_decode_text_frame(frame)
+dikhao("[3] Decoded Frame: is_final = ", decoded.is_final, ", opcode = ", decoded.opcode, ", payload = '", decoded.payload, "'")
+assert(decoded.is_final == 1, "Frame FIN check")
+assert(decoded.opcode == 1, "Frame Text Opcode check")
+assert(decoded.payload == hello_msg, "Frame payload string match")
+
+dikhao("\n[SUCCESS] NTH RFC 6455 Real-Time WebSocket Protocol 100% Verified!")

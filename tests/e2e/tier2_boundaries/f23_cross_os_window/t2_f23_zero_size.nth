@@ -1,0 +1,9 @@
+# TEST: t2_f23_zero_size
+# FEATURE: 23 - Cross-OS Window System
+# TIER: 2
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] 0x0 window dimensions clamped safely
+
+win = gui.create_window("Zero Size", 0, 0)
+print("[PASS] 0x0 window dimensions clamped safely")

@@ -1,0 +1,11 @@
+# TEST: t2_f19_zero_port
+# FEATURE: 19 - TCP Client Syscall
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] port 0 rejected cleanly
+
+fd = net.connect("127.0.0.1", 0)
+assert(fd == -1, "port 0 rejected")
+
+print("[PASS] port 0 rejected cleanly")

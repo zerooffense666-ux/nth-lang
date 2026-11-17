@@ -1,0 +1,4 @@
+mk check(x: int{self != 0}): int:
+    return x
+
+check(0)

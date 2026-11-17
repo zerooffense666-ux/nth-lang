@@ -1,0 +1,23 @@
+# TEST: t2_f06_nested_generators
+# FEATURE: 6 - Yield Generators
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] nested generators verified
+
+fn inner_gen():
+    yield 10
+    yield 20
+
+fn outer_gen():
+    ig = inner_gen()
+    yield ig.next()
+    yield ig.next()
+    yield 30
+
+og = outer_gen()
+assert(og.next() == 10, "og 10")
+assert(og.next() == 20, "og 20")
+assert(og.next() == 30, "og 30")
+
+print("[PASS] nested generators verified")

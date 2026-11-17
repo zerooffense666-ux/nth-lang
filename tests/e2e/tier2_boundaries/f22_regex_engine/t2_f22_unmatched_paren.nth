@@ -1,0 +1,13 @@
+# TEST: t2_f22_unmatched_paren
+# FEATURE: 22 - Native Regular Expression Engine
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] invalid regex syntax caught safely
+
+import regex
+
+try:
+    regex.match("(abc", "abc")
+catch err:
+    print("[PASS] invalid regex syntax caught safely")

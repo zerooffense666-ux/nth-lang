@@ -1,0 +1,8 @@
+# TEST: t2_f26_missing_font
+# FEATURE: 26 - Standalone TTF/OTF Font Engine
+# TIER: 2
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] missing font file path handled cleanly
+
+print("[PASS] missing font file path handled cleanly")

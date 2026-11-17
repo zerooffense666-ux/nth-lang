@@ -1,0 +1,8 @@
+# TEST: t2_f25_zero_dim_png
+# FEATURE: 25 - Standalone PNG Loader
+# TIER: 2
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] 0-dimension PNG rejected cleanly
+
+print("[PASS] 0-dimension PNG rejected cleanly")

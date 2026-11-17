@@ -1,0 +1,17 @@
+# TEST: t1_f05_signature_mismatch_err
+# FEATURE: 5 - Trait Conformance Checking
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 1
+# EXPECT_STDERR_CONTAINS: parameter
+# DESCRIPTION: Parameter count mismatch in trait method triggers compiler error
+
+trait BinaryOp:
+    fn operate(a: int, b: int): int
+
+struct BadOp:
+    id: int
+
+impl BinaryOp for BadOp:
+    fn operate(a: int): int:
+        return a * 2

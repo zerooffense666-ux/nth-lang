@@ -1,0 +1,95 @@
+// =============================================================================
+// NTH PURE ZERO-DEPENDENCY LINUX NETWORK SOCKET ENGINE (lib/net.nth)
+// 100% Native Linux Kernel Syscalls:
+// - SYS_socket  = 41
+// - SYS_connect = 42
+// - SYS_accept  = 43
+// - SYS_sendto  = 44
+// - SYS_recvfrom= 45
+// - SYS_bind    = 49
+// - SYS_listen  = 50
+// - SYS_close   = 3
+// Zero C Libraries / Zero libc / Zero External Wrappers
+// =============================================================================
+
+struct SocketAddrIPv4:
+    raw_ptr: int
+
+banao net_socket(domain, type, protocol):
+    give syscall(41, domain, type, protocol)
+
+banao net_close(fd):
+    give syscall(3, fd)
+
+banao net_tcp_socket():
+    // AF_INET = 2, SOCK_STREAM = 1, Protocol = 0
+    give net_socket(2, 1, 0)
+
+banao net_udp_socket():
+    // AF_INET = 2, SOCK_DGRAM = 2, Protocol = 0
+    give net_socket(2, 2, 0)
+
+banao net_make_sockaddr_in(ip0, ip1, ip2, ip3, port):
+    buf = raw.alloc(16)
+    poke(buf + 0, 2)  // sin_family: AF_INET = 2
+    poke(buf + 1, 0)
+    // sin_port: network byte order (big endian)
+    poke(buf + 2, (port / 256) % 256)
+    poke(buf + 3, port % 256)
+    // sin_addr
+    poke(buf + 4, ip0 % 256)
+    poke(buf + 5, ip1 % 256)
+    poke(buf + 6, ip2 % 256)
+    poke(buf + 7, ip3 % 256)
+    // sin_zero: 8 bytes zero padding
+    i = 8
+    jabtak i < 16:
+        poke(buf + i, 0)
+        i = i + 1
+    give buf
+
+banao net_free_sockaddr(buf):
+    raw.free(buf)
+
+banao net_connect(fd, sockaddr_buf):
+    give syscall(42, fd, sockaddr_buf, 16)
+
+banao net_bind(fd, sockaddr_buf):
+    give syscall(49, fd, sockaddr_buf, 16)
+
+banao net_listen(fd, backlog):
+    give syscall(50, fd, backlog)
+
+banao net_send(fd, buffer_ptr, length):
+    give syscall(1, fd, buffer_ptr, length)
+
+banao net_recv(fd, buffer_ptr, max_length):
+    give syscall(0, fd, buffer_ptr, max_length)
+
+// Bilingual Hindi Aliases
+banao net_tcp_socket_banao():
+    give net_tcp_socket()
+
+banao net_jodo(fd, sockaddr_buf):
+    give net_connect(fd, sockaddr_buf)
+
+banao net_bhejo(fd, buffer_ptr, length):
+    give net_send(fd, buffer_ptr, length)
+
+banao net_lo(fd, buffer_ptr, max_length):
+    give net_recv(fd, buffer_ptr, max_length)
+
+banao net_band_karo(fd):
+    give net_close(fd)
+
+banao net_tcp_connect(fd, sockaddr_buf):
+    give net_connect(fd, sockaddr_buf)
+
+banao net_tcp_close(fd):
+    give net_close(fd)
+
+banao net_tcp_send(fd, buffer_ptr):
+    give net_send(fd, buffer_ptr, len(buffer_ptr))
+
+banao net_sockaddr_in(host, port):
+    give net_make_sockaddr_in(127, 0, 0, 1, port)

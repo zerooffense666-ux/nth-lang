@@ -1,0 +1,18 @@
+# TEST: t1_f08_simple_async
+# FEATURE: 8 - Async Functions & Await
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] simple async function and await verified
+
+async fn compute_val(): int:
+    return 42
+
+async fn main_task(): int:
+    v = await compute_val()
+    return v
+
+res = await main_task()
+assert(res == 42, "async await match")
+
+print("[PASS] simple async function and await verified")

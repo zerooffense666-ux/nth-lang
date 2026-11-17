@@ -1,0 +1,20 @@
+# TEST: test_comb16_generic_traits_monomorph_tree
+# FEATURE: 1, 2, 3, 4, 5 - Deep Monomorphization of Generic Trait Hierarchy
+# TIER: 3
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] deep generic trait hierarchy verified
+
+trait Worker<T>:
+    fn do_work(val: T): T
+
+struct NumberWorker:
+    multiplier: int
+
+impl Worker<int> for NumberWorker:
+    fn do_work(val: int): int:
+        return val * 10
+
+assert(NumberWorker_do_work(5) == 50, "work match")
+
+print("[PASS] deep generic trait hierarchy verified")

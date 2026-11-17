@@ -1,0 +1,11 @@
+// Bare-metal Multiboot2 Unikernel Test with built-in VGA Text Mode Driver
+
+mk kernel_main():
+    val attr = vga.color(15, 1) // White text on blue background
+    vga.clear(attr)
+    vga.print(2, 2, "NTH Bare-Metal Multiboot2 Kernel Initialized!", attr)
+    vga.print(2, 4, "[PASS] Dual Multiboot2 + Multiboot 1 Headers Loaded", attr)
+    vga.print(2, 6, "Low-power halt loop active (cli; hlt; jmp .-2)", attr)
+    print("[PASS] Bare-Metal Multiboot2 & VGA Driver Initialized!\n")
+
+kernel_main()

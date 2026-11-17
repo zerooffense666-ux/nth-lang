@@ -1,0 +1,20 @@
+# TEST: t1_f11_weak_deref_expired
+# FEATURE: 11 - ARC Cycle Handling
+# TIER: 1
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] expired weak reference returns null
+
+struct Target:
+    val: int
+
+fn get_weak():
+    temp = Target(999)
+    return weak.ref(temp)
+
+w = get_weak()
+deref = weak.deref(w)
+assert(deref == 0, "deref of expired weak ref returned 0")
+
+print("[PASS] expired weak reference returns null")

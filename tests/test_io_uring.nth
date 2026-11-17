@@ -1,0 +1,45 @@
+import "lib/io_uring.nth"
+
+print("=== [NTH io_uring] Testing High-Throughput Async Engine ===")
+
+ring = io_uring_init(32)
+agar ring.ring_fd < 0:
+    print("FAILED: io_uring_init returned negative fd")
+    syscall(60, 1)
+
+print("✓ io_uring initialized successfully (fd =", ring.ring_fd, ", entries =", ring.entries, ")")
+
+// Test 1: NOP Submission & Completion
+io_uring_prep_nop(ring, 4919) // 4919 = 0x1337
+submitted = io_uring_submit(ring)
+print("✓ Submitted NOP request (submitted =", submitted, ")")
+
+cqe = io_uring_wait_cqe(ring)
+print("✓ Received CQE completion: user_data =", cqe.user_data, ", res =", cqe.res)
+
+agar cqe.user_data == 4919:
+    print("✓ Async NOP round-trip verified bit-for-bit!")
+warna:
+    print("FAILED: user_data mismatch!")
+    syscall(60, 1)
+
+// Test 2: Async File Write via io_uring
+test_path = "/tmp/nth_iouring_test.txt\0"
+// open(path, O_CREAT|O_WRONLY|O_TRUNC, 0644) = syscall(2, path, 577, 420)
+fd = syscall(2, test_path, 577, 420)
+agar fd < 0:
+    print("FAILED: could not open test file")
+    syscall(60, 1)
+
+payload = "Hello Silicon-Speed io_uring from NTH Native Language!\n"
+// Write payload via io_uring
+io_uring_prep_write(ring, fd, payload, 55, 0, 9999)
+io_uring_submit_and_wait(ring, 1)
+
+cqe2 = io_uring_peek_cqe(ring)
+print("✓ Async File Write completed: bytes written =", cqe2.res, ", user_data =", cqe2.user_data)
+
+syscall(3, fd) // close fd
+io_uring_destroy(ring)
+print("✓ io_uring destroyed cleanly (zero leaks).")
+print("=== [NTH io_uring] ALL TESTS PASSED! ===")

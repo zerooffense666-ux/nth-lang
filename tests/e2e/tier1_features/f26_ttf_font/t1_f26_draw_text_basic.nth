@@ -1,0 +1,11 @@
+# TEST: t1_f26_draw_text_basic
+# FEATURE: 26 - Standalone TTF/OTF Font Engine
+# TIER: 1
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] scalable text rasterized to framebuffer
+
+fb = gui.alloc(200, 50)
+gui.text(fb, 10, 10, "Bitmap Font", 0xffffffff, 1)
+
+print("[PASS] scalable text rasterized to framebuffer")

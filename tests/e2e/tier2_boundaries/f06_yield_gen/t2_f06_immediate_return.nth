@@ -1,0 +1,16 @@
+# TEST: t2_f06_immediate_return
+# FEATURE: 6 - Yield Generators
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] generator without yields verified
+
+fn empty_gen():
+    if false:
+        yield 1
+    return
+
+g = empty_gen()
+res = g.next()
+
+print("[PASS] generator without yields verified")

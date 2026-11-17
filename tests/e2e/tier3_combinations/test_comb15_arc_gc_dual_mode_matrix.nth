@@ -1,0 +1,15 @@
+# TEST: test_comb15_arc_gc_dual_mode_matrix
+# FEATURE: 9, 12 - Memory Dual-Mode Compatibility
+# TIER: 3
+# MILESTONE: M2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] dual-mode memory management verified
+
+struct Data:
+    x: int
+
+d = Data(123)
+assert(d.x == 123, "data match")
+gc.collect()
+
+print("[PASS] dual-mode memory management verified")

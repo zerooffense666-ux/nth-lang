@@ -1,0 +1,13 @@
+# TEST: t1_f18_import_crypto
+# FEATURE: 18 - Modular stdlib.nth
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] crypto module imported and verified
+
+import crypto
+
+hash = crypto.sha256("test")
+assert(len(hash) == 64, "sha256 length match")
+
+print("[PASS] crypto module imported and verified")

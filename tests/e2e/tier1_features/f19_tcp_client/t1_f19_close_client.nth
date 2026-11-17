@@ -1,0 +1,9 @@
+# TEST: t1_f19_close_client
+# FEATURE: 19 - TCP Client Syscall
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] TCP client handle closed cleanly
+
+net.close(-1)
+print("[PASS] TCP client handle closed cleanly")

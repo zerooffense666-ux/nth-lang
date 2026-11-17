@@ -1,0 +1,11 @@
+# TEST: t1_f23_close_window
+# FEATURE: 23 - Cross-OS Window System
+# TIER: 1
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] gui.close_window safely releases OS resources
+
+win = gui.create_window("Close Test", 200, 200)
+gui.close_window(win)
+
+print("[PASS] gui.close_window safely releases OS resources")

@@ -1,0 +1,20 @@
+# TEST: t2_f04_generic_impl
+# FEATURE: 4 - Trait Implementations
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] generic trait implementation verified
+
+trait SizeOf:
+    fn get_size(): int
+
+struct Box<T>:
+    val: T
+
+impl SizeOf for Box<int>:
+    fn get_size(): int:
+        return 8
+
+assert(Box_int_get_size() == 8, "generic size match")
+
+print("[PASS] generic trait implementation verified")

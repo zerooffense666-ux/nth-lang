@@ -1,0 +1,13 @@
+# TEST: t1_f18_import_json
+# FEATURE: 18 - Modular stdlib.nth
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] json module imported and verified
+
+import json
+
+s = json.stringify({"id": 1})
+assert(len(s) > 0, "stringify match")
+
+print("[PASS] json module imported and verified")

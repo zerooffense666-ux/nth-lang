@@ -1,0 +1,14 @@
+# TEST: test_comb07_http_server_regex_router
+# FEATURE: 21, 22 - HTTP Server with Regex URL Dispatch
+# TIER: 3
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] HTTP server regex route matching verified
+
+import regex
+
+path = "/users/42"
+is_user_route = regex.match("^/users/\\d+$", path)
+assert(is_user_route == true, "route matched regex")
+
+print("[PASS] HTTP server regex route matching verified")

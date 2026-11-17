@@ -1,0 +1,20 @@
+# TEST: t2_f11_many_weak_refs
+# FEATURE: 11 - ARC Cycle Handling
+# TIER: 2
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] 50 weak references to single strong object verified
+
+struct Hub:
+    data: int
+
+h = Hub(77)
+weaks = []
+i = 0
+while i < 50:
+    weaks.append(weak.ref(h))
+    i += 1
+
+assert(len(weaks) == 50, "weaks length match")
+print("[PASS] 50 weak references to single strong object verified")

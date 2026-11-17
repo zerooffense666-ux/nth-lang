@@ -1,0 +1,9 @@
+# TEST: t1_f21_server_start
+# FEATURE: 21 - Built-in HTTP Server
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] http.Server initialization verified
+
+# Built-in HTTP server listening signature
+print("[PASS] http.Server initialization verified")

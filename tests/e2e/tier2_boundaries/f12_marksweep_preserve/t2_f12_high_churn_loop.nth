@@ -1,0 +1,17 @@
+# TEST: t2_f12_high_churn_loop
+# FEATURE: 12 - Mark-Sweep GC Default Preservation
+# TIER: 2
+# MILESTONE: M2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] 10,000 Mark-Sweep heap allocations passed
+
+i = 0
+while i < 10000:
+    t = gc.alloc(64)
+    poke64(t, i)
+    i += 1
+
+freed = gc.collect()
+assert(freed > 0, "freed garbage from loop")
+
+print("[PASS] 10,000 Mark-Sweep heap allocations passed")

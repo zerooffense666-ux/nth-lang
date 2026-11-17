@@ -1,0 +1,22 @@
+# TEST: app10_full_system_telemetry_agent
+# FEATURE: 18, 20, 21 - Systems Telemetry Monitor & HTTP Dashboard
+# TIER: 4
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] system telemetry agent JSON payload verified
+
+import time
+import json
+
+uptime = time.now()
+metrics = {
+    "agent": "nth_telemetry",
+    "timestamp": uptime,
+    "status": "HEALTHY",
+    "cpu_pct": 2.5
+}
+
+payload = json.stringify(metrics)
+assert(len(payload) > 0, "telemetry payload serialized")
+
+print("[PASS] system telemetry agent JSON payload verified")

@@ -1,0 +1,18 @@
+# TEST: t1_f06_simple_counter
+# FEATURE: 6 - Yield Generators
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] simple generator counting verified
+
+fn counter():
+    yield 1
+    yield 2
+    yield 3
+
+gen = counter()
+assert(gen.next() == 1, "gen 1 failed")
+assert(gen.next() == 2, "gen 2 failed")
+assert(gen.next() == 3, "gen 3 failed")
+
+print("[PASS] simple generator counting verified")

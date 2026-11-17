@@ -1,0 +1,14 @@
+# TEST: t2_f07_empty_iterator
+# FEATURE: 7 - Iterator Protocol
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] empty sequence iteration verified
+
+empty_list = []
+executed = 0
+for item in empty_list:
+    executed += 1
+
+assert(executed == 0, "empty loop executed")
+print("[PASS] empty sequence iteration verified")

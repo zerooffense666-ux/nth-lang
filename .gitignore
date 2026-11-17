@@ -1,0 +1,25 @@
+# Transient binaries and compiler test outputs
+*.bin
+*.exe
+*.macho
+*.wasm
+*.bundle
+*.o
+*.so
+*.dylib
+*.dll
+*.spv
+*.ptx
+
+# Explicitly preserve bootstrap executables and links
+!nth
+!nth-sovereign
+!nth-self
+
+# Caches and editor artifacts
+.nth_cache/
+.gemini/
+__pycache__/
+*.pyc
+*.pyo
+/tmp/.nth_*

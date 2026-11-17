@@ -1,0 +1,19 @@
+# TEST: t1_f05_missing_method_err
+# FEATURE: 5 - Trait Conformance Checking
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 1
+# EXPECT_STDERR_CONTAINS: missing method
+# DESCRIPTION: Missing required trait method must trigger compile error
+
+trait Reader:
+    fn read(): str
+    fn close(): void
+
+struct BadReader:
+    fd: int
+
+impl Reader for BadReader:
+    fn read(): str:
+        return "ok"
+    # Missing close() method!

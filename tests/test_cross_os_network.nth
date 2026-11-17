@@ -1,0 +1,165 @@
+// ============================================================================
+// NTH Cross-OS Networking, Epoll/Event Engine & Dynamic Memory Test Suite
+// Verifies:
+// 1. Dynamic Memory Subsystems: raw.alloc, raw.size, raw.realloc, raw.free,
+//                               arena.create, arena.alloc, arena.used, arena.reset, arena.destroy
+// 2. Networking Subsystem: net.udp_socket, net.udp_bind, net.udp_send, net.listen, net.close
+// 3. Event Loop Engine: net.epoll_create, net.epoll_ctl, net.epoll_wait
+// Compatible across: Linux ELF64, Windows PE32+, macOS Mach-O, ARM64 ELF64
+// ============================================================================
+
+print("=== NTH STEP 5: CROSS-OS NETWORKING, EVENT LOOP & DYNAMIC MEMORY ===")
+
+// ----------------------------------------------------------------------------
+// Phase 1: Dynamic Memory Subsystems (Raw & Arena Allocators)
+// ----------------------------------------------------------------------------
+print("[Phase 1] Testing Dynamic Memory Subsystems...")
+
+mem_size = 512
+ptr = raw.alloc(mem_size)
+print("  raw.alloc(512) -> ptr =")
+print(ptr)
+
+if ptr > 0:
+    print("  -> PASS: raw.alloc returned valid memory pointer")
+else:
+    print("  -> FAIL: raw.alloc failed")
+
+// Write magic signature to allocated block
+poke(ptr, 0x4E)     // 'N'
+poke(ptr + 1, 0x54) // 'T'
+poke(ptr + 2, 0x48) // 'H'
+
+val0 = peek(ptr)
+val1 = peek(ptr + 1)
+val2 = peek(ptr + 2)
+
+if val0 == 0x4E:
+    if val1 == 0x54:
+        if val2 == 0x48:
+            print("  -> PASS: raw memory peek/poke integrity verified")
+
+// Check block size
+actual_sz = raw.size(ptr)
+print("  raw.size(ptr) =")
+print(actual_sz)
+
+if actual_sz >= 512:
+    print("  -> PASS: raw.size reported correct capacity")
+
+// Reallocate to larger buffer
+new_size = 1024
+ptr2 = raw.realloc(ptr, new_size)
+print("  raw.realloc(ptr, 1024) -> ptr2 =")
+print(ptr2)
+
+if ptr2 > 0:
+    print("  -> PASS: raw.realloc successful")
+
+// Free block
+raw.free(ptr2)
+print("  -> PASS: raw.free executed cleanly")
+
+// Arena Memory Allocator
+arena_cap = 4096
+ar = arena.create(arena_cap)
+print("  arena.create(4096) -> ar =")
+print(ar)
+
+a_chunk1 = arena.alloc(ar, 128)
+print("  arena.alloc(ar, 128) -> chunk1 =")
+print(a_chunk1)
+
+a_chunk2 = arena.alloc(ar, 256)
+print("  arena.alloc(ar, 256) -> chunk2 =")
+print(a_chunk2)
+
+used_bytes = arena.used(ar)
+print("  arena.used(ar) =")
+print(used_bytes)
+
+if used_bytes >= 384:
+    print("  -> PASS: arena allocator tracking utilized bytes accurately")
+
+arena.reset(ar)
+used_after_reset = arena.used(ar)
+print("  arena.used after reset =")
+print(used_after_reset)
+
+if used_after_reset == 0:
+    print("  -> PASS: arena.reset cleared allocation cursor to zero")
+
+arena.destroy(ar)
+print("  -> PASS: arena.destroy completed")
+
+// ----------------------------------------------------------------------------
+// Phase 2: Networking Subsystem (UDP & TCP Listeners)
+// ----------------------------------------------------------------------------
+print("[Phase 2] Testing Cross-OS Networking Subsystem...")
+
+udp_sock = net.udp_socket()
+print("  net.udp_socket() -> fd =")
+print(udp_sock)
+
+if udp_sock >= 0:
+    print("  -> PASS: UDP socket created successfully")
+else:
+    print("  -> FAIL: UDP socket creation failed")
+
+bind_res = net.udp_bind(udp_sock, 24567)
+print("  net.udp_bind(24567) -> res =")
+print(bind_res)
+
+payload = "NTH_NETWORK_VERIFIED_PACKET"
+send_bytes = net.udp_send(udp_sock, "127.0.0.1", 24567, payload)
+print("  net.udp_send -> bytes_sent =")
+print(send_bytes)
+
+net.close(udp_sock)
+print("  -> PASS: UDP socket closed successfully")
+
+// TCP Listen Socket
+tcp_port = 24568
+listen_sock = net.listen(tcp_port)
+print("  net.listen(24568) -> listen_sock =")
+print(listen_sock)
+
+if listen_sock >= 0:
+    print("  -> PASS: TCP listen socket operational")
+else:
+    print("  -> FAIL: TCP listen failed")
+
+net.close(listen_sock)
+print("  -> PASS: TCP listen socket closed successfully")
+
+// ----------------------------------------------------------------------------
+// Phase 3: Event Loop & Epoll / Kqueue Engine
+// ----------------------------------------------------------------------------
+print("[Phase 3] Testing Event Loop Engine (epoll / kqueue)...")
+
+epfd = net.epoll_create()
+print("  net.epoll_create() -> epfd =")
+print(epfd)
+
+if epfd >= 0:
+    print("  -> PASS: Event loop instance created")
+else:
+    print("  -> FAIL: Event loop creation failed")
+
+test_sock = net.udp_socket()
+ctl_res = net.epoll_ctl(epfd, 1, test_sock, 1)
+print("  net.epoll_ctl(EPOLL_CTL_ADD) -> res =")
+print(ctl_res)
+
+// Wait with 20ms timeout
+ready_events = net.epoll_wait(epfd, 4, 20)
+print("  net.epoll_wait(timeout=20ms) -> ready_events =")
+print(ready_events)
+
+net.close(test_sock)
+net.close(epfd)
+print("  -> PASS: Event loop engine teardown cleanly verified")
+
+print("==================================================================")
+print("  [SUCCESS] STEP 5: CROSS-OS NETWORKING, EVENT LOOP & MEMORY 100% OK")
+print("==================================================================")

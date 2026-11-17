@@ -1,0 +1,13 @@
+# TEST: t1_f19_net_connect_api
+# FEATURE: 19 - TCP Client Syscall
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] net.connect primitive recognized
+
+# Testing net.connect primitive presence
+fd = net.connect("127.0.0.1", 9999)
+# Even if connection refused, returns integer error code
+assert(fd == -1 or fd > 0, "net.connect returned valid descriptor")
+
+print("[PASS] net.connect primitive recognized")

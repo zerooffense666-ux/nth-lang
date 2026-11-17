@@ -1,0 +1,10 @@
+// Super Formal SMT Verification Test
+buf = raw.alloc(128)
+x = 10
+y = 2
+z = x / y
+
+poke(buf + 16, z)
+v = peek(buf + 16)
+print("Formal SMT Verification: Computed value = ", v)
+raw.free(buf)

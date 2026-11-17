@@ -1,0 +1,16 @@
+# TEST: t2_f08_async_loop
+# FEATURE: 8 - Async Functions & Await
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] loop with async await verified
+
+async fn add_one(x: int): int:
+    return x + 1
+
+val = 0
+while val < 5:
+    val = await add_one(val)
+
+assert(val == 5, "loop val match")
+print("[PASS] loop with async await verified")

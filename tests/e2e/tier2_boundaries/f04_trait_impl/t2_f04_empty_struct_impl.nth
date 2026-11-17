@@ -1,0 +1,20 @@
+# TEST: t2_f04_empty_struct_impl
+# FEATURE: 4 - Trait Implementations
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] empty struct trait implementation verified
+
+trait Marker:
+    fn id(): int
+
+struct Empty:
+    tag: int
+
+impl Marker for Empty:
+    fn id(): int:
+        return 0
+
+assert(Empty_id() == 0, "empty struct id match")
+
+print("[PASS] empty struct trait implementation verified")

@@ -1,0 +1,19 @@
+# TEST: t1_f08_async_complex_return
+# FEATURE: 8 - Async Functions & Await
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] async struct return value verified
+
+struct Response:
+    status: int
+    body: str
+
+async fn fetch_response(): Response:
+    return Response(200, "OK")
+
+resp = await fetch_response()
+assert(resp.status == 200, "status match")
+assert(resp.body == "OK", "body match")
+
+print("[PASS] async struct return value verified")

@@ -1,0 +1,10 @@
+# TEST: t1_f12_manual_collect
+# FEATURE: 12 - Mark-Sweep GC Default Preservation
+# TIER: 1
+# MILESTONE: M2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] manual gc.collect() executed cleanly
+
+gc.collect()
+
+print("[PASS] manual gc.collect() executed cleanly")

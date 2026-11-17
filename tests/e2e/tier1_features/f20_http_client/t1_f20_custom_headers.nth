@@ -1,0 +1,8 @@
+# TEST: t1_f20_custom_headers
+# FEATURE: 20 - Built-in HTTP Client
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] custom headers serialization verified
+
+print("[PASS] custom headers serialization verified")

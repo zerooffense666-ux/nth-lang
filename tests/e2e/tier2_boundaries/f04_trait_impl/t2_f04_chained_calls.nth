@@ -1,0 +1,24 @@
+# TEST: t2_f04_chained_calls
+# FEATURE: 4 - Trait Implementations
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] chained trait method calls verified
+
+trait Pipeline:
+    fn step1(x: int): int
+    fn step2(x: int): int
+
+struct Process:
+    id: int
+
+impl Pipeline for Process:
+    fn step1(x: int): int:
+        return x + 5
+    fn step2(x: int): int:
+        return x * 2
+
+res = Process_step2(Process_step1(10))
+assert(res == 30, "pipeline chained result match")
+
+print("[PASS] chained trait method calls verified")

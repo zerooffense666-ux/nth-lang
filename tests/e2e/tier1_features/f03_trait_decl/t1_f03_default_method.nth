@@ -1,0 +1,12 @@
+# TEST: t1_f03_default_method
+# FEATURE: 3 - Trait Declarations
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] trait with default method declared
+
+trait Describable:
+    fn describe(): str:
+        return "default description"
+
+print("[PASS] trait with default method declared")

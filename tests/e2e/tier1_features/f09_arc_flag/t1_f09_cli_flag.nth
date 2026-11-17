@@ -1,0 +1,16 @@
+# TEST: t1_f09_cli_flag
+# FEATURE: 9 - ARC GC Mode CLI Flag
+# TIER: 1
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] program compiled and executed with --gc=arc
+
+struct Point:
+    x: int
+    y: int
+
+p = Point(10, 20)
+assert(p.x == 10, "p.x match")
+
+print("[PASS] program compiled and executed with --gc=arc")

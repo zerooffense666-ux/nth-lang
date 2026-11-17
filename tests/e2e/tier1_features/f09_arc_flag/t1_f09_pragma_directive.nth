@@ -1,0 +1,16 @@
+# TEST: t1_f09_pragma_directive
+# FEATURE: 9 - ARC GC Mode CLI Flag
+# TIER: 1
+# MILESTONE: M2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] #pragma gc(arc) enabled in source
+
+#pragma gc(arc)
+
+struct Item:
+    id: int
+
+it = Item(42)
+assert(it.id == 42, "item id match")
+
+print("[PASS] #pragma gc(arc) enabled in source")

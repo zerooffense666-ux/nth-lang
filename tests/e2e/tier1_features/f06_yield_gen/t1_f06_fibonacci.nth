@@ -1,0 +1,25 @@
+# TEST: t1_f06_fibonacci
+# FEATURE: 6 - Yield Generators
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] fibonacci generator verified
+
+fn fib():
+    a = 0
+    b = 1
+    while true:
+        yield a
+        tmp = a + b
+        a = b
+        b = tmp
+
+f = fib()
+assert(f.next() == 0, "fib 0")
+assert(f.next() == 1, "fib 1")
+assert(f.next() == 1, "fib 2")
+assert(f.next() == 2, "fib 3")
+assert(f.next() == 3, "fib 4")
+assert(f.next() == 5, "fib 5")
+
+print("[PASS] fibonacci generator verified")

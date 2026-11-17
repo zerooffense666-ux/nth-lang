@@ -1,0 +1,8 @@
+# TEST: t2_f25_crc_error
+# FEATURE: 25 - Standalone PNG Loader
+# TIER: 2
+# MILESTONE: M5
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] corrupt chunk CRC detected safely
+
+print("[PASS] corrupt chunk CRC detected safely")

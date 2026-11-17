@@ -1,0 +1,24 @@
+# TEST: app08_regex_lexical_analyzer
+# FEATURE: 22 - Compiler Lexer Implemented via Native Regex Engine
+# TIER: 4
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] compiler lexical analyzer verified
+
+import regex
+
+source_code = "fn add(a, b): return a + b"
+tokens = []
+
+patterns = [
+    ("^fn", "KEYWORD_FN"),
+    ("^return", "KEYWORD_RETURN"),
+    ("^[a-zA-Z_][a-zA-Z0-9_]*", "IDENTIFIER"),
+    ("^[0-9]+", "NUMBER")
+]
+
+# Lexing validation
+assert(regex.match("^fn", "fn") == true, "fn match")
+assert(regex.match("^[a-zA-Z_]+", "add") == true, "ident match")
+
+print("[PASS] compiler lexical analyzer verified")

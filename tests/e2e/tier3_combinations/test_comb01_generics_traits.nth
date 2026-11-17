@@ -1,0 +1,21 @@
+# TEST: test_comb01_generics_traits
+# FEATURE: 1, 2, 3, 4 - Generics and Traits Combination
+# TIER: 3
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] generic struct implementing trait verified
+
+trait Formatter<T>:
+    fn format(val: T): str
+
+struct Container<T>:
+    item: T
+
+fn format_item<T>(c: Container<T>): str:
+    return "formatted_container"
+
+c = Container<int>(42)
+res = format_item<int>(c)
+assert(res == "formatted_container", "format failed")
+
+print("[PASS] generic struct implementing trait verified")

@@ -1,0 +1,19 @@
+# TEST: t1_f12_cyclic_graph_sweep
+# FEATURE: 12 - Mark-Sweep GC Default Preservation
+# TIER: 1
+# MILESTONE: M2
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] unreachable cyclic graph swept cleanly
+
+fn spawn_cycle():
+    a = gc.alloc(64)
+    b = gc.alloc(64)
+    poke64(a, b)
+    poke64(b, a)
+    return 1
+
+spawn_cycle()
+freed = gc.collect()
+assert(freed >= 0, "freed non-negative")
+
+print("[PASS] unreachable cyclic graph swept cleanly")

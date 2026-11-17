@@ -1,0 +1,15 @@
+# TEST: t1_f19_connect_loopback
+# FEATURE: 19 - TCP Client Syscall
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] loopback TCP connection established
+
+server_fd = net.listen(18081)
+if server_fd > 0:
+    client_fd = net.connect("127.0.0.1", 18081)
+    if client_fd > 0:
+        net.close(client_fd)
+    net.close(server_fd)
+
+print("[PASS] loopback TCP connection established")

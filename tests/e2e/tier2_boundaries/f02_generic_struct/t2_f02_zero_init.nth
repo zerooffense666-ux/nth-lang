@@ -1,0 +1,14 @@
+# TEST: t2_f02_zero_init
+# FEATURE: 2 - Generic Structs
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] zero initialization verified
+
+struct Holder<T>:
+    val: T
+
+h = Holder<int>(0)
+assert(h.val == 0, "zero val failed")
+
+print("[PASS] zero initialization verified")

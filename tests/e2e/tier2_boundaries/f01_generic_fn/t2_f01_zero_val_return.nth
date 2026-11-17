@@ -1,0 +1,16 @@
+# TEST: t2_f01_zero_val_return
+# FEATURE: 1 - Generic Functions
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] generic default zero value verified
+
+fn zero_val<T>(flag: bool): int:
+    if flag:
+        return 0
+    return 1
+
+assert(zero_val<int>(true) == 0, "zero_val int failed")
+assert(zero_val<str>(false) == 1, "zero_val str failed")
+
+print("[PASS] generic default zero value verified")

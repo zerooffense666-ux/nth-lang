@@ -1,0 +1,9 @@
+banao foo(x):
+    give x + 10
+
+banao bar(y):
+    give y * 2
+
+a = foo(5)
+b = bar(a)
+dikhao(b)

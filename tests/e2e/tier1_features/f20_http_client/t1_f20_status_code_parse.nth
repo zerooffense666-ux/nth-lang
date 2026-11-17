@@ -1,0 +1,11 @@
+# TEST: t1_f20_status_code_parse
+# FEATURE: 20 - Built-in HTTP Client
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] HTTP status code parsing verified
+
+raw_resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"
+assert(str.find(raw_resp, "200") != -1, "status 200 found")
+
+print("[PASS] HTTP status code parsing verified")

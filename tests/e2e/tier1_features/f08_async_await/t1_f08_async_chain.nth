@@ -1,0 +1,22 @@
+# TEST: t1_f08_async_chain
+# FEATURE: 8 - Async Functions & Await
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] sequential async chain verified
+
+async fn step_one(): int:
+    return 10
+
+async fn step_two(x: int): int:
+    return x * 3
+
+async fn pipeline(): int:
+    a = await step_one()
+    b = await step_two(a)
+    return b
+
+res = await pipeline()
+assert(res == 30, "pipeline result match")
+
+print("[PASS] sequential async chain verified")

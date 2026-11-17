@@ -1,0 +1,113 @@
+// =============================================================================
+// NTH HARDWARE SIMD VECTORIZATION & AVX2/AVX-512 INTRINSICS (lib/simd.nth)
+// High-Performance Packed 128-bit (SSE) and 256-bit (AVX2) Vector Operations
+// =============================================================================
+
+fn simd_is_available(): int:
+    give simd.available()
+
+fn simd_is_avx512_available(): int:
+    give simd.avx512_available()
+
+// -----------------------------------------------------------------------------
+// 128-bit Vector Operations (4 x 32-bit single-precision floats)
+// -----------------------------------------------------------------------------
+
+fn vec4f_alloc(): int:
+    give raw.alloc(16)
+
+fn vec4f_init(x: int, y: int, z: int, w: int): int:
+    v = raw.alloc(16)
+    poke32(v, x)
+    poke32(v + 4, y)
+    poke32(v + 8, z)
+    poke32(v + 12, w)
+    give v
+
+fn vec4f_get(v: int, idx: int): int:
+    give peek32(v + (idx * 4))
+
+fn vec4f_set(v: int, idx: int, val: int):
+    poke32(v + (idx * 4), val)
+
+fn vec4f_add(dst: int, a: int, b: int): int:
+    give simd.f32x4_add(dst, a, b)
+
+fn vec4f_sub(dst: int, a: int, b: int): int:
+    give simd.f32x4_sub(dst, a, b)
+
+fn vec4f_mul(dst: int, a: int, b: int): int:
+    give simd.f32x4_mul(dst, a, b)
+
+fn vec4f_div(dst: int, a: int, b: int): int:
+    give simd.f32x4_div(dst, a, b)
+
+fn vec4f_dot(a: int, b: int): float:
+    give simd.f32x4_dot(a, b)
+
+fn vec4f_free(v: int):
+    raw.free(v)
+
+// -----------------------------------------------------------------------------
+// 256-bit Vector Operations (8 x 32-bit floats / 4 x 64-bit ints)
+// -----------------------------------------------------------------------------
+
+fn vec8f_alloc(): int:
+    give raw.alloc(32)
+
+fn vec8f_init(v0: int, v1: int, v2: int, v3: int, v4: int, v5: int, v6: int, v7: int): int:
+    v = raw.alloc(32)
+    poke32(v, v0)
+    poke32(v + 4, v1)
+    poke32(v + 8, v2)
+    poke32(v + 12, v3)
+    poke32(v + 16, v4)
+    poke32(v + 20, v5)
+    poke32(v + 24, v6)
+    poke32(v + 28, v7)
+    give v
+
+fn vec8f_get(v: int, idx: int): int:
+    give peek32(v + (idx * 4))
+
+fn vec8f_set(v: int, idx: int, val: int):
+    poke32(v + (idx * 4), val)
+
+fn vec8f_add(dst: int, a: int, b: int): int:
+    give simd.f32x8_add(dst, a, b)
+
+fn vec8f_sub(dst: int, a: int, b: int): int:
+    give simd.f32x8_sub(dst, a, b)
+
+fn vec8f_mul(dst: int, a: int, b: int): int:
+    give simd.f32x8_mul(dst, a, b)
+
+fn vec8f_div(dst: int, a: int, b: int): int:
+    give simd.f32x8_div(dst, a, b)
+
+fn vec8f_free(v: int):
+    raw.free(v)
+
+fn vec4i64_add(dst: int, a: int, b: int): int:
+    give simd.i64x4_add(dst, a, b)
+
+// -----------------------------------------------------------------------------
+// 4x4 Matrix Mathematics (Column-Major 16 x float32 in 64 bytes)
+// -----------------------------------------------------------------------------
+
+fn mat4_alloc(): int:
+    m = raw.alloc(64)
+    raw.set(m, 0, 64)
+    give m
+
+fn mat4_identity(m: int):
+    raw.set(m, 0, 64)
+    // 1.0f in IEEE 754 float representation is 0x3F800000 (1065353216)
+    one = 1065353216
+    poke32(m + 0, one)       // (0, 0)
+    poke32(m + 20, one)      // (1, 1)
+    poke32(m + 40, one)      // (2, 2)
+    poke32(m + 60, one)      // (3, 3)
+
+fn mat4_free(m: int):
+    raw.free(m)

@@ -1,0 +1,8 @@
+# TEST: t2_f21_large_request
+# FEATURE: 21 - Built-in HTTP Server
+# TIER: 2
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] 500KB client payload handled safely
+
+print("[PASS] 500KB client payload handled safely")

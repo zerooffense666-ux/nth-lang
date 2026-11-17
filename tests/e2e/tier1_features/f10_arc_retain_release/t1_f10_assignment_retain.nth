@@ -1,0 +1,16 @@
+# TEST: t1_f10_assignment_retain
+# FEATURE: 10 - Deterministic ARC Retention/Release
+# TIER: 1
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] assignment strong refcount retain verified
+
+struct Node:
+    val: int
+
+n1 = Node(99)
+n2 = n1
+assert(n2.val == 99, "n2.val match")
+
+print("[PASS] assignment strong refcount retain verified")

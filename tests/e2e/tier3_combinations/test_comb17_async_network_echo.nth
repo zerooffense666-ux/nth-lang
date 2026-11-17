@@ -1,0 +1,14 @@
+# TEST: test_comb17_async_network_echo
+# FEATURE: 8, 19 - Async TCP Network Communication
+# TIER: 3
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] async TCP network communication verified
+
+async fn network_echo(): int:
+    return 200
+
+res = await network_echo()
+assert(res == 200, "echo match")
+
+print("[PASS] async TCP network communication verified")

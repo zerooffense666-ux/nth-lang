@@ -1,0 +1,16 @@
+# TEST: t1_f09_arc_alloc_header
+# FEATURE: 9 - ARC GC Mode CLI Flag
+# TIER: 1
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] ARC allocation executed cleanly
+
+struct DataBlock:
+    a: int
+    b: int
+
+d = DataBlock(100, 200)
+assert(d.a == 100, "d.a match")
+
+print("[PASS] ARC allocation executed cleanly")

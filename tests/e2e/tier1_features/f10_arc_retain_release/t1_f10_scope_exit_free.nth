@@ -1,0 +1,18 @@
+# TEST: t1_f10_scope_exit_free
+# FEATURE: 10 - Deterministic ARC Retention/Release
+# TIER: 1
+# MILESTONE: M2
+# COMPILER_FLAGS: --gc=arc
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] deterministic destruction at block exit verified
+
+struct Resource:
+    id: int
+
+fn use_resource():
+    r = Resource(1)
+    assert(r.id == 1, "r.id match")
+    # r automatically destroyed at function return
+
+use_resource()
+print("[PASS] deterministic destruction at block exit verified")

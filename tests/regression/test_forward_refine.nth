@@ -1,0 +1,7 @@
+mk caller():
+    callee(0)
+
+mk callee(x: int{!= 0}): int:
+    return 10 / x
+
+caller()

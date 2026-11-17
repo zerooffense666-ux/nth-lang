@@ -1,0 +1,13 @@
+# TEST: t1_f18_import_time
+# FEATURE: 18 - Modular stdlib.nth
+# TIER: 1
+# MILESTONE: M4
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] time module imported and verified
+
+import time
+
+t = time.now()
+assert(t > 0, "time positive")
+
+print("[PASS] time module imported and verified")

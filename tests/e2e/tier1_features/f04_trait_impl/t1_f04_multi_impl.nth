@@ -1,0 +1,28 @@
+# TEST: t1_f04_multi_impl
+# FEATURE: 4 - Trait Implementations
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] multiple traits implemented on single struct
+
+trait Greeter:
+    fn greet(): str
+
+trait Farewell:
+    fn bye(): str
+
+struct Speaker:
+    id: int
+
+impl Greeter for Speaker:
+    fn greet(): str:
+        return "Hello"
+
+impl Farewell for Speaker:
+    fn bye(): str:
+        return "Goodbye"
+
+assert(Speaker_greet() == "Hello", "greet failed")
+assert(Speaker_bye() == "Goodbye", "bye failed")
+
+print("[PASS] multiple traits implemented on single struct")

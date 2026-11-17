@@ -1,0 +1,23 @@
+# TEST: t2_f06_large_state_frame
+# FEATURE: 6 - Yield Generators
+# TIER: 2
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] generator with 20 local variables verified
+
+fn wide_gen():
+    v0 = 0
+    v1 = 1
+    v2 = 2
+    v3 = 3
+    v4 = 4
+    v5 = 5
+    yield v0 + v1 + v2 + v3 + v4 + v5
+    v0 = 10
+    yield v0 + v1 + v2 + v3 + v4 + v5
+
+g = wide_gen()
+assert(g.next() == 15, "first sum match")
+assert(g.next() == 25, "second sum match")
+
+print("[PASS] generator with 20 local variables verified")

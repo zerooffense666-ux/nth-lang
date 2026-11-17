@@ -1,0 +1,18 @@
+# TEST: t1_f07_for_in_loop
+# FEATURE: 7 - Iterator Protocol
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] for-in loop iteration verified
+
+fn numbers():
+    yield 10
+    yield 20
+    yield 30
+
+sum = 0
+for x in numbers():
+    sum += x
+
+assert(sum == 60, "sum failed")
+print("[PASS] for-in loop iteration verified")
