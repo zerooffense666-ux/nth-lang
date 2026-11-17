@@ -4,98 +4,98 @@
 // =============================================================================
 
 // 75 Target-Independent 3AC Opcodes
-IR_NOP = 0
-IR_LABEL = 1
-IR_COMMENT = 2
-IR_CONST_INT = 3
-IR_CONST_FLOAT = 4
-IR_CONST_STR = 5
-IR_MOV = 6
-IR_LOAD_VAR = 7
-IR_STORE_VAR = 8
-IR_ADDR_OF = 9
-IR_LOAD_MEM8 = 10
-IR_LOAD_MEM16 = 11
-IR_LOAD_MEM32 = 12
-IR_LOAD_MEM64 = 13
-IR_STORE_MEM8 = 14
-IR_STORE_MEM16 = 15
-IR_STORE_MEM32 = 16
-IR_STORE_MEM64 = 17
-IR_ADD = 18
-IR_SUB = 19
-IR_MUL = 20
-IR_DIV = 21
-IR_MOD = 22
-IR_NEG = 23
-IR_AND = 24
-IR_OR = 25
-IR_XOR = 26
-IR_SHL = 27
-IR_SHR = 28
-IR_URSHIFT = 29
-IR_NOT = 30
-IR_CMP_EQ = 31
-IR_CMP_NE = 32
-IR_CMP_LT = 33
-IR_CMP_LE = 34
-IR_CMP_GT = 35
-IR_CMP_GE = 36
-IR_JUMP = 37
-IR_JUMP_IF = 38
-IR_JUMP_IF_NOT = 39
-IR_CALL = 40
-IR_CALL_PTR = 41
-IR_RET = 42
-IR_FUNC_BEGIN = 43
-IR_FUNC_END = 44
-IR_SYSCALL = 45
-IR_OS_ALLOC = 46
-IR_OS_FREE = 47
-IR_PANIC = 48
-IR_SIMD_ADD = 49
-IR_SIMD_MUL = 50
-IR_SIMD_DOT = 51
-IR_AES_BLOCK = 52
-IR_GUI_ALLOC = 53
-IR_GUI_PIXEL = 54
-IR_GUI_RECT = 55
-IR_NET_SOCKET = 56
-IR_NET_SENDTO = 57
-IR_EPOLL_CREATE = 58
-IR_FILE_WRITE = 59
-IR_FILE_READ = 60
-IR_FILE_EXISTS = 61
-IR_FILE_SIZE = 62
-IR_FILE_REMOVE = 63
-IR_TIME_NOW = 64
-IR_TIME_SLEEP_MS = 65
-IR_NET_LISTEN = 66
-IR_NET_ACCEPT = 67
-IR_NET_SEND = 68
-IR_NET_RECV = 69
-IR_NET_CLOSE = 70
-IR_EPOLL_CTL = 71
-IR_EPOLL_WAIT = 72
-IR_NET_UDP_SOCKET = 73
-IR_NET_UDP_BIND = 74
-IR_NET_UDP_SEND = 75
-IR_NET_UDP_RECV = 76
-IR_RAW_ALLOC = 77
-IR_RAW_FREE = 78
-IR_ARENA_CREATE = 79
-IR_ARENA_ALLOC = 80
-IR_ARENA_RESET = 81
-IR_ARENA_DESTROY = 82
-IR_YIELD = 83
-IR_AWAIT = 84
-IR_TASK_SPAWN = 85
-IR_VEC_LOAD256 = 86
-IR_VEC_STORE256 = 87
-IR_VEC_ADD256 = 88
-IR_VEC_SUB256 = 89
-IR_VEC_MUL256 = 90
-IR_VEC_FMA256 = 91
+global IR_NOP = 0
+global IR_LABEL = 1
+global IR_COMMENT = 2
+global IR_CONST_INT = 3
+global IR_CONST_FLOAT = 4
+global IR_CONST_STR = 5
+global IR_MOV = 6
+global IR_LOAD_VAR = 7
+global IR_STORE_VAR = 8
+global IR_ADDR_OF = 9
+global IR_LOAD_MEM8 = 10
+global IR_LOAD_MEM16 = 11
+global IR_LOAD_MEM32 = 12
+global IR_LOAD_MEM64 = 13
+global IR_STORE_MEM8 = 14
+global IR_STORE_MEM16 = 15
+global IR_STORE_MEM32 = 16
+global IR_STORE_MEM64 = 17
+global IR_ADD = 18
+global IR_SUB = 19
+global IR_MUL = 20
+global IR_DIV = 21
+global IR_MOD = 22
+global IR_NEG = 23
+global IR_AND = 24
+global IR_OR = 25
+global IR_XOR = 26
+global IR_SHL = 27
+global IR_SHR = 28
+global IR_URSHIFT = 29
+global IR_NOT = 30
+global IR_CMP_EQ = 31
+global IR_CMP_NE = 32
+global IR_CMP_LT = 33
+global IR_CMP_LE = 34
+global IR_CMP_GT = 35
+global IR_CMP_GE = 36
+global IR_JUMP = 37
+global IR_JUMP_IF = 38
+global IR_JUMP_IF_NOT = 39
+global IR_CALL = 40
+global IR_CALL_PTR = 41
+global IR_RET = 42
+global IR_FUNC_BEGIN = 43
+global IR_FUNC_END = 44
+global IR_SYSCALL = 45
+global IR_OS_ALLOC = 46
+global IR_OS_FREE = 47
+global IR_PANIC = 48
+global IR_SIMD_ADD = 49
+global IR_SIMD_MUL = 50
+global IR_SIMD_DOT = 51
+global IR_AES_BLOCK = 52
+global IR_GUI_ALLOC = 53
+global IR_GUI_PIXEL = 54
+global IR_GUI_RECT = 55
+global IR_NET_SOCKET = 56
+global IR_NET_SENDTO = 57
+global IR_EPOLL_CREATE = 58
+global IR_FILE_WRITE = 59
+global IR_FILE_READ = 60
+global IR_FILE_EXISTS = 61
+global IR_FILE_SIZE = 62
+global IR_FILE_REMOVE = 63
+global IR_TIME_NOW = 64
+global IR_TIME_SLEEP_MS = 65
+global IR_NET_LISTEN = 66
+global IR_NET_ACCEPT = 67
+global IR_NET_SEND = 68
+global IR_NET_RECV = 69
+global IR_NET_CLOSE = 70
+global IR_EPOLL_CTL = 71
+global IR_EPOLL_WAIT = 72
+global IR_NET_UDP_SOCKET = 73
+global IR_NET_UDP_BIND = 74
+global IR_NET_UDP_SEND = 75
+global IR_NET_UDP_RECV = 76
+global IR_RAW_ALLOC = 77
+global IR_RAW_FREE = 78
+global IR_ARENA_CREATE = 79
+global IR_ARENA_ALLOC = 80
+global IR_ARENA_RESET = 81
+global IR_ARENA_DESTROY = 82
+global IR_YIELD = 83
+global IR_AWAIT = 84
+global IR_TASK_SPAWN = 85
+global IR_VEC_LOAD256 = 86
+global IR_VEC_STORE256 = 87
+global IR_VEC_ADD256 = 88
+global IR_VEC_SUB256 = 89
+global IR_VEC_MUL256 = 90
+global IR_VEC_FMA256 = 91
 
 struct NthIRInst:
     op: int
@@ -149,9 +149,11 @@ fn ir_emit_jump(prog: NthIRProgram, op: int, cond_v: int, label: str, line: int)
     give ir_emit(prog, op, -1, cond_v, -1, 0, label, "", line)
 
 fn ir_emit_label(prog: NthIRProgram, label: str, line: int): int:
+    global IR_LABEL
     give ir_emit(prog, IR_LABEL, -1, -1, -1, 0, label, "", line)
 
 fn ir_op_name(op: int): str:
+    global IR_NOP, IR_LABEL, IR_CONST_INT, IR_CONST_STR, IR_MOV, IR_LOAD_VAR, IR_STORE_VAR, IR_ADD, IR_SUB, IR_MUL, IR_DIV, IR_MOD, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT, IR_CALL, IR_RET, IR_FUNC_BEGIN, IR_FUNC_END, IR_SYSCALL
     agar op == IR_NOP:
         give "NOP"
     agar op == IR_LABEL:
@@ -195,6 +197,7 @@ fn ir_op_name(op: int): str:
     give "OP"
 
 fn ir_dump(prog: NthIRProgram):
+    global IR_LABEL, IR_FUNC_BEGIN, IR_FUNC_END
     dikhao("=== NTH-IR DISASSEMBLY (", prog.count, " instructions) ===")
     i = 0
     jabtak i < prog.count:
@@ -214,6 +217,7 @@ fn ir_dump(prog: NthIRProgram):
         i = i + 1
 
 fn ir_verify(prog: NthIRProgram): int:
+    global IR_DIV, IR_MOD
     err_count = 0
     i = 0
     jabtak i < prog.count:

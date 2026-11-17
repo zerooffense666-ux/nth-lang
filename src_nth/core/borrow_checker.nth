@@ -4,12 +4,12 @@
 // =============================================================================
 
 // Resource Lifecycle States
-BC_RES_UNTRACKED = 0
-BC_RES_OWNED = 1
-BC_RES_MOVED = 2
-BC_RES_BORROWED_SHARED = 3
-BC_RES_BORROWED_MUT = 4
-BC_RES_FREED = 5
+global BC_RES_UNTRACKED = 0
+global BC_RES_OWNED = 1
+global BC_RES_MOVED = 2
+global BC_RES_BORROWED_SHARED = 3
+global BC_RES_BORROWED_MUT = 4
+global BC_RES_FREED = 5
 
 struct BCResource:
     name: str
@@ -20,6 +20,7 @@ struct BCResource:
     line_moved: int
 
 fn bc_resource_new(name: str, line: int): BCResource:
+    global BC_RES_OWNED
     give BCResource(name, BC_RES_OWNED, 0, line, 0, 0)
 
 struct BCBorrowRef:
@@ -46,6 +47,7 @@ fn bc_register_resource(bc: BorrowChecker, name: str, line: int): int:
     give len(bc.resources)
 
 fn bc_find_resource(bc: BorrowChecker, name: str): BCResource:
+    global BC_RES_UNTRACKED
     count = len(bc.resources)
     i = 0
     jabtak i < count:
@@ -56,6 +58,7 @@ fn bc_find_resource(bc: BorrowChecker, name: str): BCResource:
     give BCResource("", BC_RES_UNTRACKED, 0, 0, 0, 0)
 
 fn bc_move_resource(bc: BorrowChecker, src_name: str, dst_name: str, line: int): int:
+    global BC_RES_UNTRACKED, BC_RES_FREED, BC_RES_MOVED, BC_RES_BORROWED_MUT
     r = bc_find_resource(bc, src_name)
     agar r.state == BC_RES_UNTRACKED:
         bc.last_error = "[BorrowChecker Error] Resource not found: " + src_name
@@ -83,6 +86,7 @@ fn bc_move_resource(bc: BorrowChecker, src_name: str, dst_name: str, line: int):
     give 0
 
 fn bc_borrow_shared(bc: BorrowChecker, name: str, ref_name: str, line: int): int:
+    global BC_RES_UNTRACKED, BC_RES_FREED, BC_RES_MOVED, BC_RES_BORROWED_MUT, BC_RES_BORROWED_SHARED
     r = bc_find_resource(bc, name)
     agar r.state == BC_RES_UNTRACKED:
         bc.last_error = "[BorrowChecker Error] Resource not found: " + name
@@ -111,6 +115,7 @@ fn bc_borrow_shared(bc: BorrowChecker, name: str, ref_name: str, line: int): int
     give 0
 
 fn bc_borrow_mut(bc: BorrowChecker, name: str, ref_name: str, line: int): int:
+    global BC_RES_UNTRACKED, BC_RES_FREED, BC_RES_MOVED, BC_RES_BORROWED_MUT
     r = bc_find_resource(bc, name)
     agar r.state == BC_RES_UNTRACKED:
         bc.last_error = "[BorrowChecker Error] Resource not found: " + name
@@ -143,6 +148,7 @@ fn bc_borrow_mut(bc: BorrowChecker, name: str, ref_name: str, line: int): int:
     give 0
 
 fn bc_release_borrow(bc: BorrowChecker, ref_name: str): int:
+    global BC_RES_BORROWED_MUT, BC_RES_OWNED
     count = len(bc.refs)
     i = 0
     jabtak i < count:
@@ -160,6 +166,7 @@ fn bc_release_borrow(bc: BorrowChecker, ref_name: str): int:
     give -1
 
 fn bc_free_resource(bc: BorrowChecker, name: str, line: int): int:
+    global BC_RES_UNTRACKED, BC_RES_FREED, BC_RES_MOVED, BC_RES_BORROWED_MUT
     r = bc_find_resource(bc, name)
     agar r.state == BC_RES_UNTRACKED:
         bc.last_error = "[BorrowChecker Error] Resource not found: " + name
@@ -186,6 +193,7 @@ fn bc_free_resource(bc: BorrowChecker, name: str, line: int): int:
     give 0
 
 fn bc_verify_clean(bc: BorrowChecker): int:
+    global BC_RES_BORROWED_MUT
     count = len(bc.resources)
     i = 0
     jabtak i < count:

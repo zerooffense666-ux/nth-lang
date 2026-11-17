@@ -12,15 +12,18 @@ struct Lexer:
     line: int
     col: int
     base_dir: str
+    pending: array
+    pending_idx: int
 
 fn lexer_new(src_text: str, base_directory: str): Lexer:
-    give Lexer(src_text, len(src_text), 0, 1, 1, base_directory)
+    p = []
+    give Lexer(src_text, len(src_text), 0, 1, 1, base_directory, p, 0)
 
 fn lexer_peek(lex: Lexer, offset: int): int:
     idx = lex.pos + offset
     agar idx >= lex.src_len:
         give 0
-    give ord(lex.src[idx])
+    give lex.src[idx]
 
 fn lexer_advance(lex: Lexer): int:
     ch = lexer_peek(lex, 0)
@@ -89,6 +92,7 @@ fn lexer_skip_whitespace_and_comments(lex: Lexer):
             ruk
 
 fn lexer_scan_number(lex: Lexer): Token:
+    global TOK_FLOAT, TOK_NUMBER
     start_line = lex.line
     start_col = lex.col
     start_pos = lex.pos
@@ -146,6 +150,7 @@ fn lexer_scan_number(lex: Lexer): Token:
     give token_new_num(TOK_NUMBER, txt, val, start_line, start_col)
 
 fn lexer_scan_string(lex: Lexer, quote: int): Token:
+    global TOK_STRING
     start_line = lex.line
     start_col = lex.col
     lexer_advance(lex) // consume opening quote
@@ -186,6 +191,203 @@ fn lexer_scan_string(lex: Lexer, quote: int): Token:
 
     give token_new(TOK_STRING, out_str, start_line, start_col)
 
+fn lexer_scan_fstring(lex: Lexer): Token:
+    global TOK_LPAREN, TOK_RPAREN, TOK_PLUS, TOK_STRING, TOK_IDENT, TOK_COMMA, TOK_EOF
+    f_line = lex.line
+    f_col = lex.col
+    lexer_advance(lex) // consume 'f' or 'F'
+    q = lexer_peek(lex, 0) // quote ' or "
+    lexer_advance(lex) // consume quote
+
+    toks = []
+    toks.append(token_new(TOK_LPAREN, "(", f_line, f_col))
+
+    piece_count = 0
+    lit_buf = ""
+
+    jabtak lex.pos < lex.src_len:
+        ch = lexer_peek(lex, 0)
+        agar ch == q:
+            lexer_advance(lex)
+            ruk
+        elif ch == 123 and lexer_peek(lex, 1) == 123: // {{ escaped brace
+            lexer_advance(lex)
+            lexer_advance(lex)
+            lit_buf = lit_buf + "{"
+        elif ch == 125 and lexer_peek(lex, 1) == 125: // }} escaped brace
+            lexer_advance(lex)
+            lexer_advance(lex)
+            lit_buf = lit_buf + "}"
+        elif ch == 123: // { expression start
+            agar len(lit_buf) > 0:
+                agar piece_count > 0:
+                    toks.append(token_new(TOK_PLUS, "+", f_line, f_col))
+                toks.append(token_new(TOK_STRING, lit_buf, f_line, f_col))
+                piece_count = piece_count + 1
+                lit_buf = ""
+
+            lexer_advance(lex) // consume '{'
+
+            ebuf = ""
+            bdepth = 1
+            in_q = 0
+            jabtak lex.pos < lex.src_len and bdepth > 0:
+                ech = lexer_peek(lex, 0)
+                agar in_q != 0:
+                    ebuf = ebuf + chr(ech)
+                    lexer_advance(lex)
+                    agar ech == 92 and lex.pos < lex.src_len:
+                        ech2 = lexer_peek(lex, 0)
+                        ebuf = ebuf + chr(ech2)
+                        lexer_advance(lex)
+                    elif ech == in_q:
+                        in_q = 0
+                warna:
+                    agar ech == 34 or ech == 39:
+                        in_q = ech
+                        ebuf = ebuf + chr(ech)
+                        lexer_advance(lex)
+                    elif ech == 123:
+                        bdepth = bdepth + 1
+                        ebuf = ebuf + chr(ech)
+                        lexer_advance(lex)
+                    elif ech == 125:
+                        bdepth = bdepth - 1
+                        agar bdepth == 0:
+                            lexer_advance(lex) // consume '}'
+                            ruk
+                        ebuf = ebuf + chr(ech)
+                        lexer_advance(lex)
+                    warna:
+                        ebuf = ebuf + chr(ech)
+                        lexer_advance(lex)
+
+            // Format specifier search (top-level ':' outside brackets/strings)
+            colon_pos = -1
+            pd = 0
+            qd = 0
+            iq = 0
+            k = 0
+            elen = len(ebuf)
+            jabtak k < elen:
+                c = ebuf[k]
+                agar iq != 0:
+                    agar c == 92 and k + 1 < elen:
+                        k = k + 2
+                        chhodo
+                    agar c == iq:
+                        iq = 0
+                    k = k + 1
+                    chhodo
+                agar c == 34 or c == 39:
+                    iq = c
+                    k = k + 1
+                    chhodo
+                agar c == 40 or c == 91 or c == 123:
+                    pd = pd + 1
+                elif c == 41 or c == 93 or c == 125:
+                    agar pd > 0:
+                        pd = pd - 1
+                elif pd == 0:
+                    agar c == 63:
+                        qd = qd + 1
+                    elif c == 58:
+                        agar qd > 0:
+                            qd = qd - 1
+                        warna:
+                            colon_pos = k
+                            ruk
+                k = k + 1
+
+            agar piece_count > 0:
+                toks.append(token_new(TOK_PLUS, "+", f_line, f_col))
+
+            agar colon_pos >= 0:
+                expr_part = ebuf[0:colon_pos]
+                spec_part = ebuf[colon_pos + 1:elen]
+                toks.append(token_new(TOK_IDENT, "__fmt", f_line, f_col))
+                toks.append(token_new(TOK_LPAREN, "(", f_line, f_col))
+                sub_toks = tokenize_source(expr_part, lex.base_dir)
+                si = 0
+                jabtak si < len(sub_toks):
+                    st = sub_toks[si]
+                    agar st.type != TOK_EOF:
+                        st.line = f_line
+                        st.col = f_col
+                        toks.append(st)
+                    si = si + 1
+                toks.append(token_new(TOK_COMMA, ",", f_line, f_col))
+                toks.append(token_new(TOK_STRING, spec_part, f_line, f_col))
+                toks.append(token_new(TOK_RPAREN, ")", f_line, f_col))
+            warna:
+                toks.append(token_new(TOK_IDENT, "str", f_line, f_col))
+                toks.append(token_new(TOK_LPAREN, "(", f_line, f_col))
+                sub_toks = tokenize_source(ebuf, lex.base_dir)
+                si = 0
+                jabtak si < len(sub_toks):
+                    st = sub_toks[si]
+                    agar st.type != TOK_EOF:
+                        st.line = f_line
+                        st.col = f_col
+                        toks.append(st)
+                    si = si + 1
+                toks.append(token_new(TOK_RPAREN, ")", f_line, f_col))
+
+            piece_count = piece_count + 1
+
+        elif ch == 92: // '\' escape inside literal piece
+            lexer_advance(lex)
+            esc = lexer_advance(lex)
+            agar esc == 110:
+                lit_buf = lit_buf + chr(10)
+            elif esc == 116:
+                lit_buf = lit_buf + chr(9)
+            elif esc == 114:
+                lit_buf = lit_buf + chr(13)
+            elif esc == 97:
+                lit_buf = lit_buf + chr(7)
+            elif esc == 98:
+                lit_buf = lit_buf + chr(8)
+            elif esc == 102:
+                lit_buf = lit_buf + chr(12)
+            elif esc == 118:
+                lit_buf = lit_buf + chr(11)
+            elif esc == 92:
+                lit_buf = lit_buf + chr(92)
+            elif esc == 34:
+                lit_buf = lit_buf + chr(34)
+            elif esc == 39:
+                lit_buf = lit_buf + chr(39)
+            elif esc == 48:
+                lit_buf = lit_buf + chr(0)
+            elif esc == 120:
+                h1 = lexer_advance(lex)
+                h2 = lexer_advance(lex)
+                hval = (lexer_hex_val(h1) * 16) + lexer_hex_val(h2)
+                lit_buf = lit_buf + chr(hval)
+            warna:
+                lit_buf = lit_buf + chr(esc)
+        warna:
+            lexer_advance(lex)
+            lit_buf = lit_buf + chr(ch)
+
+    agar len(lit_buf) > 0 or piece_count == 0:
+        agar piece_count > 0:
+            toks.append(token_new(TOK_PLUS, "+", f_line, f_col))
+        toks.append(token_new(TOK_STRING, lit_buf, f_line, f_col))
+
+    toks.append(token_new(TOK_RPAREN, ")", f_line, f_col))
+
+    // Queue tokens
+    ti = 0
+    jabtak ti < len(toks):
+        lex.pending.append(toks[ti])
+        ti = ti + 1
+
+    tok = lex.pending[lex.pending_idx]
+    lex.pending_idx = lex.pending_idx + 1
+    give tok
+
 fn lexer_scan_ident(lex: Lexer): Token:
     start_line = lex.line
     start_col = lex.col
@@ -199,6 +401,13 @@ fn lexer_scan_ident(lex: Lexer): Token:
     give token_new(tt, word, start_line, start_col)
 
 fn lexer_next_token(lex: Lexer): Token:
+    agar lex.pending_idx < len(lex.pending):
+        tok = lex.pending[lex.pending_idx]
+        lex.pending_idx = lex.pending_idx + 1
+        give tok
+
+    global TOK_EOF, TOK_NEWLINE, TOK_PLUSPLUS, TOK_PLUSEQ, TOK_PLUS, TOK_MINUSMINUS, TOK_MINUSEQ, TOK_ARROW, TOK_MINUS, TOK_STAREQ, TOK_STAR, TOK_SLASHEQ, TOK_SLASH, TOK_PERCENTEQ, TOK_PERCENT, TOK_EQEQ, TOK_EQ, TOK_NEQ, TOK_BANG, TOK_LSHIFTEQ, TOK_LSHIFT, TOK_LTE, TOK_LT, TOK_URSHIFT, TOK_RSHIFTEQ, TOK_RSHIFT, TOK_GTE, TOK_GT, TOK_AMPAMP, TOK_AMPEQ, TOK_AMP, TOK_PIPEPIPE, TOK_PIPEEQ, TOK_PIPE, TOK_CARETEQ, TOK_CARET, TOK_TILDE, TOK_QUESTION, TOK_COLON, TOK_COMMA, TOK_ELLIPSIS, TOK_DOT, TOK_LPAREN, TOK_RPAREN, TOK_LBRACKET, TOK_RBRACKET, TOK_LBRACE, TOK_RBRACE, TOK_IDENT
+
     lexer_skip_whitespace_and_comments(lex)
 
     agar lex.pos >= lex.src_len:
@@ -207,6 +416,10 @@ fn lexer_next_token(lex: Lexer): Token:
     start_line = lex.line
     start_col = lex.col
     ch = lexer_peek(lex, 0)
+
+    // f-strings: f"..." or f'...' or F"..." or F'...'
+    agar (ch == 102 or ch == 70) and (lexer_peek(lex, 1) == 34 or lexer_peek(lex, 1) == 39):
+        give lexer_scan_fstring(lex)
 
     // Newlines
     agar ch == 10:
@@ -340,6 +553,7 @@ fn lexer_next_token(lex: Lexer): Token:
     give token_new(TOK_IDENT, chr(ch), start_line, start_col)
 
 fn tokenize_source(src_text: str, base_directory: str): array:
+    global TOK_EOF
     lex = lexer_new(src_text, base_directory)
     toks = []
     tok = lexer_next_token(lex)

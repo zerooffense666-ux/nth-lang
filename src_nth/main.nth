@@ -22,20 +22,26 @@ import "src_nth/core/escape_analysis.nth"
 import "src_nth/core/memory_runtime.nth"
 
 fn compile_pipeline(source_path: str, output_path: str, target_name: str): int:
+    global TOK_EOF
     agar file.exists(source_path) == 0:
         dikhao("[Error] Source file not found: ", source_path)
         give 1
 
     src_text = file.read(source_path)
 
-    // 1. Lexical Analysis
-    tokens = tokenize_source(src_text, ".")
+    // 1. Lexical Analysis & Multi-File Import Engine Resolution
+    base_dir = path_get_dirname(source_path)
+    engine = import_engine_new(base_dir)
+    tokens = []
+    tokens = import_engine_load_file(engine, source_path, tokens)
     agar len(tokens) == 0:
-        dikhao("[Error] Failed to tokenize source file")
+        dikhao("[Error] Failed to tokenize or import source file: ", source_path)
         give 1
+    tokens.append(token_new(TOK_EOF, "", 0, 0))
 
     // 2. Syntax Parsing & AST Assembly
     parser_state = parser_state_new(tokens, source_path)
+    parser_state.engine = engine
     ast_prog = parse_program(parser_state)
 
     // 3. Compile-Time Affine Borrow Checking

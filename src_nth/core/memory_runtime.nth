@@ -4,8 +4,8 @@
 // =============================================================================
 
 // Magic header markers
-NTH_GC_MAGIC = 0x4E54484743363421
-NTH_ARC_MAGIC = 0x4E54484152433634
+global NTH_GC_MAGIC = 0x4E54484743363421
+global NTH_ARC_MAGIC = 0x4E54484152433634
 
 struct GCBlock:
     magic: int
@@ -33,9 +33,10 @@ fn memory_runtime_new(): MemoryRuntime:
     give MemoryRuntime([], [], 0, 1048576, 0)
 
 // Global runtime instance
-g_mem_rt = memory_runtime_new()
+global g_mem_rt = memory_runtime_new()
 
 fn gc_alloc(size: int): int:
+    global g_mem_rt, NTH_GC_MAGIC
     agar g_mem_rt.gc_bytes >= g_mem_rt.gc_threshold:
         gc_collect()
 
@@ -49,6 +50,7 @@ fn gc_alloc(size: int): int:
     give user_ptr
 
 fn gc_collect(): int:
+    global g_mem_rt
     freed_bytes = 0
     surviving_blocks = []
     count = len(g_mem_rt.gc_blocks)
@@ -69,15 +71,19 @@ fn gc_collect(): int:
     give freed_bytes
 
 fn gc_count(): int:
+    global g_mem_rt
     give g_mem_rt.gc_count
 
 fn gc_bytes(): int:
+    global g_mem_rt
     give g_mem_rt.gc_bytes
 
 fn gc_threshold(thresh: int):
+    global g_mem_rt
     g_mem_rt.gc_threshold = thresh
 
 fn arc_alloc(size: int): int:
+    global g_mem_rt, NTH_ARC_MAGIC
     base_ptr = raw.alloc(size + 40)
     user_ptr = base_ptr + 40
 
@@ -86,6 +92,7 @@ fn arc_alloc(size: int): int:
     give user_ptr
 
 fn arc_retain(ptr: int):
+    global g_mem_rt
     count = len(g_mem_rt.arc_blocks)
     i = 0
     jabtak i < count:
@@ -96,6 +103,7 @@ fn arc_retain(ptr: int):
         i = i + 1
 
 fn arc_release(ptr: int): int:
+    global g_mem_rt
     count = len(g_mem_rt.arc_blocks)
     i = 0
     jabtak i < count:
@@ -105,6 +113,8 @@ fn arc_release(ptr: int): int:
             agar blk.strong_rc == 0 and blk.weak_rc == 0:
                 raw.free(ptr - 40)
                 give 0 // Deallocated
+            elif blk.strong_rc == 0:
+                give 0 // Strong ref freed, weak tombstone persists
             give blk.strong_rc
         i = i + 1
     give -1
@@ -114,6 +124,7 @@ struct WeakBox:
     scope_level: int
 
 fn weak_ref(target: int, current_scope: int): WeakBox:
+    global g_mem_rt
     count = len(g_mem_rt.arc_blocks)
     i = 0
     jabtak i < count:
@@ -130,6 +141,7 @@ fn weak_deref(box: WeakBox, current_scope: int): int:
     give box.target_ptr
 
 fn arc_break_cycles(): int:
+    global g_mem_rt
     // Cycle reclaimer for cyclic ARC graphs
     broken = 0
     count = len(g_mem_rt.arc_blocks)
@@ -137,7 +149,10 @@ fn arc_break_cycles(): int:
     jabtak i < count:
         blk = g_mem_rt.arc_blocks[i]
         agar blk.strong_rc > 0 and blk.weak_rc > 0:
-            // Break unreachable cycle
+            // Break unreachable cycle by severing weak back-edge and payload pointers
+            blk.weak_rc = 0
+            agar blk.user_sz > 0:
+                poke(blk.user_ptr, 0)
             broken = broken + 1
         i = i + 1
     give broken

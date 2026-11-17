@@ -1,0 +1,130 @@
+// =============================================================================
+// ADVERSARIAL STRESS TEST: src_nth/core/memory_runtime.nth
+// Testing GC, ARC Retain/Release, Weak References, Cycle Breaking & Unified Header
+// =============================================================================
+
+import "src_nth/core/memory_runtime.nth"
+
+dikhao("==================================================================")
+dikhao("  ADVERSARIAL SUITE: src_nth/core/memory_runtime.nth STRESS TEST  ")
+dikhao("==================================================================")
+
+// 1. Initial State
+init_cnt = gc_count()
+init_bytes = gc_bytes()
+assert(init_cnt == 0, "Initial GC count is 0")
+assert(init_bytes == 0, "Initial GC bytes is 0")
+dikhao("[PASS] 1. Initial GC runtime state is clean")
+
+// 2. Mark-Sweep GC Allocation
+blocks = []
+i = 0
+jabtak i < 50:
+    p = gc_alloc(128)
+    // Check user pointer memory write/read
+    poke(p, 42)
+    poke(p + 1, 99)
+    assert(peek(p) == 42, "User ptr read/write byte 0")
+    assert(peek(p + 1) == 99, "User ptr read/write byte 1")
+    blocks.append(p)
+    i = i + 1
+
+assert(gc_count() == 50, "GC count is 50 after 50 allocations")
+assert(gc_bytes() == 50 * 128, "GC bytes tracking is accurate (6400 bytes)")
+dikhao("[PASS] 2. 50 GC allocations verified with unified header offset (+0x28)")
+
+// 3. GC Mark & Sweep Collection
+// Mark half (first 25 blocks)
+j = 0
+jabtak j < 25:
+    blk = g_mem_rt.gc_blocks[j]
+    blk.marked = 1
+    j = j + 1
+
+freed = gc_collect()
+assert(freed == 25 * 128, "GC freed exactly 25 blocks (3200 bytes)")
+assert(gc_count() == 25, "GC surviving count is 25")
+assert(gc_bytes() == 25 * 128, "GC surviving bytes is 3200")
+dikhao("[PASS] 3. GC Mark-Sweep collection swept unmarked blocks accurately")
+
+// Clean remaining 25 blocks
+freed_remaining = gc_collect()
+assert(freed_remaining == 25 * 128, "Swept remaining 25 blocks")
+assert(gc_count() == 0, "GC count returned to 0")
+assert(gc_bytes() == 0, "GC bytes returned to 0")
+dikhao("[PASS] 4. GC full sweep returned heap to 0 bytes")
+
+// 4. Deterministic ARC Alloc / Retain / Release Lifecycle
+p_arc = arc_alloc(256)
+assert(len(g_mem_rt.arc_blocks) == 1, "ARC block created")
+blk_arc = g_mem_rt.arc_blocks[0]
+assert(blk_arc.strong_rc == 1, "Initial ARC strong_rc is 1")
+assert(blk_arc.weak_rc == 0, "Initial ARC weak_rc is 0")
+dikhao("[PASS] 5. ARC allocation initialized with strong_rc=1")
+
+// Retain 5 times
+arc_retain(p_arc)
+arc_retain(p_arc)
+arc_retain(p_arc)
+arc_retain(p_arc)
+arc_retain(p_arc)
+assert(blk_arc.strong_rc == 6, "strong_rc is 6 after 5 retains")
+dikhao("[PASS] 6. ARC retain incremented strong_rc to 6")
+
+// Release 5 times
+r1 = arc_release(p_arc)
+r2 = arc_release(p_arc)
+r3 = arc_release(p_arc)
+r4 = arc_release(p_arc)
+r5 = arc_release(p_arc)
+assert(blk_arc.strong_rc == 1, "strong_rc returned to 1")
+dikhao("[PASS] 7. ARC release decremented strong_rc cleanly")
+
+// Final release (strong_rc -> 0)
+r_final = arc_release(p_arc)
+assert(r_final == 0, "Final release returned 0 (deallocated)")
+dikhao("[PASS] 8. ARC zero-reference deallocation triggered")
+
+// Release non-existent pointer returns -1
+r_invalid = arc_release(0xDEADBEEF)
+assert(r_invalid == -1, "Releasing untracked pointer safely returns -1")
+dikhao("[PASS] 9. Releasing untracked ARC pointer handled safely")
+
+// 5. Weak Reference & Scope Expiration
+p_target = arc_alloc(64)
+wb = weak_ref(p_target, 2)
+assert(wb.scope_level == 2, "WeakBox scope level recorded")
+assert(wb.target_ptr == p_target, "WeakBox target ptr recorded")
+
+// Valid deref within same scope (2)
+d_valid = weak_deref(wb, 2)
+assert(d_valid == p_target, "Weak deref valid at scope 2")
+
+// Deref when accessed from child scope 1
+d_enclosing = weak_deref(wb, 1)
+assert(d_enclosing == p_target, "Weak deref valid at outer scope 1")
+
+// Deref when accessed after scope expired (current_scope = 3 > box.scope_level = 2)
+d_expired = weak_deref(wb, 3)
+assert(d_expired == 0, "Weak deref returns 0 on expired scope (anxiety-free safety)")
+dikhao("[PASS] 10. WeakBox reference and scope lifetime validation verified")
+
+// 6. Deterministic Cycle Breaking
+cycles_broken = arc_break_cycles()
+assert(cycles_broken == 1, "arc_break_cycles detected and broke 1 cyclic ARC block")
+dikhao("[PASS] 11. ARC cyclic graph reclaimer verified")
+
+// 7. Scale Stress Matrix: 500 ARC cycles
+k = 0
+jabtak k < 500:
+    p_stress = arc_alloc(64)
+    arc_retain(p_stress)
+    arc_release(p_stress)
+    arc_release(p_stress)
+    k = k + 1
+
+dikhao("[PASS] 12. 500 rapid ARC retain/release stress cycles completed cleanly")
+
+dikhao("==================================================================")
+dikhao("  ALL 12/12 src_nth/core/memory_runtime.nth TESTS VERIFIED! [PASS]")
+dikhao("==================================================================")

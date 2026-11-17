@@ -9,7 +9,30 @@ import "src_nth/core/ast.nth"
 import "src_nth/core/symbols.nth"
 import "src_nth/core/parser_expr.nth"
 
+fn cursor_skip_newlines(c: ParserCursor):
+    global TOK_NEWLINE
+    jabtak cursor_check(c, TOK_NEWLINE) == 1:
+        cursor_advance(c)
+
+fn parse_block_statements(c: ParserCursor, parent_col: int): array:
+    global TOK_EOF, TOK_NEWLINE
+    stmts = []
+    jabtak cursor_check(c, TOK_EOF) == 0:
+        cursor_skip_newlines(c)
+        agar cursor_check(c, TOK_EOF) == 1:
+            ruk
+        tok = cursor_peek(c)
+        agar tok.col <= parent_col:
+            ruk
+        before_pos = c.pos
+        stmt = parse_statement(c)
+        stmts.append(stmt)
+        agar c.pos == before_pos:
+            cursor_advance(c)
+    give stmts
+
 fn parse_stmt_return(c: ParserCursor): AstNode:
+    global AST_STMT_RETURN, TOK_NEWLINE, TOK_EOF
     tok = cursor_advance(c) // consume 'give' or 'return'
     n = ast_node_new(AST_STMT_RETURN, tok.line, tok.col)
     agar cursor_check(c, TOK_NEWLINE) == 0 and cursor_check(c, TOK_EOF) == 0:
@@ -18,59 +41,58 @@ fn parse_stmt_return(c: ParserCursor): AstNode:
     give n
 
 fn parse_stmt_if(c: ParserCursor): AstNode:
+    global AST_STMT_IF, TOK_COLON, TOK_EOF, TOK_NEWLINE, TOK_ELIF, TOK_ELSE
     tok = cursor_advance(c) // consume 'if'
+    if_col = tok.col
     cond_expr = parse_expr(c)
     cursor_match(c, TOK_COLON)
 
     n = ast_node_new(AST_STMT_IF, tok.line, tok.col)
     n.cond_node.append(cond_expr)
 
-    // Parse then body statements
-    jabtak cursor_check(c, TOK_ELIF) == 0 and cursor_check(c, TOK_ELSE) == 0 and cursor_check(c, TOK_EOF) == 0:
-        agar cursor_check(c, TOK_NEWLINE) == 1:
+    // Parse then branch statements
+    jabtak cursor_check(c, TOK_EOF) == 0:
+        cursor_skip_newlines(c)
+        agar cursor_check(c, TOK_EOF) == 1:
+            ruk
+        next_tok = cursor_peek(c)
+        agar next_tok.col <= if_col:
+            ruk
+        before_pos = c.pos
+        stmt = parse_statement(c)
+        n.then_branch.append(stmt)
+        agar c.pos == before_pos:
             cursor_advance(c)
-        warna:
-            stmt = parse_statement(c)
-            n.then_branch.append(stmt)
-            agar cursor_check(c, TOK_ELIF) == 1 or cursor_check(c, TOK_ELSE) == 1:
-                ruk
 
-    // Parse elif chain or else block
-    agar cursor_match(c, TOK_ELIF) == 1:
-        elif_node = parse_stmt_if(c)
-        n.else_branch.append(elif_node)
-    elif cursor_match(c, TOK_ELSE) == 1:
-        cursor_match(c, TOK_COLON)
-        jabtak cursor_check(c, TOK_EOF) == 0:
-            agar cursor_check(c, TOK_NEWLINE) == 1:
-                cursor_advance(c)
-            warna:
-                else_stmt = parse_statement(c)
-                n.else_branch.append(else_stmt)
-                ruk
+    // Check if next token is elif or else at the same indentation level
+    cursor_skip_newlines(c)
+    next_tok = cursor_peek(c)
+    agar next_tok.col == if_col:
+        agar cursor_match(c, TOK_ELIF) == 1:
+            elif_node = parse_stmt_if(c)
+            n.else_branch.append(elif_node)
+        elif cursor_match(c, TOK_ELSE) == 1:
+            cursor_match(c, TOK_COLON)
+            n.else_branch = parse_block_statements(c, if_col)
 
     give n
 
 fn parse_stmt_while(c: ParserCursor): AstNode:
+    global AST_STMT_WHILE, TOK_COLON
     tok = cursor_advance(c) // consume 'while' / 'jabtak'
+    while_col = tok.col
     cond_expr = parse_expr(c)
     cursor_match(c, TOK_COLON)
 
     n = ast_node_new(AST_STMT_WHILE, tok.line, tok.col)
     n.cond_node.append(cond_expr)
-
-    jabtak cursor_check(c, TOK_EOF) == 0:
-        agar cursor_check(c, TOK_NEWLINE) == 1:
-            cursor_advance(c)
-        warna:
-            stmt = parse_statement(c)
-            n.then_branch.append(stmt)
-            ruk
-
+    n.then_branch = parse_block_statements(c, while_col)
     give n
 
 fn parse_stmt_for(c: ParserCursor): AstNode:
+    global AST_STMT_FOR, TOK_IN, TOK_COLON
     tok = cursor_advance(c) // consume 'for'
+    for_col = tok.col
     var_tok = cursor_advance(c)
     cursor_match(c, TOK_IN)
     iter_expr = parse_expr(c)
@@ -79,19 +101,13 @@ fn parse_stmt_for(c: ParserCursor): AstNode:
     n = ast_node_new(AST_STMT_FOR, tok.line, tok.col)
     n.name = var_tok.text
     n.cond_node.append(iter_expr)
-
-    jabtak cursor_check(c, TOK_EOF) == 0:
-        agar cursor_check(c, TOK_NEWLINE) == 1:
-            cursor_advance(c)
-        warna:
-            stmt = parse_statement(c)
-            n.then_branch.append(stmt)
-            ruk
-
+    n.then_branch = parse_block_statements(c, for_col)
     give n
 
 fn parse_decl_func(c: ParserCursor): AstNode:
+    global AST_DECL_FUNC, TOK_LPAREN, TOK_RPAREN, TOK_COLON, TOK_COMMA, TOK_ARROW, TOK_IDENT
     tok = cursor_advance(c) // consume 'mk' or 'fn'
+    fn_col = tok.col
     fn_name_tok = cursor_advance(c)
     n = ast_node_new(AST_DECL_FUNC, tok.line, tok.col)
     n.name = fn_name_tok.text
@@ -115,20 +131,13 @@ fn parse_decl_func(c: ParserCursor): AstNode:
             n.type_name = ret_type_tok.text
 
     cursor_match(c, TOK_COLON)
-
-    // Function body statements
-    jabtak cursor_check(c, TOK_EOF) == 0:
-        agar cursor_check(c, TOK_NEWLINE) == 1:
-            cursor_advance(c)
-        warna:
-            stmt = parse_statement(c)
-            n.children.append(stmt)
-            ruk
-
+    n.children = parse_block_statements(c, fn_col)
     give n
 
 fn parse_decl_struct(c: ParserCursor): AstNode:
+    global AST_DECL_STRUCT, TOK_COLON, TOK_EOF, TOK_NEWLINE, TOK_IDENT
     tok = cursor_advance(c) // consume 'struct'
+    struct_col = tok.col
     name_tok = cursor_advance(c)
     cursor_match(c, TOK_COLON)
 
@@ -136,10 +145,14 @@ fn parse_decl_struct(c: ParserCursor): AstNode:
     n.name = name_tok.text
 
     jabtak cursor_check(c, TOK_EOF) == 0:
-        agar cursor_check(c, TOK_NEWLINE) == 1:
+        cursor_skip_newlines(c)
+        agar cursor_check(c, TOK_EOF) == 1:
+            ruk
+        f_tok = cursor_peek(c)
+        agar f_tok.col <= struct_col:
+            ruk
+        agar cursor_check(c, TOK_IDENT) == 1:
             cursor_advance(c)
-        elif cursor_check(c, TOK_IDENT) == 1:
-            f_tok = cursor_advance(c)
             n.args.append(f_tok.text)
             agar cursor_match(c, TOK_COLON) == 1:
                 cursor_advance(c) // field type
@@ -149,7 +162,9 @@ fn parse_decl_struct(c: ParserCursor): AstNode:
     give n
 
 fn parse_decl_enum(c: ParserCursor): AstNode:
+    global AST_DECL_ENUM, TOK_COLON, TOK_EOF, TOK_NEWLINE, TOK_IDENT, TOK_EQ
     tok = cursor_advance(c) // consume 'enum'
+    enum_col = tok.col
     name_tok = cursor_advance(c)
     cursor_match(c, TOK_COLON)
 
@@ -157,10 +172,14 @@ fn parse_decl_enum(c: ParserCursor): AstNode:
     n.name = name_tok.text
 
     jabtak cursor_check(c, TOK_EOF) == 0:
-        agar cursor_check(c, TOK_NEWLINE) == 1:
+        cursor_skip_newlines(c)
+        agar cursor_check(c, TOK_EOF) == 1:
+            ruk
+        m_tok = cursor_peek(c)
+        agar m_tok.col <= enum_col:
+            ruk
+        agar cursor_check(c, TOK_IDENT) == 1:
             cursor_advance(c)
-        elif cursor_check(c, TOK_IDENT) == 1:
-            m_tok = cursor_advance(c)
             n.args.append(m_tok.text)
             agar cursor_match(c, TOK_EQ) == 1:
                 cursor_advance(c) // explicit value
@@ -170,6 +189,7 @@ fn parse_decl_enum(c: ParserCursor): AstNode:
     give n
 
 fn parse_decl_trait(c: ParserCursor): AstNode:
+    global AST_DECL_TRAIT, TOK_COLON, TOK_IDENT
     tok = cursor_advance(c) // consume 'trait'
     name_tok = cursor_advance(c)
     parent = ""
@@ -185,6 +205,7 @@ fn parse_decl_trait(c: ParserCursor): AstNode:
     give n
 
 fn parse_decl_impl(c: ParserCursor): AstNode:
+    global AST_DECL_IMPL, TOK_FOR, TOK_COLON
     tok = cursor_advance(c) // consume 'impl'
     trait_tok = cursor_advance(c)
     cursor_match(c, TOK_FOR)
@@ -197,6 +218,7 @@ fn parse_decl_impl(c: ParserCursor): AstNode:
     give n
 
 fn parse_stmt_match(c: ParserCursor): AstNode:
+    global AST_STMT_MATCH, TOK_COLON
     tok = cursor_advance(c) // consume 'match'
     target = parse_expr(c)
     cursor_match(c, TOK_COLON)
@@ -206,6 +228,7 @@ fn parse_stmt_match(c: ParserCursor): AstNode:
     give n
 
 fn parse_stmt_defer(c: ParserCursor): AstNode:
+    global AST_STMT_DEFER
     tok = cursor_advance(c) // consume 'defer'
     deferred_stmt = parse_statement(c)
     n = ast_node_new(AST_STMT_DEFER, tok.line, tok.col)
@@ -213,12 +236,14 @@ fn parse_stmt_defer(c: ParserCursor): AstNode:
     give n
 
 fn parse_stmt_comptime(c: ParserCursor): AstNode:
+    global AST_STMT_COMPTIME, TOK_COLON
     tok = cursor_advance(c) // consume 'comptime'
     cursor_match(c, TOK_COLON)
     n = ast_node_new(AST_STMT_COMPTIME, tok.line, tok.col)
     give n
 
 fn parse_statement(c: ParserCursor): AstNode:
+    global TOK_MK, TOK_STRUCT, TOK_ENUM, TOK_TRAIT, TOK_IMPL, TOK_IF, TOK_WHILE, TOK_FOR, TOK_GIVE, TOK_STOP, TOK_SKIP, TOK_MATCH, TOK_DEFER, TOK_COMPTIME, TOK_EQ, AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_ASSIGN, AST_STMT_EXPR
     tok = cursor_peek(c)
 
     // Declarations

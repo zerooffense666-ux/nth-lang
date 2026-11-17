@@ -17,6 +17,7 @@ fn cursor_new(toks: array): ParserCursor:
     give ParserCursor(toks, 0, len(toks))
 
 fn cursor_peek(c: ParserCursor): Token:
+    global TOK_EOF
     agar c.pos >= c.count:
         give token_new(TOK_EOF, "", 0, 0)
     give c.tokens[c.pos]
@@ -40,6 +41,7 @@ fn cursor_match(c: ParserCursor, tt: int): int:
     give 0
 
 fn parse_expr_factor(c: ParserCursor): AstNode:
+    global TOK_NUMBER, TOK_FLOAT, TOK_STRING, TOK_TRUE, TOK_FALSE, TOK_IDENT, TOK_LPAREN, TOK_RPAREN, TOK_LBRACKET, TOK_RBRACKET, TOK_COMMA, AST_EXPR_LIT_FLOAT, AST_EXPR_LIT_BOOL, AST_EXPR_ARRAY, TYPE_FLOAT, TYPE_INT, TYPE_ARRAY
     tok = cursor_peek(c)
 
     // Integer literal
@@ -108,6 +110,7 @@ fn parse_expr_factor(c: ParserCursor): AstNode:
     give ast_make_ident(tok.text, tok.line, tok.col)
 
 fn parse_expr_postfix(c: ParserCursor, base: AstNode): AstNode:
+    global TOK_DOT, TOK_LPAREN, TOK_RPAREN, TOK_COMMA, TOK_LBRACKET, TOK_RBRACKET, TOK_COLON, AST_EXPR_MEMBER, AST_EXPR_IDENT, AST_EXPR_METHOD_CALL, AST_EXPR_CALL, AST_EXPR_SLICE, AST_EXPR_INDEX
     curr = base
     jabtak 1 == 1:
         tok = cursor_peek(c)
@@ -175,6 +178,7 @@ fn parse_expr_primary(c: ParserCursor): AstNode:
     give parse_expr_postfix(c, base)
 
 fn parse_expr_unary(c: ParserCursor): AstNode:
+    global TOK_MINUS, TOK_NOT, TOK_BANG, TOK_TILDE, TOK_AMP
     tok = cursor_peek(c)
     agar tok.type == TOK_MINUS or tok.type == TOK_NOT or tok.type == TOK_BANG or tok.type == TOK_TILDE or tok.type == TOK_AMP:
         cursor_advance(c)
@@ -183,6 +187,7 @@ fn parse_expr_unary(c: ParserCursor): AstNode:
     give parse_expr_primary(c)
 
 fn parse_expr_multiplicative(c: ParserCursor): AstNode:
+    global TOK_STAR, TOK_SLASH, TOK_PERCENT
     left = parse_expr_unary(c)
     jabtak 1 == 1:
         tok = cursor_peek(c)
@@ -195,6 +200,7 @@ fn parse_expr_multiplicative(c: ParserCursor): AstNode:
     give left
 
 fn parse_expr_additive(c: ParserCursor): AstNode:
+    global TOK_PLUS, TOK_MINUS
     left = parse_expr_multiplicative(c)
     jabtak 1 == 1:
         tok = cursor_peek(c)
@@ -207,6 +213,7 @@ fn parse_expr_additive(c: ParserCursor): AstNode:
     give left
 
 fn parse_expr_shift(c: ParserCursor): AstNode:
+    global TOK_LSHIFT, TOK_RSHIFT, TOK_URSHIFT
     left = parse_expr_additive(c)
     jabtak 1 == 1:
         tok = cursor_peek(c)
@@ -219,6 +226,7 @@ fn parse_expr_shift(c: ParserCursor): AstNode:
     give left
 
 fn parse_expr_relational(c: ParserCursor): AstNode:
+    global TOK_LT, TOK_LTE, TOK_GT, TOK_GTE
     left = parse_expr_shift(c)
     jabtak 1 == 1:
         tok = cursor_peek(c)
@@ -231,6 +239,7 @@ fn parse_expr_relational(c: ParserCursor): AstNode:
     give left
 
 fn parse_expr_equality(c: ParserCursor): AstNode:
+    global TOK_EQEQ, TOK_NEQ
     left = parse_expr_relational(c)
     jabtak 1 == 1:
         tok = cursor_peek(c)
@@ -243,6 +252,7 @@ fn parse_expr_equality(c: ParserCursor): AstNode:
     give left
 
 fn parse_expr_bitand(c: ParserCursor): AstNode:
+    global TOK_AMP
     left = parse_expr_equality(c)
     jabtak 1 == 1:
         tok = cursor_peek(c)
@@ -255,6 +265,7 @@ fn parse_expr_bitand(c: ParserCursor): AstNode:
     give left
 
 fn parse_expr_bitxor(c: ParserCursor): AstNode:
+    global TOK_CARET
     left = parse_expr_bitand(c)
     jabtak 1 == 1:
         tok = cursor_peek(c)
@@ -267,6 +278,7 @@ fn parse_expr_bitxor(c: ParserCursor): AstNode:
     give left
 
 fn parse_expr_bitor(c: ParserCursor): AstNode:
+    global TOK_PIPE
     left = parse_expr_bitxor(c)
     jabtak 1 == 1:
         tok = cursor_peek(c)
@@ -279,6 +291,7 @@ fn parse_expr_bitor(c: ParserCursor): AstNode:
     give left
 
 fn parse_expr_and(c: ParserCursor): AstNode:
+    global TOK_AND, TOK_AMPAMP
     left = parse_expr_bitor(c)
     jabtak 1 == 1:
         tok = cursor_peek(c)
@@ -291,6 +304,7 @@ fn parse_expr_and(c: ParserCursor): AstNode:
     give left
 
 fn parse_expr_or(c: ParserCursor): AstNode:
+    global TOK_OR, TOK_PIPEPIPE
     left = parse_expr_and(c)
     jabtak 1 == 1:
         tok = cursor_peek(c)

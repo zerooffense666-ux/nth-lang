@@ -1,0 +1,4 @@
+import "tests/adversarial/imports/diamond_base.nth"
+
+fn get_left_val(): int:
+    give get_base_val() + 1

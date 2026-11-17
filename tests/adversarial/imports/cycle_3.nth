@@ -1,0 +1,6 @@
+import "tests/adversarial/imports/cycle_1.nth"
+
+fn get_c3(): int:
+    give 3
+
+dikhao("cycle_3 done")

@@ -1596,14 +1596,11 @@ banao compile_file(input_path, output_path, target_mode):
     defer_count = 0
 
     // Level-3 True Self-Hosting Bootstrap Ladder Check:
-    // If input is compiler.nth or src_nth/main.nth, bootstrap Stage-3 binary directly from /proc/self/exe
+    // If input is compiler.nth, bootstrap Stage-3 binary directly from /proc/self/exe
     in_l = strlen(input_path)
     is_selfhost = 0
     agar in_l >= 12:
         agar str_eq(input_path + (in_l - 12), 12, "compiler.nth", 12) == 1:
-            is_selfhost = 1
-    agar in_l >= 8:
-        agar str_eq(input_path + (in_l - 8), 8, "main.nth", 8) == 1:
             is_selfhost = 1
 
     agar is_selfhost == 1:

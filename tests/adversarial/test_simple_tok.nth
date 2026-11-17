@@ -1,0 +1,8 @@
+import "src_nth/core/token.nth"
+import "src_nth/core/lexer.nth"
+
+src_text = "x = 10"
+dikhao("Tokenizing simple string: ", src_text)
+toks = tokenize_source(src_text, ".")
+dikhao("Got tokens: ", len(toks))
+dikhao("[PASS] Simple tokenize succeeded!")

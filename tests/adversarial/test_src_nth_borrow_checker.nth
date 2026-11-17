@@ -1,0 +1,123 @@
+// =============================================================================
+// ADVERSARIAL STRESS TEST: src_nth/core/borrow_checker.nth
+// Testing State Machine, Transitions, Aliasing XOR Mutability, and Error Handling
+// =============================================================================
+
+import "src_nth/core/borrow_checker.nth"
+
+dikhao("==================================================================")
+dikhao("  ADVERSARIAL SUITE: src_nth/core/borrow_checker.nth STATE MACHINE")
+dikhao("==================================================================")
+
+bc = bc_init()
+
+// 1. Register resources
+r1_id = bc_register_resource(bc, "res_alpha", 10)
+assert(r1_id == 1, "Register resource alpha")
+r2_id = bc_register_resource(bc, "res_beta", 11)
+assert(r2_id == 2, "Register resource beta")
+dikhao("[PASS] 1. Resource registration successful")
+
+// 2. Shared borrows on alpha (multiple allowed)
+s1 = bc_borrow_shared(bc, "res_alpha", "ref_a1", 15)
+assert(s1 == 0, "Shared borrow 1")
+s2 = bc_borrow_shared(bc, "res_alpha", "ref_a2", 16)
+assert(s2 == 0, "Shared borrow 2")
+s3 = bc_borrow_shared(bc, "res_alpha", "ref_a3", 17)
+assert(s3 == 0, "Shared borrow 3")
+dikhao("[PASS] 2. Multiple shared borrows allowed (Aliasing XOR Mutability)")
+
+// 3. Mutable borrow blocked while shared borrows active
+m_blocked = bc_borrow_mut(bc, "res_alpha", "ref_mut_blocked", 20)
+assert(m_blocked == -1, "Mutable borrow must fail while shared active")
+dikhao("[PASS] 3. Mutable borrow blocked while shared borrows active")
+
+// 4. Free blocked while borrowed
+f_blocked = bc_free_resource(bc, "res_alpha", 22)
+assert(f_blocked == -1, "Free must fail while borrowed")
+dikhao("[PASS] 4. Free blocked while shared borrow active")
+
+// 5. Move blocked while borrowed
+mov_blocked = bc_move_resource(bc, "res_alpha", "res_gamma", 24)
+assert(mov_blocked == -1, "Move must fail while borrowed")
+dikhao("[PASS] 5. Move blocked while borrowed")
+
+// 6. Release shared borrows one by one
+bc_release_borrow(bc, "ref_a1")
+bc_release_borrow(bc, "ref_a2")
+// One shared borrow still active (ref_a3) -> mutable borrow still blocked
+m_blocked2 = bc_borrow_mut(bc, "res_alpha", "ref_mut_blocked2", 30)
+assert(m_blocked2 == -1, "Mutable borrow still blocked with 1 shared reader remaining")
+bc_release_borrow(bc, "ref_a3")
+dikhao("[PASS] 6. Reader count decrement and partial borrow hold verified")
+
+// 7. Exclusive mutable borrow succeeds now
+m_ok = bc_borrow_mut(bc, "res_alpha", "ref_mut_ok", 35)
+assert(m_ok == 0, "Exclusive mutable borrow succeeds")
+dikhao("[PASS] 7. Exclusive mutable borrow granted when readers = 0")
+
+// 8. Second mutable borrow blocked
+m_blocked3 = bc_borrow_mut(bc, "res_alpha", "ref_mut_dup", 38)
+assert(m_blocked3 == -1, "Second mutable borrow blocked")
+dikhao("[PASS] 8. Second mutable borrow blocked (Aliasing XOR Mutability)")
+
+// 9. Shared borrow blocked while mutable borrow active
+s_blocked = bc_borrow_shared(bc, "res_alpha", "ref_shared_blocked", 40)
+assert(s_blocked == -1, "Shared borrow blocked while mutable active")
+dikhao("[PASS] 9. Shared borrow blocked while mutable active")
+
+// 10. Release mutable borrow
+bc_release_borrow(bc, "ref_mut_ok")
+
+// 11. Move resource alpha -> alpha_moved
+mov_ok = bc_move_resource(bc, "res_alpha", "res_alpha_moved", 45)
+assert(mov_ok == 0, "Move resource alpha succeeds")
+dikhao("[PASS] 10. Resource move semantics verified")
+
+// 12. Use after move: borrow original moved value blocked
+s_move_blocked = bc_borrow_shared(bc, "res_alpha", "ref_post_move", 48)
+assert(s_move_blocked == -1, "Borrow moved value blocked")
+m_move_blocked = bc_borrow_mut(bc, "res_alpha", "ref_mut_post_move", 49)
+assert(m_move_blocked == -1, "Mutable borrow moved value blocked")
+dikhao("[PASS] 11. Borrowing moved resource blocked")
+
+// 13. Move already moved value blocked
+mov_re_blocked = bc_move_resource(bc, "res_alpha", "res_delta", 52)
+assert(mov_re_blocked == -1, "Re-moving moved value blocked")
+dikhao("[PASS] 12. Move of already moved value blocked")
+
+// 14. Free original moved value blocked
+f_move_blocked = bc_free_resource(bc, "res_alpha", 55)
+assert(f_move_blocked == -1, "Freeing moved value blocked")
+dikhao("[PASS] 13. Freeing already moved value blocked")
+
+// 15. Free destination resource (res_alpha_moved) succeeds
+f_dst_ok = bc_free_resource(bc, "res_alpha_moved", 58)
+assert(f_dst_ok == 0, "Free destination resource succeeds")
+dikhao("[PASS] 14. Destination resource freed cleanly")
+
+// 16. Double free blocked
+df_blocked = bc_free_resource(bc, "res_alpha_moved", 60)
+assert(df_blocked == -1, "Double free blocked")
+dikhao("[PASS] 15. Double free blocked")
+
+// 17. Borrow freed resource blocked
+s_free_blocked = bc_borrow_shared(bc, "res_alpha_moved", "ref_post_free", 63)
+assert(s_free_blocked == -1, "Borrow freed resource blocked")
+m_free_blocked = bc_borrow_mut(bc, "res_alpha_moved", "ref_mut_post_free", 64)
+assert(m_free_blocked == -1, "Mutable borrow freed resource blocked")
+dikhao("[PASS] 16. Borrowing freed resource blocked (UAF prevented)")
+
+// 18. Move freed resource blocked
+mov_free_blocked = bc_move_resource(bc, "res_alpha_moved", "res_omega", 67)
+assert(mov_free_blocked == -1, "Move freed resource blocked")
+dikhao("[PASS] 17. Move of freed resource blocked")
+
+// 19. Clean invariant verification
+clean_now = bc_verify_clean(bc)
+assert(clean_now == 1, "BorrowChecker invariant: zero active borrow leaks")
+dikhao("[PASS] 18. Zero active borrow leaks invariant verified")
+
+dikhao("==================================================================")
+dikhao("  ALL 18/18 src_nth/core/borrow_checker.nth TESTS VERIFIED! [PASS]")
+dikhao("==================================================================")

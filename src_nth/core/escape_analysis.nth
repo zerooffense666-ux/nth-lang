@@ -6,11 +6,11 @@
 import "src_nth/core/ir.nth"
 
 // Escape Classifications
-ESCAPE_NONE = 0   // Object never leaves enclosing function; promoted to stack
-ESCAPE_RETURN = 1 // Object returned from function via give/return
-ESCAPE_GLOBAL = 2 // Object stored to global or module state
-ESCAPE_HEAP = 3   // Object stored inside another heap structure
-ESCAPE_CALL = 4   // Object passed to escaping or external call
+global ESCAPE_NONE = 0   // Object never leaves enclosing function; promoted to stack
+global ESCAPE_RETURN = 1 // Object returned from function via give/return
+global ESCAPE_GLOBAL = 2 // Object stored to global or module state
+global ESCAPE_HEAP = 3   // Object stored inside another heap structure
+global ESCAPE_CALL = 4   // Object passed to escaping or external call
 
 struct AllocSite:
     site_id: int
@@ -21,6 +21,7 @@ struct AllocSite:
     promoted_offset: int
 
 fn alloc_site_new(site_id: int, vreg: int, var_name: str, size: int): AllocSite:
+    global ESCAPE_NONE
     give AllocSite(site_id, vreg, var_name, size, ESCAPE_NONE, -1)
 
 struct EscapeContext:
@@ -47,6 +48,7 @@ fn escape_mark_state(ctx: EscapeContext, vreg: int, state: int):
         i = i + 1
 
 fn escape_analyze_program(prog: NthIRProgram): array:
+    global IR_RAW_ALLOC, IR_OS_ALLOC, IR_RET, ESCAPE_RETURN
     sites = []
     i = 0
     jabtak i < prog.count:
@@ -67,6 +69,7 @@ fn escape_analyze_program(prog: NthIRProgram): array:
     give sites
 
 fn escape_promote_stack_allocs(prog: NthIRProgram, sites: array): int:
+    global ESCAPE_NONE
     promoted_count = 0
     count = len(sites)
     i = 0

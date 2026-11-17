@@ -1,0 +1,46 @@
+# Advanced Hindi/English Mixed Keywords Test
+# Testing dhancha (struct), soochi (enum), milao (match), baad_me (defer), koshish/pakdo (try/catch)
+
+dhancha Point:
+    x: int
+    y: int
+
+soochi Color:
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+banao test_struct_and_match(pt: Point, c: Color): int:
+    // baad_me (defer)
+    baad_me dikhao("Exiting test_struct_and_match")
+
+    // milao (match) with stithi (case) and baki (default)
+    res = 0
+    milao c:
+        stithi Color.RED:
+            res = pt.x + pt.y
+        stithi Color.GREEN:
+            res = pt.x * pt.y
+        baki:
+            res = -1
+    wapas res
+
+banao test_try_catch(): int:
+    // koshish / pakdo
+    status = 0
+    koshish:
+        status = 1
+    pakdo err:
+        status = -1
+    give status
+
+p = Point(10, 20)
+ans = test_struct_and_match(p, Color.GREEN)
+dikhao("Match result: ", ans)
+assert(ans == 200, "Point match result matches")
+
+tc = test_try_catch()
+dikhao("Try/catch result: ", tc)
+assert(tc == 1, "Try catch succeeds")
+
+dikhao("[PASS] Advanced Hindi/English constructs succeeded!")

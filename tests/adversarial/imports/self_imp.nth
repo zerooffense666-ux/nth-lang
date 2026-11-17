@@ -1,0 +1,6 @@
+import "tests/adversarial/imports/self_imp.nth"
+
+fn my_func(): int:
+    give 42
+
+dikhao("self_imp passed: ", my_func())

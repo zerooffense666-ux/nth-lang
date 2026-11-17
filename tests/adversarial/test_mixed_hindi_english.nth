@@ -1,0 +1,57 @@
+# Adversarial Test: Mixed Hindi and English Keywords
+# Tests arbitrary mixing of Hindi and English keywords within the same functions, control flows, loops, and data structures.
+
+// Hindi fn decl 'banao' with English return type and mixed params
+banao mixed_calc(x: int, y: int): int:
+    // English 'if' with Hindi 'aur' and 'ya'
+    if x > 0 aur y > 0:
+        // Hindi 'dikhao'
+        dikhao("Both positive: x=", x, " y=", y)
+    elif x < 0 ya y < 0:
+        // Hindi 'wapas'
+        wapas -1
+    else:
+        // English 'return'
+        return 0
+
+    // Hindi 'jabtak' (while) with Hindi 'chalao'
+    total = 0
+    i = 0
+    jabtak i < x:
+        total = total + i
+        // English 'if' with Hindi 'ruk' (break)
+        if total > 50:
+            roko
+        i = i + 1
+
+    // English 'for' with Hindi 'har'/'in'
+    har val in [10, 20, 30]:
+        total = total + val
+        agar total % 2 == 0:
+            // English 'continue'
+            continue
+        warna:
+            // Hindi 'aage' (continue)
+            chhodo
+
+    // Hindi 'do' (return)
+    do total
+
+// English 'fn' with Hindi 'agar' and 'warna_agar' and 'warna'
+fn mixed_branch(val: int): int:
+    agar val == 1:
+        give 100
+    warna_agar val == 2:
+        wapas 200
+    warna:
+        return 300
+
+// Test caller
+res1 = mixed_calc(15, 5)
+dikhao("res1 = ", res1)
+
+res2 = mixed_branch(2)
+dikhao("res2 = ", res2)
+
+assert(res2 == 200, "mixed_branch returned expected")
+dikhao("[PASS] Hindi/English mixed keyword program succeeded!")

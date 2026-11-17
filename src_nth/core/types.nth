@@ -6,20 +6,20 @@
 import "src_nth/core/token.nth"
 
 // 14 Core Value Types
-TYPE_UNKNOWN = 0
-TYPE_INT = 1
-TYPE_FLOAT = 2
-TYPE_STR = 3
-TYPE_ARRAY = 4
-TYPE_DICT = 5
-TYPE_STRUCT = 6
-TYPE_ENUM = 7
-TYPE_RESULT = 8
-TYPE_OPTION = 9
-TYPE_FUNC = 10
-TYPE_TRAIT = 11
-TYPE_GENERATOR = 12
-TYPE_TASK = 13
+global TYPE_UNKNOWN = 0
+global TYPE_INT = 1
+global TYPE_FLOAT = 2
+global TYPE_STR = 3
+global TYPE_ARRAY = 4
+global TYPE_DICT = 5
+global TYPE_STRUCT = 6
+global TYPE_ENUM = 7
+global TYPE_RESULT = 8
+global TYPE_OPTION = 9
+global TYPE_FUNC = 10
+global TYPE_TRAIT = 11
+global TYPE_GENERATOR = 12
+global TYPE_TASK = 13
 
 struct StructDef:
     name: str
@@ -48,6 +48,7 @@ fn struct_get_field_offset(st: StructDef, field_name: str): int:
     give -1
 
 fn struct_get_field_type(st: StructDef, field_name: str): int:
+    global TYPE_UNKNOWN
     i = 0
     jabtak i < st.field_count:
         agar st.fields[i] == field_name:
@@ -95,6 +96,7 @@ fn type_registry_find_enum_val(reg: TypeRegistry, enum_name: str, member_name: s
     give -1
 
 fn type_name(vt: int): str:
+    global TYPE_INT, TYPE_FLOAT, TYPE_STR, TYPE_ARRAY, TYPE_DICT, TYPE_STRUCT, TYPE_ENUM, TYPE_RESULT, TYPE_OPTION, TYPE_FUNC, TYPE_TRAIT, TYPE_GENERATOR, TYPE_TASK
     agar vt == TYPE_INT:
         give "int"
     agar vt == TYPE_FLOAT:

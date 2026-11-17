@@ -5,7 +5,138 @@
 
 import "src_nth/core/ir.nth"
 
+struct CseExpr:
+    op: int
+    dest: int
+    src1: int
+    src2: int
+    imm: int
+    str_val: str
+
+fn str_equals(s1: str, s2: str): int:
+    agar len(s1) != len(s2):
+        give 0
+    k = 0
+    jabtak k < len(s1):
+        agar s1[k] != s2[k]:
+            give 0
+        k = k + 1
+    give 1
+
+fn is_commutative(op: int): int:
+    global IR_ADD, IR_MUL, IR_AND, IR_OR, IR_XOR, IR_CMP_EQ, IR_CMP_NE
+    agar op == IR_ADD or op == IR_MUL or op == IR_AND or op == IR_OR or op == IR_XOR or op == IR_CMP_EQ or op == IR_CMP_NE:
+        give 1
+    give 0
+
+fn is_pure_binary_op(op: int): int:
+    global IR_ADD, IR_SUB, IR_MUL, IR_DIV, IR_MOD
+    global IR_AND, IR_OR, IR_XOR, IR_SHL, IR_SHR, IR_URSHIFT
+    global IR_CMP_EQ, IR_CMP_NE, IR_CMP_LT, IR_CMP_LE, IR_CMP_GT, IR_CMP_GE
+    agar op >= IR_ADD and op <= IR_MOD:
+        give 1
+    agar op >= IR_AND and op <= IR_URSHIFT:
+        give 1
+    agar op >= IR_CMP_EQ and op <= IR_CMP_GE:
+        give 1
+    give 0
+
+fn opt_pass_cse(prog: NthIRProgram): int:
+    global IR_LABEL, IR_FUNC_BEGIN, IR_FUNC_END, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT, IR_RET, IR_PANIC
+    global IR_CALL, IR_CALL_PTR, IR_SYSCALL, IR_STORE_VAR, IR_LOAD_VAR, IR_CONST_INT, IR_NEG, IR_NOT, IR_MOV
+    opts = 0
+    cached = []
+    i = 0
+    jabtak i < prog.count:
+        inst = prog.insts[i]
+
+        // 1. Basic Block Boundary: reset cache
+        agar inst.op == IR_LABEL or inst.op == IR_FUNC_BEGIN or inst.op == IR_FUNC_END or inst.op == IR_JUMP or inst.op == IR_JUMP_IF or inst.op == IR_JUMP_IF_NOT or inst.op == IR_RET or inst.op == IR_PANIC:
+            cached = []
+            i = i + 1
+            chhodo
+
+        // 2. Call Barrier: invalidate variable loads
+        agar inst.op == IR_CALL or inst.op == IR_CALL_PTR or inst.op == IR_SYSCALL:
+            new_c = []
+            ci = 0
+            jabtak ci < len(cached):
+                agar cached[ci].op != IR_LOAD_VAR:
+                    new_c.append(cached[ci])
+                ci = ci + 1
+            cached = new_c
+            i = i + 1
+            chhodo
+
+        // 3. Store Barrier: invalidate modified variable
+        agar inst.op == IR_STORE_VAR:
+            new_c2 = []
+            ci2 = 0
+            jabtak ci2 < len(cached):
+                agar cached[ci2].op != IR_LOAD_VAR or str_equals(cached[ci2].str_val, inst.label) == 0:
+                    new_c2.append(cached[ci2])
+                ci2 = ci2 + 1
+            cached = new_c2
+            i = i + 1
+            chhodo
+
+        // 4. Check for Common Subexpression match
+        matched_dest = -1
+        ci3 = 0
+        jabtak ci3 < len(cached):
+            e = cached[ci3]
+            agar e.op == inst.op:
+                // Binary ops
+                agar is_pure_binary_op(inst.op) == 1:
+                    agar e.src1 == inst.src1 and e.src2 == inst.src2:
+                        matched_dest = e.dest
+                        ruk
+                    elif is_commutative(inst.op) == 1 and e.src1 == inst.src2 and e.src2 == inst.src1:
+                        matched_dest = e.dest
+                        ruk
+                // Unary ops
+                elif inst.op == IR_NEG or inst.op == IR_NOT:
+                    agar e.src1 == inst.src1:
+                        matched_dest = e.dest
+                        ruk
+                // Integer constant
+                elif inst.op == IR_CONST_INT:
+                    agar e.imm == inst.imm:
+                        matched_dest = e.dest
+                        ruk
+                // Variable load
+                elif inst.op == IR_LOAD_VAR:
+                    agar str_equals(e.str_val, inst.label) == 1:
+                        matched_dest = e.dest
+                        ruk
+            ci3 = ci3 + 1
+
+        agar matched_dest >= 0:
+            // Eliminate common subexpression
+            inst.op = IR_MOV
+            inst.src1 = matched_dest
+            inst.src2 = -1
+            inst.imm = 0
+            inst.label = ""
+            inst.comment = "CSE eliminated"
+            opts = opts + 1
+        warna:
+            // Cache pure expression if eligible
+            agar is_pure_binary_op(inst.op) == 1 and inst.dest >= 0 and inst.src1 >= 0 and inst.src2 >= 0:
+                cached.append(CseExpr(inst.op, inst.dest, inst.src1, inst.src2, inst.imm, inst.label))
+            elif (inst.op == IR_NEG or inst.op == IR_NOT) and inst.dest >= 0 and inst.src1 >= 0:
+                cached.append(CseExpr(inst.op, inst.dest, inst.src1, inst.src2, inst.imm, inst.label))
+            elif inst.op == IR_CONST_INT and inst.dest >= 0:
+                cached.append(CseExpr(inst.op, inst.dest, inst.src1, inst.src2, inst.imm, inst.label))
+            elif inst.op == IR_LOAD_VAR and inst.dest >= 0 and inst.label != "":
+                cached.append(CseExpr(inst.op, inst.dest, inst.src1, inst.src2, inst.imm, inst.label))
+
+        i = i + 1
+
+    give opts
+
 fn opt_pass_copy_prop_and_fold(prog: NthIRProgram): int:
+    global IR_SUB, IR_XOR, IR_CONST_INT, IR_MUL, IR_JUMP_IF, IR_JUMP, IR_JUMP_IF_NOT, IR_NOP
     opts = 0
     i = 0
     jabtak i < prog.count:
@@ -43,6 +174,7 @@ fn opt_pass_copy_prop_and_fold(prog: NthIRProgram): int:
     give opts
 
 fn opt_pass_dce(prog: NthIRProgram): int:
+    global IR_CONST_INT, IR_CONST_STR, IR_MOV, IR_ADD, IR_URSHIFT, IR_NOP
     opts = 0
     // Collect use counts across virtual registers
     max_vreg = prog.next_vreg + 1
@@ -79,6 +211,7 @@ fn opt_pass_dce(prog: NthIRProgram): int:
     give opts
 
 fn opt_pass_redundant_moves_and_jumps(prog: NthIRProgram): int:
+    global IR_MOV, IR_NOP, IR_JUMP, IR_LABEL
     opts = 0
     i = 0
     jabtak i < prog.count:
@@ -103,6 +236,7 @@ fn opt_pass_redundant_moves_and_jumps(prog: NthIRProgram): int:
     give opts
 
 fn opt_pass_unreachable_code(prog: NthIRProgram): int:
+    global IR_LABEL, IR_FUNC_BEGIN, IR_FUNC_END, IR_NOP, IR_JUMP, IR_RET, IR_PANIC
     opts = 0
     i = 0
     dead = 0
@@ -119,6 +253,7 @@ fn opt_pass_unreachable_code(prog: NthIRProgram): int:
     give opts
 
 fn opt_compact_program(prog: NthIRProgram):
+    global IR_NOP
     compacted = []
     i = 0
     jabtak i < prog.count:
@@ -136,6 +271,7 @@ fn nth_ir_optimize(prog: NthIRProgram): int:
     // Fixed-point loop up to 16 iterations
     jabtak pass_num < 16:
         pass_opts = 0
+        pass_opts = pass_opts + opt_pass_cse(prog)
         pass_opts = pass_opts + opt_pass_copy_prop_and_fold(prog)
         pass_opts = pass_opts + opt_pass_dce(prog)
         pass_opts = pass_opts + opt_pass_redundant_moves_and_jumps(prog)

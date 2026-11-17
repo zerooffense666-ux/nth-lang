@@ -23,6 +23,7 @@ struct ParserState:
     traits: TraitRegistry
     generics: GenericsRegistry
     program: AstProgram
+    engine: ImportEngine
 
 fn parser_state_new(tokens: array, file_path: str): ParserState:
     syms = symtab_new()
@@ -30,9 +31,11 @@ fn parser_state_new(tokens: array, file_path: str): ParserState:
     trts = trait_registry_new()
     gens = generics_registry_new()
     prog = AstProgram(file_path, [], [])
-    give ParserState(tokens, 0, len(tokens), syms, typs, trts, gens, prog)
+    eng = import_engine_new(path_get_dirname(file_path))
+    give ParserState(tokens, 0, len(tokens), syms, typs, trts, gens, prog, eng)
 
 fn parse_program(state: ParserState): AstProgram:
+    global TOK_EOF, TOK_NEWLINE, TOK_IMPORT, TOK_STRING, TOK_IDENT, AST_STMT_EXPR, AST_DECL_FUNC, AST_DECL_STRUCT, AST_DECL_ENUM, AST_DECL_TRAIT, AST_DECL_IMPL
     cursor = cursor_new(state.tokens)
 
     jabtak cursor.pos < cursor.count:
@@ -46,8 +49,9 @@ fn parse_program(state: ParserState): AstProgram:
             imp_tok = cursor_advance(cursor)
             agar cursor_check(cursor, TOK_STRING) == 1 or cursor_check(cursor, TOK_IDENT) == 1:
                 target_mod = cursor_advance(cursor)
+                resolved = import_engine_resolve(state.engine, target_mod.text, state.engine.base_dir)
                 imp_node = ast_node_new(AST_STMT_EXPR, imp_tok.line, imp_tok.col)
-                imp_node.name = target_mod.text
+                imp_node.name = resolved
                 state.program.stmts.append(imp_node)
         warna:
             stmt = parse_statement(cursor)
@@ -59,6 +63,17 @@ fn parse_program(state: ParserState): AstProgram:
     give state.program
 
 fn compile_source_to_ast(source_text: str, file_path: str): AstProgram:
-    tokens = tokenize_source(source_text, ".")
+    global TOK_EOF
+    base_dir = path_get_dirname(file_path)
+    engine = import_engine_new(base_dir)
+    engine.imported_paths.append(file_path)
+    tokens = []
+    agar file.exists(file_path) == 1:
+        tokens = import_engine_load_file(engine, file_path, tokens)
+    warna:
+        raw_toks = tokenize_source(source_text, file_path)
+        tokens = import_engine_expand_tokens(engine, raw_toks, base_dir, tokens)
+    tokens.append(token_new(TOK_EOF, "", 0, 0))
     state = parser_state_new(tokens, file_path)
+    state.engine = engine
     give parse_program(state)

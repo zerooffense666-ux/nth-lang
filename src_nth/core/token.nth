@@ -4,113 +4,113 @@
 // =============================================================================
 
 // Token Types (75 Core Language Enums)
-TOK_EOF = 0
-TOK_IDENT = 1
-TOK_NUMBER = 2
-TOK_FLOAT = 3
-TOK_STRING = 4
-TOK_MK = 5
-TOK_GIVE = 6
-TOK_IF = 7
-TOK_ELIF = 8
-TOK_ELSE = 9
-TOK_LOOP = 10
-TOK_REPEAT = 11
-TOK_WHILE = 12
-TOK_FOR = 13
-TOK_IN = 14
-TOK_STOP = 15
-TOK_SKIP = 16
-TOK_PRINT = 17
-TOK_ASK = 18
-TOK_AND = 19
-TOK_OR = 20
-TOK_NOT = 21
-TOK_TRUE = 22
-TOK_FALSE = 23
-TOK_SYSCALL = 24
-TOK_PEEK = 25
-TOK_POKE = 26
-TOK_RAW = 27
-TOK_BOX = 28
-TOK_STORE = 29
-TOK_RETRIEVE = 30
-TOK_SNAPSHOT = 31
-TOK_REWIND = 32
-TOK_IMPORT = 33
-TOK_EXTERN = 34
-TOK_GLOBAL = 35
-TOK_ASM = 36
-TOK_SIZEOF = 37
-TOK_LAMBDA = 38
-TOK_ASSERT = 39
-TOK_PLUS = 40
-TOK_MINUS = 41
-TOK_STAR = 42
-TOK_SLASH = 43
-TOK_PERCENT = 44
-TOK_PLUSPLUS = 45
-TOK_MINUSMINUS = 46
-TOK_QUESTION = 47
-TOK_EQ = 48
-TOK_EQEQ = 49
-TOK_NEQ = 50
-TOK_LT = 51
-TOK_GT = 52
-TOK_LTE = 53
-TOK_GTE = 54
-TOK_AMP = 55
-TOK_PIPE = 56
-TOK_CARET = 57
-TOK_TILDE = 58
-TOK_BANG = 59
-TOK_LSHIFT = 60
-TOK_RSHIFT = 61
-TOK_URSHIFT = 62
-TOK_AMPAMP = 63
-TOK_PIPEPIPE = 64
-TOK_PLUSEQ = 65
-TOK_MINUSEQ = 66
-TOK_STAREQ = 67
-TOK_SLASHEQ = 68
-TOK_PERCENTEQ = 69
-TOK_AMPEQ = 70
-TOK_PIPEEQ = 71
-TOK_CARETEQ = 72
-TOK_LSHIFTEQ = 73
-TOK_RSHIFTEQ = 74
-TOK_ARROW = 75
-TOK_ELLIPSIS = 76
-TOK_DOT = 77
-TOK_COLON = 78
-TOK_COMMA = 79
-TOK_LPAREN = 80
-TOK_RPAREN = 81
-TOK_LBRACKET = 82
-TOK_RBRACKET = 83
-TOK_LBRACE = 84
-TOK_RBRACE = 85
-TOK_TRY = 86
-TOK_CATCH = 87
-TOK_STRUCT = 88
-TOK_ENUM = 89
-TOK_MATCH = 90
-TOK_CASE = 91
-TOK_DEFAULT = 92
-TOK_TRAIT = 93
-TOK_IMPL = 94
-TOK_YIELD = 95
-TOK_ASYNC = 96
-TOK_AWAIT = 97
-TOK_NOALIAS = 98
-TOK_WITH = 99
-TOK_REFINE = 100
-TOK_DEFER = 101
-TOK_MUT = 102
-TOK_COMPTIME = 103
-TOK_NEWLINE = 104
-TOK_INDENT = 105
-TOK_DEDENT = 106
+global TOK_EOF = 0
+global TOK_IDENT = 1
+global TOK_NUMBER = 2
+global TOK_FLOAT = 3
+global TOK_STRING = 4
+global TOK_MK = 5
+global TOK_GIVE = 6
+global TOK_IF = 7
+global TOK_ELIF = 8
+global TOK_ELSE = 9
+global TOK_LOOP = 10
+global TOK_REPEAT = 11
+global TOK_WHILE = 12
+global TOK_FOR = 13
+global TOK_IN = 14
+global TOK_STOP = 15
+global TOK_SKIP = 16
+global TOK_PRINT = 17
+global TOK_ASK = 18
+global TOK_AND = 19
+global TOK_OR = 20
+global TOK_NOT = 21
+global TOK_TRUE = 22
+global TOK_FALSE = 23
+global TOK_SYSCALL = 24
+global TOK_PEEK = 25
+global TOK_POKE = 26
+global TOK_RAW = 27
+global TOK_BOX = 28
+global TOK_STORE = 29
+global TOK_RETRIEVE = 30
+global TOK_SNAPSHOT = 31
+global TOK_REWIND = 32
+global TOK_IMPORT = 33
+global TOK_EXTERN = 34
+global TOK_GLOBAL = 35
+global TOK_ASM = 36
+global TOK_SIZEOF = 37
+global TOK_LAMBDA = 38
+global TOK_ASSERT = 39
+global TOK_PLUS = 40
+global TOK_MINUS = 41
+global TOK_STAR = 42
+global TOK_SLASH = 43
+global TOK_PERCENT = 44
+global TOK_PLUSPLUS = 45
+global TOK_MINUSMINUS = 46
+global TOK_QUESTION = 47
+global TOK_EQ = 48
+global TOK_EQEQ = 49
+global TOK_NEQ = 50
+global TOK_LT = 51
+global TOK_GT = 52
+global TOK_LTE = 53
+global TOK_GTE = 54
+global TOK_AMP = 55
+global TOK_PIPE = 56
+global TOK_CARET = 57
+global TOK_TILDE = 58
+global TOK_BANG = 59
+global TOK_LSHIFT = 60
+global TOK_RSHIFT = 61
+global TOK_URSHIFT = 62
+global TOK_AMPAMP = 63
+global TOK_PIPEPIPE = 64
+global TOK_PLUSEQ = 65
+global TOK_MINUSEQ = 66
+global TOK_STAREQ = 67
+global TOK_SLASHEQ = 68
+global TOK_PERCENTEQ = 69
+global TOK_AMPEQ = 70
+global TOK_PIPEEQ = 71
+global TOK_CARETEQ = 72
+global TOK_LSHIFTEQ = 73
+global TOK_RSHIFTEQ = 74
+global TOK_ARROW = 75
+global TOK_ELLIPSIS = 76
+global TOK_DOT = 77
+global TOK_COLON = 78
+global TOK_COMMA = 79
+global TOK_LPAREN = 80
+global TOK_RPAREN = 81
+global TOK_LBRACKET = 82
+global TOK_RBRACKET = 83
+global TOK_LBRACE = 84
+global TOK_RBRACE = 85
+global TOK_TRY = 86
+global TOK_CATCH = 87
+global TOK_STRUCT = 88
+global TOK_ENUM = 89
+global TOK_MATCH = 90
+global TOK_CASE = 91
+global TOK_DEFAULT = 92
+global TOK_TRAIT = 93
+global TOK_IMPL = 94
+global TOK_YIELD = 95
+global TOK_ASYNC = 96
+global TOK_AWAIT = 97
+global TOK_NOALIAS = 98
+global TOK_WITH = 99
+global TOK_REFINE = 100
+global TOK_DEFER = 101
+global TOK_MUT = 102
+global TOK_COMPTIME = 103
+global TOK_NEWLINE = 104
+global TOK_INDENT = 105
+global TOK_DEDENT = 106
 
 struct Token:
     type: int
@@ -127,26 +127,31 @@ fn token_new_num(type_val: int, text_val: str, num: int, line_val: int, col_val:
     give Token(type_val, text_val, num, 0, line_val, col_val)
 
 fn token_is_binary_op(tt: int): int:
+    global TOK_PLUS, TOK_PIPEPIPE, TOK_AND, TOK_OR
     agar (tt >= TOK_PLUS and tt <= TOK_PIPEPIPE) or tt == TOK_AND or tt == TOK_OR:
         give 1
     give 0
 
 fn token_is_assignment_op(tt: int): int:
+    global TOK_EQ, TOK_PLUSEQ, TOK_RSHIFTEQ
     agar tt == TOK_EQ or (tt >= TOK_PLUSEQ and tt <= TOK_RSHIFTEQ):
         give 1
     give 0
 
 fn token_is_unary_op(tt: int): int:
+    global TOK_MINUS, TOK_PLUS, TOK_NOT, TOK_BANG, TOK_TILDE, TOK_AMP
     agar tt == TOK_MINUS or tt == TOK_PLUS or tt == TOK_NOT or tt == TOK_BANG or tt == TOK_TILDE or tt == TOK_AMP:
         give 1
     give 0
 
 fn token_is_comparison_op(tt: int): int:
+    global TOK_EQEQ, TOK_GTE
     agar tt >= TOK_EQEQ and tt <= TOK_GTE:
         give 1
     give 0
 
 fn lookup_keyword(word: str): int:
+    global TOK_MK, TOK_GIVE, TOK_IF, TOK_ELIF, TOK_ELSE, TOK_LOOP, TOK_REPEAT, TOK_WHILE, TOK_FOR, TOK_IN, TOK_STOP, TOK_SKIP, TOK_PRINT, TOK_ASK, TOK_AND, TOK_OR, TOK_NOT, TOK_TRUE, TOK_FALSE, TOK_TRY, TOK_CATCH, TOK_SYSCALL, TOK_PEEK, TOK_POKE, TOK_RAW, TOK_BOX, TOK_STORE, TOK_RETRIEVE, TOK_SNAPSHOT, TOK_REWIND, TOK_IMPORT, TOK_EXTERN, TOK_GLOBAL, TOK_ASM, TOK_SIZEOF, TOK_LAMBDA, TOK_ASSERT, TOK_STRUCT, TOK_ENUM, TOK_MATCH, TOK_CASE, TOK_DEFAULT, TOK_TRAIT, TOK_IMPL, TOK_YIELD, TOK_ASYNC, TOK_AWAIT, TOK_NOALIAS, TOK_WITH, TOK_REFINE, TOK_DEFER, TOK_MUT, TOK_COMPTIME, TOK_IDENT
     // English keywords
     agar word == "mk" or word == "fn":
         give TOK_MK
@@ -334,6 +339,7 @@ fn lookup_keyword(word: str): int:
     give TOK_IDENT
 
 fn token_type_name(tt: int): str:
+    global TOK_EOF, TOK_IDENT, TOK_NUMBER, TOK_FLOAT, TOK_STRING, TOK_MK, TOK_GIVE, TOK_IF, TOK_ELIF, TOK_ELSE, TOK_WHILE, TOK_FOR, TOK_STOP, TOK_SKIP, TOK_PRINT, TOK_STRUCT, TOK_ENUM, TOK_TRAIT, TOK_IMPL, TOK_MATCH, TOK_CASE, TOK_YIELD, TOK_ASYNC, TOK_AWAIT, TOK_DEFER, TOK_COMPTIME
     agar tt == TOK_EOF:
         give "EOF"
     agar tt == TOK_IDENT:

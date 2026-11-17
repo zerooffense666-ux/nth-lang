@@ -36,6 +36,7 @@ fn loop_ctx_pop(ctx: LoopCtx):
         ctx.depth = ctx.depth - 1
 
 fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
+    global AST_EXPR_LIT_INT, AST_EXPR_LIT_STR, AST_EXPR_IDENT, AST_EXPR_BINARY, AST_EXPR_UNARY, AST_EXPR_CALL, IR_CONST_INT, IR_CONST_STR, IR_LOAD_VAR, IR_ADD, IR_SUB, IR_MUL, IR_DIV, IR_MOD, IR_CMP_EQ, IR_CMP_NE, IR_CMP_LT, IR_CMP_LE, IR_CMP_GT, IR_CMP_GE, IR_AND, IR_OR, IR_NEG, IR_CALL, TOK_MINUS, TOK_STAR, TOK_SLASH, TOK_PERCENT, TOK_EQEQ, TOK_NEQ, TOK_LT, TOK_LTE, TOK_GT, TOK_GTE, TOK_AND, TOK_OR
     // Integer literal
     agar expr.kind == AST_EXPR_LIT_INT:
         v = ir_alloc_vreg(ir)
@@ -120,6 +121,7 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
     give dest_v
 
 fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: SymbolTable):
+    global AST_STMT_ASSIGN, AST_STMT_RETURN, AST_STMT_IF, AST_STMT_WHILE, AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_EXPR, IR_STORE_VAR, IR_RET, IR_JUMP_IF_NOT, IR_JUMP
     // Assignment: target = rhs
     agar stmt.kind == AST_STMT_ASSIGN:
         rhs_v = -1
@@ -200,6 +202,7 @@ fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Symbol
             ir_lower_expr(ir, stmt.children[0], symtab)
 
 fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
+    global AST_DECL_FUNC, IR_JUMP, IR_FUNC_BEGIN, IR_FUNC_END
     agar decl.kind == AST_DECL_FUNC:
         skip_lbl = ir_new_label(ir, "skip_fn_" + decl.name)
         ir_emit_jump(ir, IR_JUMP, -1, skip_lbl, decl.line)

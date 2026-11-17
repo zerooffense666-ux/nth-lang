@@ -1,0 +1,46 @@
+import "src_nth/core/token.nth"
+import "src_nth/core/types.nth"
+import "src_nth/core/ast.nth"
+import "src_nth/core/lexer.nth"
+import "src_nth/core/import_engine.nth"
+import "src_nth/core/traits.nth"
+import "src_nth/core/generics.nth"
+import "src_nth/core/symbols.nth"
+import "src_nth/core/parser_expr.nth"
+import "src_nth/core/parser_stmt.nth"
+import "src_nth/core/parser.nth"
+import "src_nth/core/ir.nth"
+import "src_nth/core/ir_builder.nth"
+import "src_nth/core/ir_opt.nth"
+import "src_nth/core/borrow_checker.nth"
+import "src_nth/core/escape_analysis.nth"
+import "src_nth/core/memory_runtime.nth"
+
+source_path = "/tmp/test_nest_45.nth"
+src_text = file.read(source_path)
+dikhao("[Step 1] Tokenizing...")
+tokens = tokenize_source(src_text, ".")
+dikhao("[Step 1] Tokens: ", len(tokens))
+
+dikhao("[Step 2] Parsing...")
+parser_state = parser_state_new(tokens, source_path)
+ast_prog = parse_program(parser_state)
+dikhao("[Step 2] AST decls: ", len(ast_prog.decls), ", stmts: ", len(ast_prog.stmts))
+
+dikhao("[Step 3] Borrow check...")
+bc = bc_init()
+
+dikhao("[Step 4] AST to IR...")
+symtab = parser_state.symtab
+ir_prog = ast_to_ir(ast_prog, symtab)
+dikhao("[Step 4] IR insts: ", ir_prog.count)
+
+dikhao("[Step 5] IR Opt...")
+opt_count = nth_ir_optimize(ir_prog)
+dikhao("[Step 5] Opts: ", opt_count)
+
+dikhao("[Step 6] Escape analysis...")
+sites = escape_analyze_program(ir_prog)
+promoted = escape_promote_stack_allocs(ir_prog, sites)
+dikhao("[Step 6] Promoted: ", promoted)
+dikhao("[SUCCESS] Complete!")
