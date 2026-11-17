@@ -1,0 +1,120 @@
+// =============================================================================
+// NTH SOVEREIGN COMPILER: IN-MEMORY JIT EXECUTION ENGINE (src_nth/jit/engine.nth)
+// Zero-Disk Dynamic Compilation via mmap/mprotect Hardware Memory Paging
+// =============================================================================
+
+import "src_nth/core/ir.nth"
+
+global SYS_MMAP = 9
+global SYS_MPROTECT = 10
+global SYS_MUNMAP = 11
+
+global PROT_READ = 1
+global PROT_WRITE = 2
+global PROT_EXEC = 4
+
+global MAP_PRIVATE = 0x02
+global MAP_ANONYMOUS = 0x20
+
+struct JitExecutable:
+    code_ptr: int
+    size: int
+    entry_offset: int
+    is_executable: int
+
+fn jit_alloc_pages(size: int): int:
+    global SYS_MMAP, PROT_READ, PROT_WRITE, MAP_PRIVATE, MAP_ANONYMOUS
+    // Align to 4096-byte page boundary
+    aligned_sz = (size + 4095) / 4096 * 4096
+    // sys_mmap(addr=0, len=aligned_sz, prot=PROT_READ|PROT_WRITE, flags=MAP_PRIVATE|MAP_ANONYMOUS, fd=-1, offset=0)
+    prot = PROT_READ + PROT_WRITE
+    flags = MAP_PRIVATE + MAP_ANONYMOUS
+    ptr = syscall(SYS_MMAP, 0, aligned_sz, prot, flags, -1, 0)
+    give ptr
+
+fn jit_protect_exec(ptr: int, size: int): int:
+    global SYS_MPROTECT, PROT_READ, PROT_EXEC
+    aligned_sz = (size + 4095) / 4096 * 4096
+    prot = PROT_READ + PROT_EXEC
+    rc = syscall(SYS_MPROTECT, ptr, aligned_sz, prot, 0, 0, 0)
+    give rc
+
+fn jit_free_pages(ptr: int, size: int): int:
+    global SYS_MUNMAP
+    aligned_sz = (size + 4095) / 4096 * 4096
+    rc = syscall(SYS_MUNMAP, ptr, aligned_sz, 0, 0, 0, 0)
+    give rc
+
+fn jit_executable_new(size: int): JitExecutable:
+    ptr = jit_alloc_pages(size)
+    give JitExecutable(ptr, size, 0, 0)
+
+fn jit_emit_byte(exe: JitExecutable, offset: int, b: int): int:
+    poke(exe.code_ptr + offset, b)
+    give offset + 1
+
+fn jit_emit_qword(exe: JitExecutable, offset: int, q: int): int:
+    // Little-endian 64-bit store
+    i = 0
+    cur_q = q
+    jabtak i < 8:
+        byte_val = cur_q & 0xFF
+        poke(exe.code_ptr + offset + i, byte_val)
+        cur_q = cur_q >> 8
+        i = i + 1
+    give offset + 8
+
+fn jit_finalize(exe: JitExecutable): int:
+    rc = jit_protect_exec(exe.code_ptr, exe.size)
+    agar rc == 0:
+        exe.is_executable = 1
+        give 0
+    give -1
+
+fn jit_execute(exe: JitExecutable): int:
+    agar exe.is_executable == 0:
+        jit_finalize(exe)
+    entry_addr = exe.code_ptr + exe.entry_offset
+    // Call entry point directly
+    ret_val = raw.call(entry_addr)
+    give ret_val
+
+fn jit_compile_ir_program(prog: NthIRProgram): JitExecutable:
+    // Simple fast linear emitter for x86_64
+    // Allocate 64KB JIT page
+    exe = jit_executable_new(65536)
+    cur = 0
+
+    // Prologue: push %rbp; mov %rsp, %rbp
+    cur = jit_emit_byte(exe, cur, 0x55)             // push %rbp
+    cur = jit_emit_byte(exe, cur, 0x48)             // mov %rsp, %rbp
+    cur = jit_emit_byte(exe, cur, 0x89)
+    cur = jit_emit_byte(exe, cur, 0xE5)
+
+    // Translate instructions
+    i = 0
+    jabtak i < prog.count:
+        inst = prog.insts[i]
+        agar inst.op == IR_CONST_INT:
+            // movabs $imm, %rax
+            cur = jit_emit_byte(exe, cur, 0x48)
+            cur = jit_emit_byte(exe, cur, 0xB8)
+            cur = jit_emit_qword(exe, cur, inst.imm)
+        elif inst.op == IR_RET:
+            // Epilogue: mov %rbp, %rsp; pop %rbp; ret
+            cur = jit_emit_byte(exe, cur, 0x48)
+            cur = jit_emit_byte(exe, cur, 0x89)
+            cur = jit_emit_byte(exe, cur, 0xEC)
+            cur = jit_emit_byte(exe, cur, 0x5D)
+            cur = jit_emit_byte(exe, cur, 0xC3)
+        i = i + 1
+
+    // Default return: xor %eax, %eax; pop %rbp; ret
+    agar cur == 4:
+        cur = jit_emit_byte(exe, cur, 0x31)
+        cur = jit_emit_byte(exe, cur, 0xC0)
+        cur = jit_emit_byte(exe, cur, 0x5D)
+        cur = jit_emit_byte(exe, cur, 0xC3)
+
+    jit_finalize(exe)
+    give exe

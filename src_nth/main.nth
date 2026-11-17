@@ -1,6 +1,6 @@
 // =============================================================================
 // NTH SOVEREIGN MODULAR COMPILER: MAIN ENTRY POINT (src_nth/main.nth)
-// Modular Pipeline Coordinator: CLI -> Lexer -> Parser -> IR -> Optimizer -> Memory
+// Modular Pipeline Coordinator: CLI -> JIT -> Lexer -> Parser -> IR -> Optimizer -> Memory
 // =============================================================================
 
 import "src_nth/core/token.nth"
@@ -23,6 +23,10 @@ import "src_nth/core/memory_runtime.nth"
 import "src_nth/cli/diagnostics.nth"
 import "src_nth/cli/args.nth"
 import "src_nth/cli/repl.nth"
+import "src_nth/jit/engine.nth"
+import "src_nth/jit/adaptive.nth"
+import "src_nth/jit/trampoline.nth"
+import "src_nth/jit/timetravel.nth"
 
 fn compile_pipeline(source_path: str, output_path: str, target_name: str): int:
     global TOK_EOF
@@ -91,6 +95,18 @@ fn cli_dispatch(args: array): int:
         agar cfg.input_file == "":
             repl_start()
             give 0
+        agar cfg.jit_mode == 1:
+            // JIT execution in memory
+            src_text = file.read(cfg.input_file)
+            tokens = tokenize_source(src_text, cfg.input_file)
+            pstate = parser_state_new(tokens, cfg.input_file)
+            prog = parse_program(pstate)
+            ir_p = ast_to_ir(prog, pstate.symtab)
+            nth_ir_optimize(ir_p)
+            exe = jit_compile_ir_program(ir_p)
+            res = jit_execute(exe)
+            dikhao("[NTH JIT] Program executed in RAM with return value: ", res)
+            give res
         out_file = cfg.output_file
         agar out_file == "":
             out_file = "app.bin"
