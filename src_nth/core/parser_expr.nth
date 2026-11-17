@@ -1,0 +1,306 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: EXPRESSION PARSER (src_nth/core/parser_expr.nth)
+// Precedence Climbing Across 11 Precedence Levels & Postfix Chaining
+// =============================================================================
+
+import "src_nth/core/token.nth"
+import "src_nth/core/types.nth"
+import "src_nth/core/ast.nth"
+import "src_nth/core/symbols.nth"
+
+struct ParserCursor:
+    tokens: array
+    pos: int
+    count: int
+
+fn cursor_new(toks: array): ParserCursor:
+    give ParserCursor(toks, 0, len(toks))
+
+fn cursor_peek(c: ParserCursor): Token:
+    agar c.pos >= c.count:
+        give token_new(TOK_EOF, "", 0, 0)
+    give c.tokens[c.pos]
+
+fn cursor_advance(c: ParserCursor): Token:
+    tok = cursor_peek(c)
+    agar c.pos < c.count:
+        c.pos = c.pos + 1
+    give tok
+
+fn cursor_check(c: ParserCursor, tt: int): int:
+    tok = cursor_peek(c)
+    agar tok.type == tt:
+        give 1
+    give 0
+
+fn cursor_match(c: ParserCursor, tt: int): int:
+    agar cursor_check(c, tt) == 1:
+        cursor_advance(c)
+        give 1
+    give 0
+
+fn parse_expr_factor(c: ParserCursor): AstNode:
+    tok = cursor_peek(c)
+
+    // Integer literal
+    agar tok.type == TOK_NUMBER:
+        cursor_advance(c)
+        give ast_make_lit_int(tok.num_val, tok.line, tok.col)
+
+    // Float literal
+    agar tok.type == TOK_FLOAT:
+        cursor_advance(c)
+        n = ast_node_new(AST_EXPR_LIT_FLOAT, tok.line, tok.col)
+        n.val_str = tok.text
+        n.val_type = TYPE_FLOAT
+        give n
+
+    // String literal
+    agar tok.type == TOK_STRING:
+        cursor_advance(c)
+        give ast_make_lit_str(tok.text, tok.line, tok.col)
+
+    // Boolean literals
+    agar tok.type == TOK_TRUE:
+        cursor_advance(c)
+        n = ast_node_new(AST_EXPR_LIT_BOOL, tok.line, tok.col)
+        n.val_int = 1
+        n.val_type = TYPE_INT
+        give n
+
+    agar tok.type == TOK_FALSE:
+        cursor_advance(c)
+        n = ast_node_new(AST_EXPR_LIT_BOOL, tok.line, tok.col)
+        n.val_int = 0
+        n.val_type = TYPE_INT
+        give n
+
+    // Identifier
+    agar tok.type == TOK_IDENT:
+        cursor_advance(c)
+        give ast_make_ident(tok.text, tok.line, tok.col)
+
+    // Parenthesized sub-expression
+    agar tok.type == TOK_LPAREN:
+        cursor_advance(c)
+        sub_expr = parse_expr(c)
+        cursor_match(c, TOK_RPAREN)
+        give sub_expr
+
+    // Array literal [e1, e2, ...]
+    agar tok.type == TOK_LBRACKET:
+        line = tok.line
+        col = tok.col
+        cursor_advance(c)
+        arr_node = ast_node_new(AST_EXPR_ARRAY, line, col)
+        arr_node.val_type = TYPE_ARRAY
+        agar cursor_check(c, TOK_RBRACKET) == 0:
+            arr_node.children.append(parse_expr(c))
+            jabtak cursor_match(c, TOK_COMMA) == 1:
+                agar cursor_check(c, TOK_RBRACKET) == 1:
+                    ruk
+                arr_node.children.append(parse_expr(c))
+        cursor_match(c, TOK_RBRACKET)
+        give arr_node
+
+    // Fallback: advance and return ident
+    cursor_advance(c)
+    give ast_make_ident(tok.text, tok.line, tok.col)
+
+fn parse_expr_postfix(c: ParserCursor, base: AstNode): AstNode:
+    curr = base
+    jabtak 1 == 1:
+        tok = cursor_peek(c)
+
+        // Member access: base.member
+        agar tok.type == TOK_DOT:
+            cursor_advance(c)
+            m_tok = cursor_advance(c)
+            m_node = ast_node_new(AST_EXPR_MEMBER, tok.line, tok.col)
+            m_node.name = m_tok.text
+            m_node.left_node.append(curr)
+            curr = m_node
+
+        // Function or Method Call: base(arg1, arg2, ...)
+        elif tok.type == TOK_LPAREN:
+            cursor_advance(c)
+            call_args = []
+            agar cursor_check(c, TOK_RPAREN) == 0:
+                call_args.append(parse_expr(c))
+                jabtak cursor_match(c, TOK_COMMA) == 1:
+                    agar cursor_check(c, TOK_RPAREN) == 1:
+                        ruk
+                    call_args.append(parse_expr(c))
+            cursor_match(c, TOK_RPAREN)
+
+            agar curr.kind == AST_EXPR_IDENT:
+                curr = ast_make_call(curr.name, call_args, tok.line, tok.col)
+            elif curr.kind == AST_EXPR_MEMBER:
+                call_node = ast_node_new(AST_EXPR_METHOD_CALL, tok.line, tok.col)
+                call_node.name = curr.name
+                call_node.left_node = curr.left_node
+                call_node.args = call_args
+                curr = call_node
+            warna:
+                call_node = ast_node_new(AST_EXPR_CALL, tok.line, tok.col)
+                call_node.left_node.append(curr)
+                call_node.args = call_args
+                curr = call_node
+
+        // Index or Slice: base[idx] or base[start:end]
+        elif tok.type == TOK_LBRACKET:
+            cursor_advance(c)
+            idx_expr = parse_expr(c)
+            agar cursor_match(c, TOK_COLON) == 1:
+                end_expr = parse_expr(c)
+                slice_node = ast_node_new(AST_EXPR_SLICE, tok.line, tok.col)
+                slice_node.left_node.append(curr)
+                slice_node.children.append(idx_expr)
+                slice_node.children.append(end_expr)
+                cursor_match(c, TOK_RBRACKET)
+                curr = slice_node
+            warna:
+                idx_node = ast_node_new(AST_EXPR_INDEX, tok.line, tok.col)
+                idx_node.left_node.append(curr)
+                idx_node.right_node.append(idx_expr)
+                cursor_match(c, TOK_RBRACKET)
+                curr = idx_node
+        warna:
+            ruk
+
+    give curr
+
+fn parse_expr_primary(c: ParserCursor): AstNode:
+    base = parse_expr_factor(c)
+    give parse_expr_postfix(c, base)
+
+fn parse_expr_unary(c: ParserCursor): AstNode:
+    tok = cursor_peek(c)
+    agar tok.type == TOK_MINUS or tok.type == TOK_NOT or tok.type == TOK_BANG or tok.type == TOK_TILDE or tok.type == TOK_AMP:
+        cursor_advance(c)
+        target = parse_expr_unary(c)
+        give ast_make_unary(tok.type, target, tok.line, tok.col)
+    give parse_expr_primary(c)
+
+fn parse_expr_multiplicative(c: ParserCursor): AstNode:
+    left = parse_expr_unary(c)
+    jabtak 1 == 1:
+        tok = cursor_peek(c)
+        agar tok.type == TOK_STAR or tok.type == TOK_SLASH or tok.type == TOK_PERCENT:
+            cursor_advance(c)
+            right = parse_expr_unary(c)
+            left = ast_make_binary(tok.type, left, right, tok.line, tok.col)
+        warna:
+            ruk
+    give left
+
+fn parse_expr_additive(c: ParserCursor): AstNode:
+    left = parse_expr_multiplicative(c)
+    jabtak 1 == 1:
+        tok = cursor_peek(c)
+        agar tok.type == TOK_PLUS or tok.type == TOK_MINUS:
+            cursor_advance(c)
+            right = parse_expr_multiplicative(c)
+            left = ast_make_binary(tok.type, left, right, tok.line, tok.col)
+        warna:
+            ruk
+    give left
+
+fn parse_expr_shift(c: ParserCursor): AstNode:
+    left = parse_expr_additive(c)
+    jabtak 1 == 1:
+        tok = cursor_peek(c)
+        agar tok.type == TOK_LSHIFT or tok.type == TOK_RSHIFT or tok.type == TOK_URSHIFT:
+            cursor_advance(c)
+            right = parse_expr_additive(c)
+            left = ast_make_binary(tok.type, left, right, tok.line, tok.col)
+        warna:
+            ruk
+    give left
+
+fn parse_expr_relational(c: ParserCursor): AstNode:
+    left = parse_expr_shift(c)
+    jabtak 1 == 1:
+        tok = cursor_peek(c)
+        agar tok.type == TOK_LT or tok.type == TOK_LTE or tok.type == TOK_GT or tok.type == TOK_GTE:
+            cursor_advance(c)
+            right = parse_expr_shift(c)
+            left = ast_make_binary(tok.type, left, right, tok.line, tok.col)
+        warna:
+            ruk
+    give left
+
+fn parse_expr_equality(c: ParserCursor): AstNode:
+    left = parse_expr_relational(c)
+    jabtak 1 == 1:
+        tok = cursor_peek(c)
+        agar tok.type == TOK_EQEQ or tok.type == TOK_NEQ:
+            cursor_advance(c)
+            right = parse_expr_relational(c)
+            left = ast_make_binary(tok.type, left, right, tok.line, tok.col)
+        warna:
+            ruk
+    give left
+
+fn parse_expr_bitand(c: ParserCursor): AstNode:
+    left = parse_expr_equality(c)
+    jabtak 1 == 1:
+        tok = cursor_peek(c)
+        agar tok.type == TOK_AMP:
+            cursor_advance(c)
+            right = parse_expr_equality(c)
+            left = ast_make_binary(tok.type, left, right, tok.line, tok.col)
+        warna:
+            ruk
+    give left
+
+fn parse_expr_bitxor(c: ParserCursor): AstNode:
+    left = parse_expr_bitand(c)
+    jabtak 1 == 1:
+        tok = cursor_peek(c)
+        agar tok.type == TOK_CARET:
+            cursor_advance(c)
+            right = parse_expr_bitand(c)
+            left = ast_make_binary(tok.type, left, right, tok.line, tok.col)
+        warna:
+            ruk
+    give left
+
+fn parse_expr_bitor(c: ParserCursor): AstNode:
+    left = parse_expr_bitxor(c)
+    jabtak 1 == 1:
+        tok = cursor_peek(c)
+        agar tok.type == TOK_PIPE:
+            cursor_advance(c)
+            right = parse_expr_bitxor(c)
+            left = ast_make_binary(tok.type, left, right, tok.line, tok.col)
+        warna:
+            ruk
+    give left
+
+fn parse_expr_and(c: ParserCursor): AstNode:
+    left = parse_expr_bitor(c)
+    jabtak 1 == 1:
+        tok = cursor_peek(c)
+        agar tok.type == TOK_AND or tok.type == TOK_AMPAMP:
+            cursor_advance(c)
+            right = parse_expr_bitor(c)
+            left = ast_make_binary(TOK_AND, left, right, tok.line, tok.col)
+        warna:
+            ruk
+    give left
+
+fn parse_expr_or(c: ParserCursor): AstNode:
+    left = parse_expr_and(c)
+    jabtak 1 == 1:
+        tok = cursor_peek(c)
+        agar tok.type == TOK_OR or tok.type == TOK_PIPEPIPE:
+            cursor_advance(c)
+            right = parse_expr_and(c)
+            left = ast_make_binary(TOK_OR, left, right, tok.line, tok.col)
+        warna:
+            ruk
+    give left
+
+fn parse_expr(c: ParserCursor): AstNode:
+    give parse_expr_or(c)

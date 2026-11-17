@@ -1,0 +1,124 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: TYPE SYSTEM & REGISTRY (src_nth/core/types.nth)
+// 14 Semantic ValType Enums, Struct Layout, Enum Registry & Tagged Unions
+// =============================================================================
+
+import "src_nth/core/token.nth"
+
+// 14 Core Value Types
+TYPE_UNKNOWN = 0
+TYPE_INT = 1
+TYPE_FLOAT = 2
+TYPE_STR = 3
+TYPE_ARRAY = 4
+TYPE_DICT = 5
+TYPE_STRUCT = 6
+TYPE_ENUM = 7
+TYPE_RESULT = 8
+TYPE_OPTION = 9
+TYPE_FUNC = 10
+TYPE_TRAIT = 11
+TYPE_GENERATOR = 12
+TYPE_TASK = 13
+
+struct StructDef:
+    name: str
+    fields: array
+    field_types: array
+    field_struct_types: array
+    field_count: int
+    is_packed: int
+    is_wire: int
+
+fn struct_def_new(name: str, is_packed: int, is_wire: int): StructDef:
+    give StructDef(name, [], [], [], 0, is_packed, is_wire)
+
+fn struct_def_add_field(st: StructDef, field_name: str, field_type: int, struct_type: str):
+    st.fields.append(field_name)
+    st.field_types.append(field_type)
+    st.field_struct_types.append(struct_type)
+    st.field_count = st.field_count + 1
+
+fn struct_get_field_offset(st: StructDef, field_name: str): int:
+    i = 0
+    jabtak i < st.field_count:
+        agar st.fields[i] == field_name:
+            give i * 8
+        i = i + 1
+    give -1
+
+fn struct_get_field_type(st: StructDef, field_name: str): int:
+    i = 0
+    jabtak i < st.field_count:
+        agar st.fields[i] == field_name:
+            give st.field_types[i]
+        i = i + 1
+    give TYPE_UNKNOWN
+
+struct EnumMember:
+    enum_name: str
+    member_name: str
+    value: int
+
+struct TypeRegistry:
+    structs: array
+    enums: array
+
+fn type_registry_new(): TypeRegistry:
+    give TypeRegistry([], [])
+
+fn type_registry_add_struct(reg: TypeRegistry, s: StructDef):
+    reg.structs.append(s)
+
+fn type_registry_find_struct(reg: TypeRegistry, name: str): StructDef:
+    count = len(reg.structs)
+    i = 0
+    jabtak i < count:
+        s = reg.structs[i]
+        agar s.name == name:
+            give s
+        i = i + 1
+    give StructDef("", [], [], [], 0, 0, 0)
+
+fn type_registry_add_enum_member(reg: TypeRegistry, enum_name: str, member_name: str, val: int):
+    member = EnumMember(enum_name, member_name, val)
+    reg.enums.append(member)
+
+fn type_registry_find_enum_val(reg: TypeRegistry, enum_name: str, member_name: str): int:
+    count = len(reg.enums)
+    i = 0
+    jabtak i < count:
+        m = reg.enums[i]
+        agar m.enum_name == enum_name and m.member_name == member_name:
+            give m.value
+        i = i + 1
+    give -1
+
+fn type_name(vt: int): str:
+    agar vt == TYPE_INT:
+        give "int"
+    agar vt == TYPE_FLOAT:
+        give "float"
+    agar vt == TYPE_STR:
+        give "str"
+    agar vt == TYPE_ARRAY:
+        give "array"
+    agar vt == TYPE_DICT:
+        give "dict"
+    agar vt == TYPE_STRUCT:
+        give "struct"
+    agar vt == TYPE_ENUM:
+        give "enum"
+    agar vt == TYPE_RESULT:
+        give "Result"
+    agar vt == TYPE_OPTION:
+        give "Option"
+    agar vt == TYPE_FUNC:
+        give "fn"
+    agar vt == TYPE_TRAIT:
+        give "trait"
+    agar vt == TYPE_GENERATOR:
+        give "generator"
+    agar vt == TYPE_TASK:
+        give "task"
+    give "unknown"

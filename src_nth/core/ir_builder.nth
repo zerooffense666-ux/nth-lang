@@ -1,0 +1,238 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: IR BUILDER (src_nth/core/ir_builder.nth)
+// AST-to-IR Lowering Engine, Precedence Translation & Loop Context Tracking
+// =============================================================================
+
+import "src_nth/core/token.nth"
+import "src_nth/core/types.nth"
+import "src_nth/core/ast.nth"
+import "src_nth/core/symbols.nth"
+import "src_nth/core/ir.nth"
+
+struct LoopCtx:
+    top_lbls: array
+    end_lbls: array
+    depth: int
+
+fn loop_ctx_new(): LoopCtx:
+    give LoopCtx([], [], 0)
+
+fn loop_ctx_push(ctx: LoopCtx, top_lbl: str, end_lbl: str):
+    ctx.top_lbls.append(top_lbl)
+    ctx.end_lbls.append(end_lbl)
+    ctx.depth = ctx.depth + 1
+
+fn loop_ctx_pop(ctx: LoopCtx):
+    agar ctx.depth > 0:
+        new_top = []
+        new_end = []
+        i = 0
+        jabtak i < ctx.depth - 1:
+            new_top.append(ctx.top_lbls[i])
+            new_end.append(ctx.end_lbls[i])
+            i = i + 1
+        ctx.top_lbls = new_top
+        ctx.end_lbls = new_end
+        ctx.depth = ctx.depth - 1
+
+fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
+    // Integer literal
+    agar expr.kind == AST_EXPR_LIT_INT:
+        v = ir_alloc_vreg(ir)
+        ir_emit_imm(ir, IR_CONST_INT, v, expr.val_int, expr.line)
+        give v
+
+    // String literal
+    agar expr.kind == AST_EXPR_LIT_STR:
+        v = ir_alloc_vreg(ir)
+        ir_emit(ir, IR_CONST_STR, v, -1, -1, 0, expr.val_str, "", expr.line)
+        give v
+
+    // Identifier / variable read
+    agar expr.kind == AST_EXPR_IDENT:
+        v = ir_alloc_vreg(ir)
+        ir_emit(ir, IR_LOAD_VAR, v, -1, -1, 0, expr.name, "", expr.line)
+        give v
+
+    // Binary operations
+    agar expr.kind == AST_EXPR_BINARY:
+        left_v = -1
+        right_v = -1
+        agar len(expr.left_node) > 0:
+            left_v = ir_lower_expr(ir, expr.left_node[0], symtab)
+        agar len(expr.right_node) > 0:
+            right_v = ir_lower_expr(ir, expr.right_node[0], symtab)
+
+        dest_v = ir_alloc_vreg(ir)
+        ir_op = IR_ADD
+        agar expr.op == TOK_MINUS:
+            ir_op = IR_SUB
+        elif expr.op == TOK_STAR:
+            ir_op = IR_MUL
+        elif expr.op == TOK_SLASH:
+            ir_op = IR_DIV
+        elif expr.op == TOK_PERCENT:
+            ir_op = IR_MOD
+        elif expr.op == TOK_EQEQ:
+            ir_op = IR_CMP_EQ
+        elif expr.op == TOK_NEQ:
+            ir_op = IR_CMP_NE
+        elif expr.op == TOK_LT:
+            ir_op = IR_CMP_LT
+        elif expr.op == TOK_LTE:
+            ir_op = IR_CMP_LE
+        elif expr.op == TOK_GT:
+            ir_op = IR_CMP_GT
+        elif expr.op == TOK_GTE:
+            ir_op = IR_CMP_GE
+        elif expr.op == TOK_AND:
+            ir_op = IR_AND
+        elif expr.op == TOK_OR:
+            ir_op = IR_OR
+
+        ir_emit_op(ir, ir_op, dest_v, left_v, right_v, expr.line)
+        give dest_v
+
+    // Unary operations
+    agar expr.kind == AST_EXPR_UNARY:
+        t_v = -1
+        agar len(expr.left_node) > 0:
+            t_v = ir_lower_expr(ir, expr.left_node[0], symtab)
+        dest_v = ir_alloc_vreg(ir)
+        ir_emit_op(ir, IR_NEG, dest_v, t_v, -1, expr.line)
+        give dest_v
+
+    // Function calls
+    agar expr.kind == AST_EXPR_CALL:
+        dest_v = ir_alloc_vreg(ir)
+        arg_regs = []
+        count = len(expr.args)
+        i = 0
+        jabtak i < count:
+            arg_v = ir_lower_expr(ir, expr.args[i], symtab)
+            arg_regs.append(arg_v)
+            i = i + 1
+        inst_idx = ir_emit(ir, IR_CALL, dest_v, -1, -1, 0, expr.name, "", expr.line)
+        ir.insts[inst_idx].args = arg_regs
+        give dest_v
+
+    dest_v = ir_alloc_vreg(ir)
+    give dest_v
+
+fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: SymbolTable):
+    // Assignment: target = rhs
+    agar stmt.kind == AST_STMT_ASSIGN:
+        rhs_v = -1
+        agar len(stmt.right_node) > 0:
+            rhs_v = ir_lower_expr(ir, stmt.right_node[0], symtab)
+        target_name = stmt.name
+        agar len(stmt.left_node) > 0:
+            target_name = stmt.left_node[0].name
+        ir_emit(ir, IR_STORE_VAR, -1, rhs_v, -1, 0, target_name, "", stmt.line)
+
+    // Return: give expr
+    elif stmt.kind == AST_STMT_RETURN:
+        ret_v = -1
+        agar len(stmt.right_node) > 0:
+            ret_v = ir_lower_expr(ir, stmt.right_node[0], symtab)
+        ir_emit(ir, IR_RET, -1, ret_v, -1, 0, "", "", stmt.line)
+
+    // Conditional: if cond: then... else...
+    elif stmt.kind == AST_STMT_IF:
+        cond_v = -1
+        agar len(stmt.cond_node) > 0:
+            cond_v = ir_lower_expr(ir, stmt.cond_node[0], symtab)
+        else_lbl = ir_new_label(ir, "else")
+        end_lbl = ir_new_label(ir, "endif")
+
+        ir_emit_jump(ir, IR_JUMP_IF_NOT, cond_v, else_lbl, stmt.line)
+
+        // Then body
+        t_count = len(stmt.then_branch)
+        ti = 0
+        jabtak ti < t_count:
+            ir_lower_stmt(ir, stmt.then_branch[ti], loops, symtab)
+            ti = ti + 1
+        ir_emit_jump(ir, IR_JUMP, -1, end_lbl, stmt.line)
+
+        // Else body
+        ir_emit_label(ir, else_lbl, stmt.line)
+        e_count = len(stmt.else_branch)
+        ei = 0
+        jabtak ei < e_count:
+            ir_lower_stmt(ir, stmt.else_branch[ei], loops, symtab)
+            ei = ei + 1
+        ir_emit_label(ir, end_lbl, stmt.line)
+
+    // Loop: while cond: body...
+    elif stmt.kind == AST_STMT_WHILE:
+        top_lbl = ir_new_label(ir, "while_top")
+        end_lbl = ir_new_label(ir, "while_end")
+        loop_ctx_push(loops, top_lbl, end_lbl)
+
+        ir_emit_label(ir, top_lbl, stmt.line)
+        cond_v = -1
+        agar len(stmt.cond_node) > 0:
+            cond_v = ir_lower_expr(ir, stmt.cond_node[0], symtab)
+        ir_emit_jump(ir, IR_JUMP_IF_NOT, cond_v, end_lbl, stmt.line)
+
+        b_count = len(stmt.then_branch)
+        bi = 0
+        jabtak bi < b_count:
+            ir_lower_stmt(ir, stmt.then_branch[bi], loops, symtab)
+            bi = bi + 1
+
+        ir_emit_jump(ir, IR_JUMP, -1, top_lbl, stmt.line)
+        ir_emit_label(ir, end_lbl, stmt.line)
+        loop_ctx_pop(loops)
+
+    // Break / Continue
+    elif stmt.kind == AST_STMT_BREAK:
+        agar loops.depth > 0:
+            ir_emit_jump(ir, IR_JUMP, -1, loops.end_lbls[loops.depth - 1], stmt.line)
+    elif stmt.kind == AST_STMT_CONTINUE:
+        agar loops.depth > 0:
+            ir_emit_jump(ir, IR_JUMP, -1, loops.top_lbls[loops.depth - 1], stmt.line)
+
+    // Expression statement
+    elif stmt.kind == AST_STMT_EXPR:
+        agar len(stmt.children) > 0:
+            ir_lower_expr(ir, stmt.children[0], symtab)
+
+fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
+    agar decl.kind == AST_DECL_FUNC:
+        skip_lbl = ir_new_label(ir, "skip_fn_" + decl.name)
+        ir_emit_jump(ir, IR_JUMP, -1, skip_lbl, decl.line)
+
+        ir_emit_label(ir, decl.name, decl.line)
+        ir_emit(ir, IR_FUNC_BEGIN, -1, -1, -1, 0, decl.name, "", decl.line)
+
+        loops = loop_ctx_new()
+        c_count = len(decl.children)
+        i = 0
+        jabtak i < c_count:
+            ir_lower_stmt(ir, decl.children[i], loops, symtab)
+            i = i + 1
+
+        ir_emit(ir, IR_FUNC_END, -1, -1, -1, 0, decl.name, "", decl.line)
+        ir_emit_label(ir, skip_lbl, decl.line)
+
+fn ast_to_ir(prog: AstProgram, symtab: SymbolTable): NthIRProgram:
+    ir = ir_new_program()
+
+    // 1. Lower declarations (functions, structs)
+    d_count = len(prog.decls)
+    di = 0
+    jabtak di < d_count:
+        ir_lower_decl(ir, prog.decls[di], symtab)
+        di = di + 1
+
+    // 2. Lower top-level statements
+    loops = loop_ctx_new()
+    s_count = len(prog.stmts)
+    si = 0
+    jabtak si < s_count:
+        ir_lower_stmt(ir, prog.stmts[si], loops, symtab)
+        si = si + 1
+
+    give ir

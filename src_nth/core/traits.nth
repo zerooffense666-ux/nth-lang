@@ -1,0 +1,133 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: TRAITS & INTERFACES (src_nth/core/traits.nth)
+// Trait Declarations, Conformance Checking & VTable Dynamic Dispatch Layout
+// =============================================================================
+
+import "src_nth/core/token.nth"
+import "src_nth/core/types.nth"
+
+struct TraitMethod:
+    name: str
+    param_count: int
+    param_names: array
+    param_types: array
+    param_struct_types: array
+    ret_type: int
+    ret_struct_type: str
+    has_self: int
+    line: int
+    col: int
+
+fn trait_method_new(name: str, param_count: int, ret_type: int, has_self: int, line: int, col: int): TraitMethod:
+    give TraitMethod(name, param_count, [], [], [], ret_type, "", has_self, line, col)
+
+struct TraitDef:
+    name: str
+    parent_trait: str
+    type_params: array
+    methods: array
+    method_count: int
+    line: int
+    col: int
+
+fn trait_def_new(name: str, parent_trait: str, line: int, col: int): TraitDef:
+    give TraitDef(name, parent_trait, [], [], 0, line, col)
+
+fn trait_def_add_method(td: TraitDef, m: TraitMethod):
+    td.methods.append(m)
+    td.method_count = td.method_count + 1
+
+struct TraitImpl:
+    trait_name: str
+    type_name: str
+    method_names: array
+    mangled_names: array
+    method_count: int
+    vtable_data_off: int
+    line: int
+
+fn trait_impl_new(trait_name: str, type_name: str, line: int): TraitImpl:
+    give TraitImpl(trait_name, type_name, [], [], 0, 0, line)
+
+fn trait_impl_add_method(ti: TraitImpl, m_name: str, mangled: str):
+    ti.method_names.append(m_name)
+    ti.mangled_names.append(mangled)
+    ti.method_count = ti.method_count + 1
+
+struct TraitRegistry:
+    traits: array
+    impls: array
+
+fn trait_registry_new(): TraitRegistry:
+    give TraitRegistry([], [])
+
+fn trait_registry_add_trait(reg: TraitRegistry, t: TraitDef):
+    reg.traits.append(t)
+
+fn trait_registry_find_trait(reg: TraitRegistry, name: str): TraitDef:
+    count = len(reg.traits)
+    i = 0
+    jabtak i < count:
+        t = reg.traits[i]
+        agar t.name == name:
+            give t
+        i = i + 1
+    give TraitDef("", "", [], [], 0, 0, 0)
+
+fn trait_registry_add_impl(reg: TraitRegistry, ti: TraitImpl):
+    reg.impls.append(ti)
+
+fn trait_registry_find_impl(reg: TraitRegistry, trait_name: str, type_name: str): TraitImpl:
+    count = len(reg.impls)
+    i = 0
+    jabtak i < count:
+        ti = reg.impls[i]
+        agar ti.trait_name == trait_name and ti.type_name == type_name:
+            give ti
+        i = i + 1
+    give TraitImpl("", "", [], [], 0, 0, 0)
+
+fn trait_verify_conformance(reg: TraitRegistry, td: TraitDef, st: StructDef, impl_methods: array): int:
+    // Check that every required trait method is implemented
+    m_idx = 0
+    jabtak m_idx < td.method_count:
+        tm = td.methods[m_idx]
+        found = 0
+        im_idx = 0
+        im_count = len(impl_methods)
+        jabtak im_idx < im_count:
+            im_name = impl_methods[im_idx]
+            agar im_name == tm.name:
+                found = 1
+                ruk
+            im_idx = im_idx + 1
+
+        agar found == 0:
+            give 0 // Missing method: conformance failed
+        m_idx = m_idx + 1
+
+    // If trait inherits from parent trait, recursively check parent conformance
+    agar td.parent_trait != "":
+        parent = trait_registry_find_trait(reg, td.parent_trait)
+        agar parent.name != "":
+            give trait_verify_conformance(reg, parent, st, impl_methods)
+
+    give 1 // All methods confirmed
+
+fn trait_build_vtable(reg: TraitRegistry, td: TraitDef, ti: TraitImpl): array:
+    vtable = []
+    i = 0
+    jabtak i < td.method_count:
+        tm = td.methods[i]
+        j = 0
+        placed = 0
+        jabtak j < ti.method_count:
+            agar ti.method_names[j] == tm.name:
+                vtable.append(ti.mangled_names[j])
+                placed = 1
+                ruk
+            j = j + 1
+        agar placed == 0:
+            vtable.append("pure_virtual_trap")
+        i = i + 1
+    give vtable

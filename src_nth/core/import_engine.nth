@@ -1,0 +1,99 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: IMPORT ENGINE (src_nth/core/import_engine.nth)
+// Multi-File Discovery, Search Hierarchy, Deduplication & Token Ingestion
+// =============================================================================
+
+import "src_nth/core/token.nth"
+import "src_nth/core/lexer.nth"
+
+struct ImportEngine:
+    imported_paths: array
+    c_headers: array
+    base_dir: str
+
+fn import_engine_new(base_directory: str): ImportEngine:
+    give ImportEngine([], [], base_directory)
+
+fn import_engine_is_imported(engine: ImportEngine, path: str): int:
+    count = len(engine.imported_paths)
+    i = 0
+    jabtak i < count:
+        agar engine.imported_paths[i] == path:
+            give 1
+        i = i + 1
+    give 0
+
+fn import_engine_is_builtin(mod_name: str): int:
+    agar mod_name == "math" or mod_name == "crypto" or mod_name == "json":
+        give 1
+    agar mod_name == "file" or mod_name == "net" or mod_name == "gui":
+        give 1
+    agar mod_name == "os" or mod_name == "time" or mod_name == "raw":
+        give 1
+    agar mod_name == "arena" or mod_name == "gc" or mod_name == "hardware":
+        give 1
+    agar mod_name == "ffi" or mod_name == "simd" or mod_name == "mmap":
+        give 1
+    agar mod_name == "regex" or mod_name == "http" or mod_name == "canvas":
+        give 1
+    agar mod_name == "str" or mod_name == "dir" or mod_name == "mutex":
+        give 1
+    agar mod_name == "window" or mod_name == "weak":
+        give 1
+    give 0
+
+fn import_engine_resolve(engine: ImportEngine, mod_path: str, cur_dir: str): str:
+    agar import_engine_is_builtin(mod_path) == 1:
+        give mod_path
+
+    // 1. Direct path check
+    agar file.exists(mod_path) == 1:
+        give mod_path
+
+    // 2. Relative to cur_dir
+    agar cur_dir != "":
+        rel_path = cur_dir + "/" + mod_path
+        agar file.exists(rel_path) == 1:
+            give rel_path
+
+    // 3. With .nth extension
+    agar file.exists(mod_path + ".nth") == 1:
+        give mod_path + ".nth"
+
+    agar cur_dir != "":
+        rel_nth = cur_dir + "/" + mod_path + ".nth"
+        agar file.exists(rel_nth) == 1:
+            give rel_nth
+
+    // 4. Packages search
+    pkg_path = "packages/" + mod_path + "/lib.nth"
+    agar file.exists(pkg_path) == 1:
+        give pkg_path
+
+    // 5. Base dir search
+    agar engine.base_dir != "":
+        base_cand = engine.base_dir + "/" + mod_path
+        agar file.exists(base_cand) == 1:
+            give base_cand
+
+    give mod_path
+
+fn import_engine_load_file(engine: ImportEngine, filepath: str, out_tokens: array): int:
+    agar import_engine_is_imported(engine, filepath) == 1:
+        give 0
+
+    engine.imported_paths.append(filepath)
+
+    agar file.exists(filepath) == 0:
+        give -1
+
+    src_text = file.read(filepath)
+    toks = tokenize_source(src_text, filepath)
+    count = len(toks)
+    i = 0
+    jabtak i < count:
+        // Exclude intermediate EOF tokens
+        agar i < count - 1 or toks[i].type != TOK_EOF:
+            out_tokens.append(toks[i])
+        i = i + 1
+    give count

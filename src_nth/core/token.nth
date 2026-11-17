@@ -1,0 +1,389 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: CORE TOKEN SYSTEM (src_nth/core/token.nth)
+// Pure NTH Token Definitions, 75 TokenType Enums & Bilingual Keyword Dictionary
+// =============================================================================
+
+// Token Types (75 Core Language Enums)
+TOK_EOF = 0
+TOK_IDENT = 1
+TOK_NUMBER = 2
+TOK_FLOAT = 3
+TOK_STRING = 4
+TOK_MK = 5
+TOK_GIVE = 6
+TOK_IF = 7
+TOK_ELIF = 8
+TOK_ELSE = 9
+TOK_LOOP = 10
+TOK_REPEAT = 11
+TOK_WHILE = 12
+TOK_FOR = 13
+TOK_IN = 14
+TOK_STOP = 15
+TOK_SKIP = 16
+TOK_PRINT = 17
+TOK_ASK = 18
+TOK_AND = 19
+TOK_OR = 20
+TOK_NOT = 21
+TOK_TRUE = 22
+TOK_FALSE = 23
+TOK_SYSCALL = 24
+TOK_PEEK = 25
+TOK_POKE = 26
+TOK_RAW = 27
+TOK_BOX = 28
+TOK_STORE = 29
+TOK_RETRIEVE = 30
+TOK_SNAPSHOT = 31
+TOK_REWIND = 32
+TOK_IMPORT = 33
+TOK_EXTERN = 34
+TOK_GLOBAL = 35
+TOK_ASM = 36
+TOK_SIZEOF = 37
+TOK_LAMBDA = 38
+TOK_ASSERT = 39
+TOK_PLUS = 40
+TOK_MINUS = 41
+TOK_STAR = 42
+TOK_SLASH = 43
+TOK_PERCENT = 44
+TOK_PLUSPLUS = 45
+TOK_MINUSMINUS = 46
+TOK_QUESTION = 47
+TOK_EQ = 48
+TOK_EQEQ = 49
+TOK_NEQ = 50
+TOK_LT = 51
+TOK_GT = 52
+TOK_LTE = 53
+TOK_GTE = 54
+TOK_AMP = 55
+TOK_PIPE = 56
+TOK_CARET = 57
+TOK_TILDE = 58
+TOK_BANG = 59
+TOK_LSHIFT = 60
+TOK_RSHIFT = 61
+TOK_URSHIFT = 62
+TOK_AMPAMP = 63
+TOK_PIPEPIPE = 64
+TOK_PLUSEQ = 65
+TOK_MINUSEQ = 66
+TOK_STAREQ = 67
+TOK_SLASHEQ = 68
+TOK_PERCENTEQ = 69
+TOK_AMPEQ = 70
+TOK_PIPEEQ = 71
+TOK_CARETEQ = 72
+TOK_LSHIFTEQ = 73
+TOK_RSHIFTEQ = 74
+TOK_ARROW = 75
+TOK_ELLIPSIS = 76
+TOK_DOT = 77
+TOK_COLON = 78
+TOK_COMMA = 79
+TOK_LPAREN = 80
+TOK_RPAREN = 81
+TOK_LBRACKET = 82
+TOK_RBRACKET = 83
+TOK_LBRACE = 84
+TOK_RBRACE = 85
+TOK_TRY = 86
+TOK_CATCH = 87
+TOK_STRUCT = 88
+TOK_ENUM = 89
+TOK_MATCH = 90
+TOK_CASE = 91
+TOK_DEFAULT = 92
+TOK_TRAIT = 93
+TOK_IMPL = 94
+TOK_YIELD = 95
+TOK_ASYNC = 96
+TOK_AWAIT = 97
+TOK_NOALIAS = 98
+TOK_WITH = 99
+TOK_REFINE = 100
+TOK_DEFER = 101
+TOK_MUT = 102
+TOK_COMPTIME = 103
+TOK_NEWLINE = 104
+TOK_INDENT = 105
+TOK_DEDENT = 106
+
+struct Token:
+    type: int
+    text: str
+    num_val: int
+    float_val: int
+    line: int
+    col: int
+
+fn token_new(type_val: int, text_val: str, line_val: int, col_val: int): Token:
+    give Token(type_val, text_val, 0, 0, line_val, col_val)
+
+fn token_new_num(type_val: int, text_val: str, num: int, line_val: int, col_val: int): Token:
+    give Token(type_val, text_val, num, 0, line_val, col_val)
+
+fn token_is_binary_op(tt: int): int:
+    agar (tt >= TOK_PLUS and tt <= TOK_PIPEPIPE) or tt == TOK_AND or tt == TOK_OR:
+        give 1
+    give 0
+
+fn token_is_assignment_op(tt: int): int:
+    agar tt == TOK_EQ or (tt >= TOK_PLUSEQ and tt <= TOK_RSHIFTEQ):
+        give 1
+    give 0
+
+fn token_is_unary_op(tt: int): int:
+    agar tt == TOK_MINUS or tt == TOK_PLUS or tt == TOK_NOT or tt == TOK_BANG or tt == TOK_TILDE or tt == TOK_AMP:
+        give 1
+    give 0
+
+fn token_is_comparison_op(tt: int): int:
+    agar tt >= TOK_EQEQ and tt <= TOK_GTE:
+        give 1
+    give 0
+
+fn lookup_keyword(word: str): int:
+    // English keywords
+    agar word == "mk" or word == "fn":
+        give TOK_MK
+    agar word == "give" or word == "out" or word == "return":
+        give TOK_GIVE
+    agar word == "if":
+        give TOK_IF
+    agar word == "elif":
+        give TOK_ELIF
+    agar word == "else":
+        give TOK_ELSE
+    agar word == "loop":
+        give TOK_LOOP
+    agar word == "repeat":
+        give TOK_REPEAT
+    agar word == "while":
+        give TOK_WHILE
+    agar word == "for":
+        give TOK_FOR
+    agar word == "in":
+        give TOK_IN
+    agar word == "stop" or word == "break":
+        give TOK_STOP
+    agar word == "skip" or word == "continue":
+        give TOK_SKIP
+    agar word == "print":
+        give TOK_PRINT
+    agar word == "ask" or word == "input":
+        give TOK_ASK
+    agar word == "and":
+        give TOK_AND
+    agar word == "or":
+        give TOK_OR
+    agar word == "not":
+        give TOK_NOT
+    agar word == "true":
+        give TOK_TRUE
+    agar word == "false":
+        give TOK_FALSE
+    agar word == "try":
+        give TOK_TRY
+    agar word == "catch":
+        give TOK_CATCH
+    agar word == "syscall":
+        give TOK_SYSCALL
+    agar word == "peek":
+        give TOK_PEEK
+    agar word == "poke":
+        give TOK_POKE
+    agar word == "raw":
+        give TOK_RAW
+    agar word == "box":
+        give TOK_BOX
+    agar word == "store":
+        give TOK_STORE
+    agar word == "retrieve":
+        give TOK_RETRIEVE
+    agar word == "snapshot":
+        give TOK_SNAPSHOT
+    agar word == "rewind":
+        give TOK_REWIND
+    agar word == "import":
+        give TOK_IMPORT
+    agar word == "extern":
+        give TOK_EXTERN
+    agar word == "global":
+        give TOK_GLOBAL
+    agar word == "asm":
+        give TOK_ASM
+    agar word == "sizeof":
+        give TOK_SIZEOF
+    agar word == "lambda":
+        give TOK_LAMBDA
+    agar word == "assert":
+        give TOK_ASSERT
+    agar word == "struct":
+        give TOK_STRUCT
+    agar word == "enum":
+        give TOK_ENUM
+    agar word == "match":
+        give TOK_MATCH
+    agar word == "case":
+        give TOK_CASE
+    agar word == "default":
+        give TOK_DEFAULT
+    agar word == "trait":
+        give TOK_TRAIT
+    agar word == "impl":
+        give TOK_IMPL
+    agar word == "yield":
+        give TOK_YIELD
+    agar word == "async":
+        give TOK_ASYNC
+    agar word == "await":
+        give TOK_AWAIT
+    agar word == "noalias":
+        give TOK_NOALIAS
+    agar word == "with":
+        give TOK_WITH
+    agar word == "refine":
+        give TOK_REFINE
+    agar word == "defer":
+        give TOK_DEFER
+    agar word == "mut":
+        give TOK_MUT
+    agar word == "comptime":
+        give TOK_COMPTIME
+
+    // Hindi / Hinglish keywords
+    agar word == "banao" or word == "kaam" or word == "karya":
+        give TOK_MK
+    agar word == "do" or word == "wapas" or word == "nikalo":
+        give TOK_GIVE
+    agar word == "agar" or word == "yadi":
+        give TOK_IF
+    agar word == "warna_agar" or word == "ya_fir":
+        give TOK_ELIF
+    agar word == "warna" or word == "nahin_to":
+        give TOK_ELSE
+    agar word == "chalao":
+        give TOK_LOOP
+    agar word == "ghumaao" or word == "baar":
+        give TOK_REPEAT
+    agar word == "jabtak":
+        give TOK_WHILE
+    agar word == "har":
+        give TOK_FOR
+    agar word == "ruk" or word == "roko":
+        give TOK_STOP
+    agar word == "aage" or word == "chhodo":
+        give TOK_SKIP
+    agar word == "dikhao" or word == "bolo" or word == "likho":
+        give TOK_PRINT
+    agar word == "pucho" or word == "lo":
+        give TOK_ASK
+    agar word == "aur":
+        give TOK_AND
+    agar word == "ya":
+        give TOK_OR
+    agar word == "nahi":
+        give TOK_NOT
+    agar word == "sahi":
+        give TOK_TRUE
+    agar word == "galat":
+        give TOK_FALSE
+    agar word == "koshish":
+        give TOK_TRY
+    agar word == "pakdo":
+        give TOK_CATCH
+    agar word == "shamil":
+        give TOK_IMPORT
+    agar word == "bahar":
+        give TOK_EXTERN
+    agar word == "dhancha":
+        give TOK_STRUCT
+    agar word == "soochi":
+        give TOK_ENUM
+    agar word == "milao":
+        give TOK_MATCH
+    agar word == "stithi":
+        give TOK_CASE
+    agar word == "baki":
+        give TOK_DEFAULT
+    agar word == "lakshan":
+        give TOK_TRAIT
+    agar word == "karyaanvayan":
+        give TOK_IMPL
+    agar word == "saupo":
+        give TOK_YIELD
+    agar word == "eksaath":
+        give TOK_ASYNC
+    agar word == "intezaar":
+        give TOK_AWAIT
+    agar word == "alag":
+        give TOK_NOALIAS
+    agar word == "saath":
+        give TOK_WITH
+    agar word == "baad_me" or word == "taal":
+        give TOK_DEFER
+    agar word == "badlo":
+        give TOK_MUT
+    agar word == "nirman_samay" or word == "koshish_karo":
+        give TOK_COMPTIME
+
+    give TOK_IDENT
+
+fn token_type_name(tt: int): str:
+    agar tt == TOK_EOF:
+        give "EOF"
+    agar tt == TOK_IDENT:
+        give "IDENT"
+    agar tt == TOK_NUMBER:
+        give "NUMBER"
+    agar tt == TOK_FLOAT:
+        give "FLOAT"
+    agar tt == TOK_STRING:
+        give "STRING"
+    agar tt == TOK_MK:
+        give "MK"
+    agar tt == TOK_GIVE:
+        give "GIVE"
+    agar tt == TOK_IF:
+        give "IF"
+    agar tt == TOK_ELIF:
+        give "ELIF"
+    agar tt == TOK_ELSE:
+        give "ELSE"
+    agar tt == TOK_WHILE:
+        give "WHILE"
+    agar tt == TOK_FOR:
+        give "FOR"
+    agar tt == TOK_STOP:
+        give "STOP"
+    agar tt == TOK_SKIP:
+        give "SKIP"
+    agar tt == TOK_PRINT:
+        give "PRINT"
+    agar tt == TOK_STRUCT:
+        give "STRUCT"
+    agar tt == TOK_ENUM:
+        give "ENUM"
+    agar tt == TOK_TRAIT:
+        give "TRAIT"
+    agar tt == TOK_IMPL:
+        give "IMPL"
+    agar tt == TOK_MATCH:
+        give "MATCH"
+    agar tt == TOK_CASE:
+        give "CASE"
+    agar tt == TOK_YIELD:
+        give "YIELD"
+    agar tt == TOK_ASYNC:
+        give "ASYNC"
+    agar tt == TOK_AWAIT:
+        give "AWAIT"
+    agar tt == TOK_DEFER:
+        give "DEFER"
+    agar tt == TOK_COMPTIME:
+        give "COMPTIME"
+    give "TOKEN"

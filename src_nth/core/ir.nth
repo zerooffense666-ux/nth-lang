@@ -1,0 +1,226 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: INTERMEDIATE REPRESENTATION (src_nth/core/ir.nth)
+// Target-Independent 3-Address Code (3AC) Opcodes, SSA Containers & Verifier
+// =============================================================================
+
+// 75 Target-Independent 3AC Opcodes
+IR_NOP = 0
+IR_LABEL = 1
+IR_COMMENT = 2
+IR_CONST_INT = 3
+IR_CONST_FLOAT = 4
+IR_CONST_STR = 5
+IR_MOV = 6
+IR_LOAD_VAR = 7
+IR_STORE_VAR = 8
+IR_ADDR_OF = 9
+IR_LOAD_MEM8 = 10
+IR_LOAD_MEM16 = 11
+IR_LOAD_MEM32 = 12
+IR_LOAD_MEM64 = 13
+IR_STORE_MEM8 = 14
+IR_STORE_MEM16 = 15
+IR_STORE_MEM32 = 16
+IR_STORE_MEM64 = 17
+IR_ADD = 18
+IR_SUB = 19
+IR_MUL = 20
+IR_DIV = 21
+IR_MOD = 22
+IR_NEG = 23
+IR_AND = 24
+IR_OR = 25
+IR_XOR = 26
+IR_SHL = 27
+IR_SHR = 28
+IR_URSHIFT = 29
+IR_NOT = 30
+IR_CMP_EQ = 31
+IR_CMP_NE = 32
+IR_CMP_LT = 33
+IR_CMP_LE = 34
+IR_CMP_GT = 35
+IR_CMP_GE = 36
+IR_JUMP = 37
+IR_JUMP_IF = 38
+IR_JUMP_IF_NOT = 39
+IR_CALL = 40
+IR_CALL_PTR = 41
+IR_RET = 42
+IR_FUNC_BEGIN = 43
+IR_FUNC_END = 44
+IR_SYSCALL = 45
+IR_OS_ALLOC = 46
+IR_OS_FREE = 47
+IR_PANIC = 48
+IR_SIMD_ADD = 49
+IR_SIMD_MUL = 50
+IR_SIMD_DOT = 51
+IR_AES_BLOCK = 52
+IR_GUI_ALLOC = 53
+IR_GUI_PIXEL = 54
+IR_GUI_RECT = 55
+IR_NET_SOCKET = 56
+IR_NET_SENDTO = 57
+IR_EPOLL_CREATE = 58
+IR_FILE_WRITE = 59
+IR_FILE_READ = 60
+IR_FILE_EXISTS = 61
+IR_FILE_SIZE = 62
+IR_FILE_REMOVE = 63
+IR_TIME_NOW = 64
+IR_TIME_SLEEP_MS = 65
+IR_NET_LISTEN = 66
+IR_NET_ACCEPT = 67
+IR_NET_SEND = 68
+IR_NET_RECV = 69
+IR_NET_CLOSE = 70
+IR_EPOLL_CTL = 71
+IR_EPOLL_WAIT = 72
+IR_NET_UDP_SOCKET = 73
+IR_NET_UDP_BIND = 74
+IR_NET_UDP_SEND = 75
+IR_NET_UDP_RECV = 76
+IR_RAW_ALLOC = 77
+IR_RAW_FREE = 78
+IR_ARENA_CREATE = 79
+IR_ARENA_ALLOC = 80
+IR_ARENA_RESET = 81
+IR_ARENA_DESTROY = 82
+IR_YIELD = 83
+IR_AWAIT = 84
+IR_TASK_SPAWN = 85
+IR_VEC_LOAD256 = 86
+IR_VEC_STORE256 = 87
+IR_VEC_ADD256 = 88
+IR_VEC_SUB256 = 89
+IR_VEC_MUL256 = 90
+IR_VEC_FMA256 = 91
+
+struct NthIRInst:
+    op: int
+    dest: int
+    src1: int
+    src2: int
+    args: array
+    imm: int
+    label: str
+    comment: str
+    param_names: array
+    line: int
+
+fn ir_inst_new(op: int, dest: int, src1: int, src2: int, imm: int, label: str, comment: str, line: int): NthIRInst:
+    give NthIRInst(op, dest, src1, src2, [], imm, label, comment, [], line)
+
+struct NthIRProgram:
+    insts: array
+    count: int
+    next_vreg: int
+    next_label_id: int
+    global_names: array
+
+fn ir_new_program(): NthIRProgram:
+    give NthIRProgram([], 0, 0, 0, [])
+
+fn ir_alloc_vreg(prog: NthIRProgram): int:
+    vr = prog.next_vreg
+    prog.next_vreg = prog.next_vreg + 1
+    give vr
+
+fn ir_new_label(prog: NthIRProgram, prefix: str): str:
+    lbl = ".L_" + prefix + "_" + str(prog.next_label_id)
+    prog.next_label_id = prog.next_label_id + 1
+    give lbl
+
+fn ir_emit(prog: NthIRProgram, op: int, dest: int, src1: int, src2: int, imm: int, label: str, comment: str, line: int): int:
+    inst = ir_inst_new(op, dest, src1, src2, imm, label, comment, line)
+    idx = prog.count
+    prog.insts.append(inst)
+    prog.count = prog.count + 1
+    give idx
+
+fn ir_emit_op(prog: NthIRProgram, op: int, dest: int, src1: int, src2: int, line: int): int:
+    give ir_emit(prog, op, dest, src1, src2, 0, "", "", line)
+
+fn ir_emit_imm(prog: NthIRProgram, op: int, dest: int, imm: int, line: int): int:
+    give ir_emit(prog, op, dest, -1, -1, imm, "", "", line)
+
+fn ir_emit_jump(prog: NthIRProgram, op: int, cond_v: int, label: str, line: int): int:
+    give ir_emit(prog, op, -1, cond_v, -1, 0, label, "", line)
+
+fn ir_emit_label(prog: NthIRProgram, label: str, line: int): int:
+    give ir_emit(prog, IR_LABEL, -1, -1, -1, 0, label, "", line)
+
+fn ir_op_name(op: int): str:
+    agar op == IR_NOP:
+        give "NOP"
+    agar op == IR_LABEL:
+        give "LABEL"
+    agar op == IR_CONST_INT:
+        give "CONST_INT"
+    agar op == IR_CONST_STR:
+        give "CONST_STR"
+    agar op == IR_MOV:
+        give "MOV"
+    agar op == IR_LOAD_VAR:
+        give "LOAD_VAR"
+    agar op == IR_STORE_VAR:
+        give "STORE_VAR"
+    agar op == IR_ADD:
+        give "ADD"
+    agar op == IR_SUB:
+        give "SUB"
+    agar op == IR_MUL:
+        give "MUL"
+    agar op == IR_DIV:
+        give "DIV"
+    agar op == IR_MOD:
+        give "MOD"
+    agar op == IR_JUMP:
+        give "JUMP"
+    agar op == IR_JUMP_IF:
+        give "JUMP_IF"
+    agar op == IR_JUMP_IF_NOT:
+        give "JUMP_IF_NOT"
+    agar op == IR_CALL:
+        give "CALL"
+    agar op == IR_RET:
+        give "RET"
+    agar op == IR_FUNC_BEGIN:
+        give "FUNC_BEGIN"
+    agar op == IR_FUNC_END:
+        give "FUNC_END"
+    agar op == IR_SYSCALL:
+        give "SYSCALL"
+    give "OP"
+
+fn ir_dump(prog: NthIRProgram):
+    dikhao("=== NTH-IR DISASSEMBLY (", prog.count, " instructions) ===")
+    i = 0
+    jabtak i < prog.count:
+        inst = prog.insts[i]
+        agar inst.op == IR_LABEL:
+            dikhao(inst.label, ":")
+        elif inst.op == IR_FUNC_BEGIN:
+            dikhao("func ", inst.label, ":")
+        elif inst.op == IR_FUNC_END:
+            dikhao("endfunc")
+        warna:
+            op_str = ir_op_name(inst.op)
+            agar inst.dest >= 0:
+                dikhao("  %v", inst.dest, " = ", op_str, " %v", inst.src1, ", %v", inst.src2)
+            warna:
+                dikhao("  ", op_str, " ", inst.label)
+        i = i + 1
+
+fn ir_verify(prog: NthIRProgram): int:
+    err_count = 0
+    i = 0
+    jabtak i < prog.count:
+        inst = prog.insts[i]
+        // Statically check division by constant zero
+        agar inst.op == IR_DIV or inst.op == IR_MOD:
+            agar inst.src2 >= 0 and inst.imm == 0:
+                err_count = err_count + 1
+        i = i + 1
+    give err_count

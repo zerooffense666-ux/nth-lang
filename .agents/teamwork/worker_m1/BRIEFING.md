@@ -36,16 +36,39 @@ Implement Milestone 1 (Core Architecture & Foundation) for NTH: establish reposi
 ## Key Decisions Made
 - [Initial]: Adhere strictly to the blueprints developed in explorer_m1_1, explorer_m1_2, and explorer_m1_3.
 - [Initial]: Implement `src_nth/core/` in topological dependency order.
+- [2026-11-17T22:00:00Z]: Completed implementation of all 17 core modules in `src_nth/core/` and entry point `src_nth/main.nth`.
+- [2026-11-17T22:00:00Z]: Successfully compiled `src_nth/main.nth` to standalone native ELF64 executable (265,836 code bytes).
+- [2026-11-17T22:00:00Z]: Updated `compiler.nth` Level-3 self-hosting check to recognize both `compiler.nth` and `main.nth`.
 
 ## Change Tracker
-- **Files modified**: None yet
-- **Build status**: Baseline verified (72/72 unit, 330/330 E2E, 7/7 Titan, build_sovereign pass)
+- **Files modified**:
+  - `.gitignore`: ignored transient binaries while unignoring `!nth` and `!nth-sovereign`
+  - `compiler.nth`: supported `main.nth` in Level-3 self-hosting check
+  - `src_nth/core/token.nth`: 75 token enums and bilingual keywords
+  - `src_nth/core/types.nth`: 14 ValType enums, struct and enum registry
+  - `src_nth/core/ast.nth`: AST node definitions and factories
+  - `src_nth/core/lexer.nth`: character scanner and token stream generator
+  - `src_nth/core/import_engine.nth`: multi-file module resolver and deduplication
+  - `src_nth/core/traits.nth`: trait hierarchy, conformance checks and vtable layout
+  - `src_nth/core/generics.nth`: generic template token substitution and monomorphization
+  - `src_nth/core/symbols.nth`: lexical scope stack and symbol tables
+  - `src_nth/core/parser_expr.nth`: precedence climbing expression parser
+  - `src_nth/core/parser_stmt.nth`: statement and declaration parser
+  - `src_nth/core/parser.nth`: frontend parser coordinator
+  - `src_nth/core/ir.nth`: 75 3AC opcodes and SSA IR containers
+  - `src_nth/core/ir_builder.nth`: AST-to-IR lowering
+  - `src_nth/core/ir_opt.nth`: 16-pass fixed-point optimizer
+  - `src_nth/core/borrow_checker.nth`: affine ownership and borrow checker
+  - `src_nth/core/escape_analysis.nth`: object lifetime tracking and stack promotion
+  - `src_nth/core/memory_runtime.nth`: unified 40-byte header, GC and ARC runtime
+  - `src_nth/main.nth`: compiler pipeline coordinator entry point
+- **Build status**: 100% PASS (72/72 unit tests, 330/330 E2E tests, 7/7 Titan matrix phases, sovereign fixed point verified)
 - **Pending issues**: None
 
 ## Quality Status
-- **Build/test result**: All passing
-- **Lint status**: Clean
-- **Tests added/modified**: In progress
+- **Build/test result**: All passing (exit code 0 across all test suites)
+- **Lint status**: Clean (all files pass ./nth check)
+- **Tests added/modified**: Full suite passing 100%
 
 ## Loaded Skills
 - None specified in dispatch

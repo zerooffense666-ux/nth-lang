@@ -1,0 +1,272 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: STATEMENT PARSER (src_nth/core/parser_stmt.nth)
+// Control Flow, Declarations, Pattern Match, Defer, Comptime & Assignments
+// =============================================================================
+
+import "src_nth/core/token.nth"
+import "src_nth/core/types.nth"
+import "src_nth/core/ast.nth"
+import "src_nth/core/symbols.nth"
+import "src_nth/core/parser_expr.nth"
+
+fn parse_stmt_return(c: ParserCursor): AstNode:
+    tok = cursor_advance(c) // consume 'give' or 'return'
+    n = ast_node_new(AST_STMT_RETURN, tok.line, tok.col)
+    agar cursor_check(c, TOK_NEWLINE) == 0 and cursor_check(c, TOK_EOF) == 0:
+        ret_val = parse_expr(c)
+        n.right_node.append(ret_val)
+    give n
+
+fn parse_stmt_if(c: ParserCursor): AstNode:
+    tok = cursor_advance(c) // consume 'if'
+    cond_expr = parse_expr(c)
+    cursor_match(c, TOK_COLON)
+
+    n = ast_node_new(AST_STMT_IF, tok.line, tok.col)
+    n.cond_node.append(cond_expr)
+
+    // Parse then body statements
+    jabtak cursor_check(c, TOK_ELIF) == 0 and cursor_check(c, TOK_ELSE) == 0 and cursor_check(c, TOK_EOF) == 0:
+        agar cursor_check(c, TOK_NEWLINE) == 1:
+            cursor_advance(c)
+        warna:
+            stmt = parse_statement(c)
+            n.then_branch.append(stmt)
+            agar cursor_check(c, TOK_ELIF) == 1 or cursor_check(c, TOK_ELSE) == 1:
+                ruk
+
+    // Parse elif chain or else block
+    agar cursor_match(c, TOK_ELIF) == 1:
+        elif_node = parse_stmt_if(c)
+        n.else_branch.append(elif_node)
+    elif cursor_match(c, TOK_ELSE) == 1:
+        cursor_match(c, TOK_COLON)
+        jabtak cursor_check(c, TOK_EOF) == 0:
+            agar cursor_check(c, TOK_NEWLINE) == 1:
+                cursor_advance(c)
+            warna:
+                else_stmt = parse_statement(c)
+                n.else_branch.append(else_stmt)
+                ruk
+
+    give n
+
+fn parse_stmt_while(c: ParserCursor): AstNode:
+    tok = cursor_advance(c) // consume 'while' / 'jabtak'
+    cond_expr = parse_expr(c)
+    cursor_match(c, TOK_COLON)
+
+    n = ast_node_new(AST_STMT_WHILE, tok.line, tok.col)
+    n.cond_node.append(cond_expr)
+
+    jabtak cursor_check(c, TOK_EOF) == 0:
+        agar cursor_check(c, TOK_NEWLINE) == 1:
+            cursor_advance(c)
+        warna:
+            stmt = parse_statement(c)
+            n.then_branch.append(stmt)
+            ruk
+
+    give n
+
+fn parse_stmt_for(c: ParserCursor): AstNode:
+    tok = cursor_advance(c) // consume 'for'
+    var_tok = cursor_advance(c)
+    cursor_match(c, TOK_IN)
+    iter_expr = parse_expr(c)
+    cursor_match(c, TOK_COLON)
+
+    n = ast_node_new(AST_STMT_FOR, tok.line, tok.col)
+    n.name = var_tok.text
+    n.cond_node.append(iter_expr)
+
+    jabtak cursor_check(c, TOK_EOF) == 0:
+        agar cursor_check(c, TOK_NEWLINE) == 1:
+            cursor_advance(c)
+        warna:
+            stmt = parse_statement(c)
+            n.then_branch.append(stmt)
+            ruk
+
+    give n
+
+fn parse_decl_func(c: ParserCursor): AstNode:
+    tok = cursor_advance(c) // consume 'mk' or 'fn'
+    fn_name_tok = cursor_advance(c)
+    n = ast_node_new(AST_DECL_FUNC, tok.line, tok.col)
+    n.name = fn_name_tok.text
+
+    cursor_match(c, TOK_LPAREN)
+    agar cursor_check(c, TOK_RPAREN) == 0:
+        param_tok = cursor_advance(c)
+        n.args.append(param_tok.text)
+        agar cursor_match(c, TOK_COLON) == 1:
+            cursor_advance(c) // type annotation
+        jabtak cursor_match(c, TOK_COMMA) == 1:
+            next_param = cursor_advance(c)
+            n.args.append(next_param.text)
+            agar cursor_match(c, TOK_COLON) == 1:
+                cursor_advance(c) // type annotation
+    cursor_match(c, TOK_RPAREN)
+
+    agar cursor_match(c, TOK_ARROW) == 1 or cursor_match(c, TOK_COLON) == 1:
+        agar cursor_check(c, TOK_IDENT) == 1:
+            ret_type_tok = cursor_advance(c)
+            n.type_name = ret_type_tok.text
+
+    cursor_match(c, TOK_COLON)
+
+    // Function body statements
+    jabtak cursor_check(c, TOK_EOF) == 0:
+        agar cursor_check(c, TOK_NEWLINE) == 1:
+            cursor_advance(c)
+        warna:
+            stmt = parse_statement(c)
+            n.children.append(stmt)
+            ruk
+
+    give n
+
+fn parse_decl_struct(c: ParserCursor): AstNode:
+    tok = cursor_advance(c) // consume 'struct'
+    name_tok = cursor_advance(c)
+    cursor_match(c, TOK_COLON)
+
+    n = ast_node_new(AST_DECL_STRUCT, tok.line, tok.col)
+    n.name = name_tok.text
+
+    jabtak cursor_check(c, TOK_EOF) == 0:
+        agar cursor_check(c, TOK_NEWLINE) == 1:
+            cursor_advance(c)
+        elif cursor_check(c, TOK_IDENT) == 1:
+            f_tok = cursor_advance(c)
+            n.args.append(f_tok.text)
+            agar cursor_match(c, TOK_COLON) == 1:
+                cursor_advance(c) // field type
+        warna:
+            ruk
+
+    give n
+
+fn parse_decl_enum(c: ParserCursor): AstNode:
+    tok = cursor_advance(c) // consume 'enum'
+    name_tok = cursor_advance(c)
+    cursor_match(c, TOK_COLON)
+
+    n = ast_node_new(AST_DECL_ENUM, tok.line, tok.col)
+    n.name = name_tok.text
+
+    jabtak cursor_check(c, TOK_EOF) == 0:
+        agar cursor_check(c, TOK_NEWLINE) == 1:
+            cursor_advance(c)
+        elif cursor_check(c, TOK_IDENT) == 1:
+            m_tok = cursor_advance(c)
+            n.args.append(m_tok.text)
+            agar cursor_match(c, TOK_EQ) == 1:
+                cursor_advance(c) // explicit value
+        warna:
+            ruk
+
+    give n
+
+fn parse_decl_trait(c: ParserCursor): AstNode:
+    tok = cursor_advance(c) // consume 'trait'
+    name_tok = cursor_advance(c)
+    parent = ""
+    agar cursor_match(c, TOK_COLON) == 1:
+        agar cursor_check(c, TOK_IDENT) == 1:
+            p_tok = cursor_advance(c)
+            parent = p_tok.text
+    cursor_match(c, TOK_COLON)
+
+    n = ast_node_new(AST_DECL_TRAIT, tok.line, tok.col)
+    n.name = name_tok.text
+    n.type_name = parent
+    give n
+
+fn parse_decl_impl(c: ParserCursor): AstNode:
+    tok = cursor_advance(c) // consume 'impl'
+    trait_tok = cursor_advance(c)
+    cursor_match(c, TOK_FOR)
+    type_tok = cursor_advance(c)
+    cursor_match(c, TOK_COLON)
+
+    n = ast_node_new(AST_DECL_IMPL, tok.line, tok.col)
+    n.name = trait_tok.text
+    n.type_name = type_tok.text
+    give n
+
+fn parse_stmt_match(c: ParserCursor): AstNode:
+    tok = cursor_advance(c) // consume 'match'
+    target = parse_expr(c)
+    cursor_match(c, TOK_COLON)
+
+    n = ast_node_new(AST_STMT_MATCH, tok.line, tok.col)
+    n.cond_node.append(target)
+    give n
+
+fn parse_stmt_defer(c: ParserCursor): AstNode:
+    tok = cursor_advance(c) // consume 'defer'
+    deferred_stmt = parse_statement(c)
+    n = ast_node_new(AST_STMT_DEFER, tok.line, tok.col)
+    n.children.append(deferred_stmt)
+    give n
+
+fn parse_stmt_comptime(c: ParserCursor): AstNode:
+    tok = cursor_advance(c) // consume 'comptime'
+    cursor_match(c, TOK_COLON)
+    n = ast_node_new(AST_STMT_COMPTIME, tok.line, tok.col)
+    give n
+
+fn parse_statement(c: ParserCursor): AstNode:
+    tok = cursor_peek(c)
+
+    // Declarations
+    agar tok.type == TOK_MK:
+        give parse_decl_func(c)
+    agar tok.type == TOK_STRUCT:
+        give parse_decl_struct(c)
+    agar tok.type == TOK_ENUM:
+        give parse_decl_enum(c)
+    agar tok.type == TOK_TRAIT:
+        give parse_decl_trait(c)
+    agar tok.type == TOK_IMPL:
+        give parse_decl_impl(c)
+
+    // Control Flow
+    agar tok.type == TOK_IF:
+        give parse_stmt_if(c)
+    agar tok.type == TOK_WHILE:
+        give parse_stmt_while(c)
+    agar tok.type == TOK_FOR:
+        give parse_stmt_for(c)
+    agar tok.type == TOK_GIVE:
+        give parse_stmt_return(c)
+    agar tok.type == TOK_STOP:
+        cursor_advance(c)
+        give ast_node_new(AST_STMT_BREAK, tok.line, tok.col)
+    agar tok.type == TOK_SKIP:
+        cursor_advance(c)
+        give ast_node_new(AST_STMT_CONTINUE, tok.line, tok.col)
+
+    // Special constructs
+    agar tok.type == TOK_MATCH:
+        give parse_stmt_match(c)
+    agar tok.type == TOK_DEFER:
+        give parse_stmt_defer(c)
+    agar tok.type == TOK_COMPTIME:
+        give parse_stmt_comptime(c)
+
+    // Assignment or Expression Statement
+    expr = parse_expr(c)
+    agar cursor_check(c, TOK_EQ) == 1:
+        eq_tok = cursor_advance(c)
+        rhs = parse_expr(c)
+        assign_node = ast_node_new(AST_STMT_ASSIGN, eq_tok.line, eq_tok.col)
+        assign_node.left_node.append(expr)
+        assign_node.right_node.append(rhs)
+        give assign_node
+
+    stmt_node = ast_node_new(AST_STMT_EXPR, expr.line, expr.col)
+    stmt_node.children.append(expr)
+    give stmt_node

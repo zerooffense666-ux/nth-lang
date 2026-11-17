@@ -1,0 +1,110 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: GENERICS ENGINE (src_nth/core/generics.nth)
+// Generic Templates, Token Replacement & Monomorphization Engine
+// =============================================================================
+
+import "src_nth/core/token.nth"
+import "src_nth/core/types.nth"
+
+struct GenericStructDef:
+    name: str
+    type_params: array
+    tok_start: int
+    tok_end: int
+
+fn generic_struct_def_new(name: str, type_params: array, tok_start: int, tok_end: int): GenericStructDef:
+    give GenericStructDef(name, type_params, tok_start, tok_end)
+
+struct GenericFuncDef:
+    name: str
+    type_params: array
+    tok_start: int
+    tok_end: int
+
+fn generic_func_def_new(name: str, type_params: array, tok_start: int, tok_end: int): GenericFuncDef:
+    give GenericFuncDef(name, type_params, tok_start, tok_end)
+
+struct GenericsRegistry:
+    structs: array
+    funcs: array
+    specializations: array
+
+fn generics_registry_new(): GenericsRegistry:
+    give GenericsRegistry([], [], [])
+
+fn generics_add_struct(reg: GenericsRegistry, gst: GenericStructDef):
+    reg.structs.append(gst)
+
+fn generics_find_struct(reg: GenericsRegistry, name: str): GenericStructDef:
+    count = len(reg.structs)
+    i = 0
+    jabtak i < count:
+        s = reg.structs[i]
+        agar s.name == name:
+            give s
+        i = i + 1
+    give GenericStructDef("", [], 0, 0)
+
+fn generics_add_func(reg: GenericsRegistry, gfn: GenericFuncDef):
+    reg.funcs.append(gfn)
+
+fn generics_find_func(reg: GenericsRegistry, name: str): GenericFuncDef:
+    count = len(reg.funcs)
+    i = 0
+    jabtak i < count:
+        f = reg.funcs[i]
+        agar f.name == name:
+            give f
+        i = i + 1
+    give GenericFuncDef("", [], 0, 0)
+
+fn generics_mangled_name(base: str, type_args: array): str:
+    mangled_str = base
+    arg_count = len(type_args)
+    i = 0
+    jabtak i < arg_count:
+        arg = type_args[i]
+        agar i == 0:
+            mangled_str = mangled_str + "__" + arg
+        warna:
+            mangled_str = mangled_str + "_" + arg
+        i = i + 1
+    give mangled_str
+
+fn generics_is_specialized(reg: GenericsRegistry, mangled_name: str): int:
+    count = len(reg.specializations)
+    i = 0
+    jabtak i < count:
+        agar reg.specializations[i] == mangled_name:
+            give 1
+        i = i + 1
+    give 0
+
+fn generics_register_specialization(reg: GenericsRegistry, mangled_name: str):
+    reg.specializations.append(mangled_name)
+
+fn generics_substitute_tokens(tokens: array, tok_start: int, tok_end: int, type_params: array, type_args: array): array:
+    subst_tokens = []
+    param_count = len(type_params)
+    i = tok_start
+    jabtak i < tok_end:
+        tok = tokens[i]
+        agar tok.type == TOK_IDENT:
+            matched = 0
+            p_idx = 0
+            jabtak p_idx < param_count:
+                agar tok.text == type_params[p_idx]:
+                    concrete_type = type_args[p_idx]
+                    new_tok = token_new(TOK_IDENT, concrete_type, tok.line, tok.col)
+                    subst_tokens.append(new_tok)
+                    matched = 1
+                    ruk
+                p_idx = p_idx + 1
+
+            agar matched == 0:
+                subst_tokens.append(tok)
+        warna:
+            subst_tokens.append(tok)
+        i = i + 1
+
+    give subst_tokens

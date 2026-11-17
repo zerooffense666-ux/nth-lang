@@ -1,0 +1,202 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: BORROW CHECKER (src_nth/core/borrow_checker.nth)
+// Compile-Time Affine Ownership, Aliasing XOR Mutability & Lifetime Validator
+// =============================================================================
+
+// Resource Lifecycle States
+BC_RES_UNTRACKED = 0
+BC_RES_OWNED = 1
+BC_RES_MOVED = 2
+BC_RES_BORROWED_SHARED = 3
+BC_RES_BORROWED_MUT = 4
+BC_RES_FREED = 5
+
+struct BCResource:
+    name: str
+    state: int
+    shared_readers: int
+    line_declared: int
+    line_freed: int
+    line_moved: int
+
+fn bc_resource_new(name: str, line: int): BCResource:
+    give BCResource(name, BC_RES_OWNED, 0, line, 0, 0)
+
+struct BCBorrowRef:
+    ref_name: str
+    target_name: str
+    is_mut: int
+    line_borrowed: int
+
+fn bc_borrow_ref_new(ref_name: str, target_name: str, is_mut: int, line: int): BCBorrowRef:
+    give BCBorrowRef(ref_name, target_name, is_mut, line)
+
+struct BorrowChecker:
+    resources: array
+    refs: array
+    errors: array
+    last_error: str
+
+fn bc_init(): BorrowChecker:
+    give BorrowChecker([], [], [], "")
+
+fn bc_register_resource(bc: BorrowChecker, name: str, line: int): int:
+    res = bc_resource_new(name, line)
+    bc.resources.append(res)
+    give len(bc.resources)
+
+fn bc_find_resource(bc: BorrowChecker, name: str): BCResource:
+    count = len(bc.resources)
+    i = 0
+    jabtak i < count:
+        r = bc.resources[i]
+        agar r.name == name:
+            give r
+        i = i + 1
+    give BCResource("", BC_RES_UNTRACKED, 0, 0, 0, 0)
+
+fn bc_move_resource(bc: BorrowChecker, src_name: str, dst_name: str, line: int): int:
+    r = bc_find_resource(bc, src_name)
+    agar r.state == BC_RES_UNTRACKED:
+        bc.last_error = "[BorrowChecker Error] Resource not found: " + src_name
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar r.state == BC_RES_FREED:
+        bc.last_error = "[BorrowChecker Error] Use-after-free: Cannot move freed resource '" + src_name + "'!"
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar r.state == BC_RES_MOVED:
+        bc.last_error = "[BorrowChecker Error] Use-after-move: Cannot move already moved value '" + src_name + "'!"
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar r.state == BC_RES_BORROWED_MUT or r.shared_readers > 0:
+        bc.last_error = "[BorrowChecker Error] Cannot move resource '" + src_name + "' while active borrow exists!"
+        bc.errors.append(bc.last_error)
+        give -1
+
+    r.state = BC_RES_MOVED
+    r.line_moved = line
+    bc_register_resource(bc, dst_name, line)
+    give 0
+
+fn bc_borrow_shared(bc: BorrowChecker, name: str, ref_name: str, line: int): int:
+    r = bc_find_resource(bc, name)
+    agar r.state == BC_RES_UNTRACKED:
+        bc.last_error = "[BorrowChecker Error] Resource not found: " + name
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar r.state == BC_RES_FREED:
+        bc.last_error = "[BorrowChecker Error] Cannot borrow freed resource '" + name + "' (Use-After-Free prevented)!"
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar r.state == BC_RES_MOVED:
+        bc.last_error = "[BorrowChecker Error] Cannot borrow moved value '" + name + "'!"
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar r.state == BC_RES_BORROWED_MUT:
+        bc.last_error = "[BorrowChecker Error] Cannot borrow '" + name + "' as shared while mutable borrow is active!"
+        bc.errors.append(bc.last_error)
+        give -1
+
+    r.state = BC_RES_BORROWED_SHARED
+    r.shared_readers = r.shared_readers + 1
+    ref_entry = bc_borrow_ref_new(ref_name, name, 0, line)
+    bc.refs.append(ref_entry)
+    give 0
+
+fn bc_borrow_mut(bc: BorrowChecker, name: str, ref_name: str, line: int): int:
+    r = bc_find_resource(bc, name)
+    agar r.state == BC_RES_UNTRACKED:
+        bc.last_error = "[BorrowChecker Error] Resource not found: " + name
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar r.state == BC_RES_FREED:
+        bc.last_error = "[BorrowChecker Error] Cannot borrow freed resource '" + name + "' (Use-After-Free prevented)!"
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar r.state == BC_RES_MOVED:
+        bc.last_error = "[BorrowChecker Error] Cannot borrow moved value '" + name + "'!"
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar r.state == BC_RES_BORROWED_MUT:
+        bc.last_error = "[BorrowChecker Error] Cannot borrow '" + name + "' as mutable more than once (Aliasing XOR Mutability violated)!"
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar r.shared_readers > 0:
+        bc.last_error = "[BorrowChecker Error] Cannot borrow '" + name + "' as mutable while shared borrows exist (Aliasing XOR Mutability violated)!"
+        bc.errors.append(bc.last_error)
+        give -1
+
+    r.state = BC_RES_BORROWED_MUT
+    ref_entry = bc_borrow_ref_new(ref_name, name, 1, line)
+    bc.refs.append(ref_entry)
+    give 0
+
+fn bc_release_borrow(bc: BorrowChecker, ref_name: str): int:
+    count = len(bc.refs)
+    i = 0
+    jabtak i < count:
+        ref_e = bc.refs[i]
+        agar ref_e.ref_name == ref_name:
+            r = bc_find_resource(bc, ref_e.target_name)
+            agar r.state == BC_RES_BORROWED_MUT:
+                r.state = BC_RES_OWNED
+            elif r.shared_readers > 0:
+                r.shared_readers = r.shared_readers - 1
+                agar r.shared_readers == 0:
+                    r.state = BC_RES_OWNED
+            give 0
+        i = i + 1
+    give -1
+
+fn bc_free_resource(bc: BorrowChecker, name: str, line: int): int:
+    r = bc_find_resource(bc, name)
+    agar r.state == BC_RES_UNTRACKED:
+        bc.last_error = "[BorrowChecker Error] Resource not found: " + name
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar r.state == BC_RES_FREED:
+        bc.last_error = "[BorrowChecker Error] Double-free prevented! Resource '" + name + "' was already freed!"
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar r.state == BC_RES_MOVED:
+        bc.last_error = "[BorrowChecker Error] Cannot free moved resource '" + name + "'!"
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar r.state == BC_RES_BORROWED_MUT or r.shared_readers > 0:
+        bc.last_error = "[BorrowChecker Error] Cannot free resource '" + name + "' while active borrow exists!"
+        bc.errors.append(bc.last_error)
+        give -1
+
+    r.state = BC_RES_FREED
+    r.line_freed = line
+    give 0
+
+fn bc_verify_clean(bc: BorrowChecker): int:
+    count = len(bc.resources)
+    i = 0
+    jabtak i < count:
+        r = bc.resources[i]
+        agar r.state == BC_RES_BORROWED_MUT or r.shared_readers > 0:
+            give 0 // Unclean borrow remaining
+        i = i + 1
+    give 1
+
+fn bc_error_count(bc: BorrowChecker): int:
+    give len(bc.errors)
+
+fn bc_get_last_error(bc: BorrowChecker): str:
+    give bc.last_error

@@ -1,0 +1,135 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: SYMBOL TABLE & SCOPING (src_nth/core/symbols.nth)
+// Lexical Scoping, Closure Analysis, Cell Promotion & Call Fixup Engine
+// =============================================================================
+
+import "src_nth/core/types.nth"
+import "src_nth/core/ast.nth"
+
+struct Symbol:
+    name: str
+    offset: int
+    is_global: int
+    data_off: int
+    explicit_global: int
+    is_cell: int
+    type: int
+    struct_type: str
+    elem_type: int
+    elem_struct_type: str
+    is_noalias: int
+    refinement_kind: int
+    refinement_bound: int
+    reg: int
+
+fn symbol_new(name: str, type_val: int, offset: int, is_global: int): Symbol:
+    give Symbol(name, offset, is_global, 0, 0, 0, type_val, "", 0, "", 0, 0, 0, 0)
+
+struct ScopeFrame:
+    symbols: array
+    declared_globals: array
+
+fn scope_frame_new(): ScopeFrame:
+    give ScopeFrame([], [])
+
+struct FunctionDef:
+    name: str
+    entry_offset: int
+    end_offset: int
+    param_count: int
+    param_types: array
+    ret_type: int
+    ret_struct_type: str
+    is_generator: int
+    is_async: int
+    yield_count: int
+    capabilities: int
+
+fn function_def_new(name: str, param_count: int, ret_type: int): FunctionDef:
+    give FunctionDef(name, 0, 0, param_count, [], ret_type, "", 0, 0, 0, 0)
+
+struct CallFixup:
+    patch_pos: int
+    callee_name: str
+
+struct SymbolTable:
+    scope_stack: array
+    scope_depth: int
+    globals: array
+    funcs: array
+    fixups: array
+
+fn symtab_new(): SymbolTable:
+    initial_scope = scope_frame_new()
+    st = SymbolTable([], 0, [], [], [])
+    st.scope_stack.append(initial_scope)
+    give st
+
+fn symtab_push_scope(st: SymbolTable):
+    new_frame = scope_frame_new()
+    st.scope_stack.append(new_frame)
+    st.scope_depth = st.scope_depth + 1
+
+fn symtab_pop_scope(st: SymbolTable):
+    agar st.scope_depth > 0:
+        new_stack = []
+        i = 0
+        jabtak i < st.scope_depth:
+            new_stack.append(st.scope_stack[i])
+            i = i + 1
+        st.scope_stack = new_stack
+        st.scope_depth = st.scope_depth - 1
+
+fn symtab_add_local(st: SymbolTable, sym: Symbol):
+    curr_frame = st.scope_stack[st.scope_depth]
+    curr_frame.symbols.append(sym)
+
+fn symtab_add_global(st: SymbolTable, sym: Symbol):
+    st.globals.append(sym)
+
+fn symtab_find_symbol(st: SymbolTable, name: str): Symbol:
+    // Search from innermost scope outwards
+    d = st.scope_depth
+    jabtak d >= 0:
+        frame = st.scope_stack[d]
+        count = len(frame.symbols)
+        i = 0
+        jabtak i < count:
+            sym = frame.symbols[i]
+            agar sym.name == name:
+                give sym
+            i = i + 1
+        d = d - 1
+
+    // Search global scope
+    g_count = len(st.globals)
+    j = 0
+    jabtak j < g_count:
+        g_sym = st.globals[j]
+        agar g_sym.name == name:
+            give g_sym
+        j = j + 1
+
+    give Symbol("", 0, 0, 0, 0, 0, TYPE_UNKNOWN, "", 0, "", 0, 0, 0, 0)
+
+fn symtab_add_func(st: SymbolTable, fn_def: FunctionDef):
+    st.funcs.append(fn_def)
+
+fn symtab_find_func(st: SymbolTable, name: str): FunctionDef:
+    count = len(st.funcs)
+    i = 0
+    jabtak i < count:
+        f = st.funcs[i]
+        agar f.name == name:
+            give f
+        i = i + 1
+    give FunctionDef("", 0, 0, 0, [], TYPE_UNKNOWN, "", 0, 0, 0, 0)
+
+fn symtab_add_fixup(st: SymbolTable, patch_pos: int, callee: str):
+    fix = CallFixup(patch_pos, callee)
+    st.fixups.append(fix)
+
+fn symtab_promote_cell(st: SymbolTable, name: str):
+    sym = symtab_find_symbol(st, name)
+    agar sym.name != "":
+        sym.is_cell = 1

@@ -1,0 +1,119 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: AST DEFINITIONS (src_nth/core/ast.nth)
+// Abstract Syntax Tree Node Representations, Node Kinds & Factories
+// =============================================================================
+
+import "src_nth/core/token.nth"
+import "src_nth/core/types.nth"
+
+// AST Node Kinds
+AST_PROGRAM = 1
+AST_DECL_FUNC = 2
+AST_DECL_STRUCT = 3
+AST_DECL_ENUM = 4
+AST_DECL_TRAIT = 5
+AST_DECL_IMPL = 6
+
+AST_STMT_ASSIGN = 10
+AST_STMT_UNPACK = 11
+AST_STMT_IF = 12
+AST_STMT_WHILE = 13
+AST_STMT_FOR = 14
+AST_STMT_REPEAT = 15
+AST_STMT_LOOP = 16
+AST_STMT_RETURN = 17
+AST_STMT_BREAK = 18
+AST_STMT_CONTINUE = 19
+AST_STMT_MATCH = 20
+AST_STMT_TRY = 21
+AST_STMT_DEFER = 22
+AST_STMT_COMPTIME = 23
+AST_STMT_REFINE = 24
+AST_STMT_EXPR = 25
+
+AST_EXPR_LIT_INT = 30
+AST_EXPR_LIT_FLOAT = 31
+AST_EXPR_LIT_STR = 32
+AST_EXPR_LIT_BOOL = 33
+AST_EXPR_IDENT = 34
+AST_EXPR_BINARY = 35
+AST_EXPR_UNARY = 36
+AST_EXPR_CALL = 37
+AST_EXPR_METHOD_CALL = 38
+AST_EXPR_MEMBER = 39
+AST_EXPR_INDEX = 40
+AST_EXPR_SLICE = 41
+AST_EXPR_ARRAY = 42
+AST_EXPR_DICT = 43
+AST_EXPR_TUPLE = 44
+AST_EXPR_LAMBDA = 45
+AST_EXPR_YIELD = 46
+AST_EXPR_AWAIT = 47
+
+struct AstNode:
+    kind: int
+    line: int
+    col: int
+    val_int: int
+    val_str: str
+    val_type: int
+    op: int
+    left_node: array
+    right_node: array
+    cond_node: array
+    then_branch: array
+    else_branch: array
+    children: array
+    args: array
+    name: str
+    type_name: str
+
+struct AstProgram:
+    file_path: str
+    decls: array
+    stmts: array
+
+fn ast_node_new(kind: int, line: int, col: int): AstNode:
+    give AstNode(kind, line, col, 0, "", 0, 0, [], [], [], [], [], [], [], "", "")
+
+fn ast_make_lit_int(val: int, line: int, col: int): AstNode:
+    n = ast_node_new(AST_EXPR_LIT_INT, line, col)
+    n.val_int = val
+    n.val_type = TYPE_INT
+    give n
+
+fn ast_make_lit_str(s: str, line: int, col: int): AstNode:
+    n = ast_node_new(AST_EXPR_LIT_STR, line, col)
+    n.val_str = s
+    n.val_type = TYPE_STR
+    give n
+
+fn ast_make_ident(name: str, line: int, col: int): AstNode:
+    n = ast_node_new(AST_EXPR_IDENT, line, col)
+    n.name = name
+    give n
+
+fn ast_make_binary(op: int, left: AstNode, right: AstNode, line: int, col: int): AstNode:
+    n = ast_node_new(AST_EXPR_BINARY, line, col)
+    n.op = op
+    n.left_node.append(left)
+    n.right_node.append(right)
+    give n
+
+fn ast_make_unary(op: int, target: AstNode, line: int, col: int): AstNode:
+    n = ast_node_new(AST_EXPR_UNARY, line, col)
+    n.op = op
+    n.left_node.append(target)
+    give n
+
+fn ast_make_call(callee: str, args: array, line: int, col: int): AstNode:
+    n = ast_node_new(AST_EXPR_CALL, line, col)
+    n.name = callee
+    n.args = args
+    give n
+
+fn ast_make_assign(target: str, expr: AstNode, line: int, col: int): AstNode:
+    n = ast_node_new(AST_STMT_ASSIGN, line, col)
+    n.name = target
+    n.right_node.append(expr)
+    give n

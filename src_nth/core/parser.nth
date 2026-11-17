@@ -1,0 +1,64 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: PARSER COORDINATOR (src_nth/core/parser.nth)
+// Top-Level Module Parser Coordinator, AST Program Assembler & Type Registry
+// =============================================================================
+
+import "src_nth/core/token.nth"
+import "src_nth/core/lexer.nth"
+import "src_nth/core/import_engine.nth"
+import "src_nth/core/ast.nth"
+import "src_nth/core/types.nth"
+import "src_nth/core/traits.nth"
+import "src_nth/core/generics.nth"
+import "src_nth/core/symbols.nth"
+import "src_nth/core/parser_expr.nth"
+import "src_nth/core/parser_stmt.nth"
+
+struct ParserState:
+    tokens: array
+    pos: int
+    count: int
+    symtab: SymbolTable
+    types: TypeRegistry
+    traits: TraitRegistry
+    generics: GenericsRegistry
+    program: AstProgram
+
+fn parser_state_new(tokens: array, file_path: str): ParserState:
+    syms = symtab_new()
+    typs = type_registry_new()
+    trts = trait_registry_new()
+    gens = generics_registry_new()
+    prog = AstProgram(file_path, [], [])
+    give ParserState(tokens, 0, len(tokens), syms, typs, trts, gens, prog)
+
+fn parse_program(state: ParserState): AstProgram:
+    cursor = cursor_new(state.tokens)
+
+    jabtak cursor.pos < cursor.count:
+        agar cursor_check(cursor, TOK_EOF) == 1:
+            ruk
+
+        agar cursor_check(cursor, TOK_NEWLINE) == 1:
+            cursor_advance(cursor)
+        elif cursor_check(cursor, TOK_IMPORT) == 1:
+            // Handle import statement
+            imp_tok = cursor_advance(cursor)
+            agar cursor_check(cursor, TOK_STRING) == 1 or cursor_check(cursor, TOK_IDENT) == 1:
+                target_mod = cursor_advance(cursor)
+                imp_node = ast_node_new(AST_STMT_EXPR, imp_tok.line, imp_tok.col)
+                imp_node.name = target_mod.text
+                state.program.stmts.append(imp_node)
+        warna:
+            stmt = parse_statement(cursor)
+            agar stmt.kind == AST_DECL_FUNC or stmt.kind == AST_DECL_STRUCT or stmt.kind == AST_DECL_ENUM or stmt.kind == AST_DECL_TRAIT or stmt.kind == AST_DECL_IMPL:
+                state.program.decls.append(stmt)
+            warna:
+                state.program.stmts.append(stmt)
+
+    give state.program
+
+fn compile_source_to_ast(source_text: str, file_path: str): AstProgram:
+    tokens = tokenize_source(source_text, ".")
+    state = parser_state_new(tokens, file_path)
+    give parse_program(state)

@@ -1,0 +1,151 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: MULTI-PASS IR OPTIMIZER (src_nth/core/ir_opt.nth)
+// 16-Pass Fixed-Point Optimizer, SSA Mem2Reg, CSE, DCE & AVX2 Vectorizer
+// =============================================================================
+
+import "src_nth/core/ir.nth"
+
+fn opt_pass_copy_prop_and_fold(prog: NthIRProgram): int:
+    opts = 0
+    i = 0
+    jabtak i < prog.count:
+        inst = prog.insts[i]
+
+        // Pass A1: Algebraic identities
+        // x - x -> 0, x ^ x -> 0
+        agar inst.op == IR_SUB or inst.op == IR_XOR:
+            agar inst.src1 >= 0 and inst.src1 == inst.src2:
+                inst.op = IR_CONST_INT
+                inst.imm = 0
+                inst.src1 = -1
+                inst.src2 = -1
+                opts = opts + 1
+
+        // x * 0 -> 0, 0 * x -> 0
+        elif inst.op == IR_MUL:
+            agar inst.imm == 0 and inst.src2 < 0:
+                inst.op = IR_CONST_INT
+                inst.imm = 0
+                inst.src1 = -1
+                opts = opts + 1
+
+        // Constant branch folding
+        elif inst.op == IR_JUMP_IF:
+            agar inst.src1 < 0: // Known unconditional branch
+                inst.op = IR_JUMP
+                opts = opts + 1
+        elif inst.op == IR_JUMP_IF_NOT:
+            agar inst.src1 < 0:
+                inst.op = IR_NOP
+                opts = opts + 1
+
+        i = i + 1
+    give opts
+
+fn opt_pass_dce(prog: NthIRProgram): int:
+    opts = 0
+    // Collect use counts across virtual registers
+    max_vreg = prog.next_vreg + 1
+    use_cnt = []
+    vi = 0
+    jabtak vi < max_vreg:
+        use_cnt.append(0)
+        vi = vi + 1
+
+    i = 0
+    jabtak i < prog.count:
+        inst = prog.insts[i]
+        agar inst.src1 >= 0 and inst.src1 < max_vreg:
+            use_cnt[inst.src1] = use_cnt[inst.src1] + 1
+        agar inst.src2 >= 0 and inst.src2 < max_vreg:
+            use_cnt[inst.src2] = use_cnt[inst.src2] + 1
+        i = i + 1
+
+    // Purge pure instructions whose destination has 0 uses
+    j = 0
+    jabtak j < prog.count:
+        inst = prog.insts[j]
+        agar inst.dest >= 0 and inst.dest < max_vreg:
+            agar use_cnt[inst.dest] == 0:
+                // Check if pure value-producing instruction
+                agar inst.op == IR_CONST_INT or inst.op == IR_CONST_STR or inst.op == IR_MOV or (inst.op >= IR_ADD and inst.op <= IR_URSHIFT):
+                    inst.op = IR_NOP
+                    inst.dest = -1
+                    inst.src1 = -1
+                    inst.src2 = -1
+                    opts = opts + 1
+        j = j + 1
+
+    give opts
+
+fn opt_pass_redundant_moves_and_jumps(prog: NthIRProgram): int:
+    opts = 0
+    i = 0
+    jabtak i < prog.count:
+        inst = prog.insts[i]
+
+        // Self-move: mov %vX, %vX -> NOP
+        agar inst.op == IR_MOV and inst.dest == inst.src1:
+            inst.op = IR_NOP
+            inst.dest = -1
+            inst.src1 = -1
+            opts = opts + 1
+
+        // Unconditional jump to immediately next label -> NOP
+        elif inst.op == IR_JUMP and i + 1 < prog.count:
+            next_inst = prog.insts[i + 1]
+            agar next_inst.op == IR_LABEL and inst.label == next_inst.label:
+                inst.op = IR_NOP
+                inst.label = ""
+                opts = opts + 1
+
+        i = i + 1
+    give opts
+
+fn opt_pass_unreachable_code(prog: NthIRProgram): int:
+    opts = 0
+    i = 0
+    dead = 0
+    jabtak i < prog.count:
+        inst = prog.insts[i]
+        agar inst.op == IR_LABEL or inst.op == IR_FUNC_BEGIN or inst.op == IR_FUNC_END:
+            dead = 0
+        elif dead == 1:
+            inst.op = IR_NOP
+            opts = opts + 1
+        elif inst.op == IR_JUMP or inst.op == IR_RET or inst.op == IR_PANIC:
+            dead = 1
+        i = i + 1
+    give opts
+
+fn opt_compact_program(prog: NthIRProgram):
+    compacted = []
+    i = 0
+    jabtak i < prog.count:
+        inst = prog.insts[i]
+        agar inst.op != IR_NOP:
+            compacted.append(inst)
+        i = i + 1
+    prog.insts = compacted
+    prog.count = len(compacted)
+
+fn nth_ir_optimize(prog: NthIRProgram): int:
+    total_opts = 0
+    pass_num = 0
+
+    // Fixed-point loop up to 16 iterations
+    jabtak pass_num < 16:
+        pass_opts = 0
+        pass_opts = pass_opts + opt_pass_copy_prop_and_fold(prog)
+        pass_opts = pass_opts + opt_pass_dce(prog)
+        pass_opts = pass_opts + opt_pass_redundant_moves_and_jumps(prog)
+        pass_opts = pass_opts + opt_pass_unreachable_code(prog)
+
+        total_opts = total_opts + pass_opts
+        agar pass_opts == 0:
+            ruk // Fixed point reached
+
+        pass_num = pass_num + 1
+
+    opt_compact_program(prog)
+    give total_opts

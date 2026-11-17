@@ -1,0 +1,80 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: ESCAPE ANALYSIS (src_nth/core/escape_analysis.nth)
+// Object Lifetime Tracking, Stack Promotion & Zero-Cost Reclamation Engine
+// =============================================================================
+
+import "src_nth/core/ir.nth"
+
+// Escape Classifications
+ESCAPE_NONE = 0   // Object never leaves enclosing function; promoted to stack
+ESCAPE_RETURN = 1 // Object returned from function via give/return
+ESCAPE_GLOBAL = 2 // Object stored to global or module state
+ESCAPE_HEAP = 3   // Object stored inside another heap structure
+ESCAPE_CALL = 4   // Object passed to escaping or external call
+
+struct AllocSite:
+    site_id: int
+    vreg: int
+    var_name: str
+    alloc_size: int
+    escape_state: int
+    promoted_offset: int
+
+fn alloc_site_new(site_id: int, vreg: int, var_name: str, size: int): AllocSite:
+    give AllocSite(site_id, vreg, var_name, size, ESCAPE_NONE, -1)
+
+struct EscapeContext:
+    sites: array
+    fn_name: str
+
+fn escape_context_new(fn_name: str): EscapeContext:
+    give EscapeContext([], fn_name)
+
+fn escape_register_site(ctx: EscapeContext, vreg: int, var_name: str, size: int): AllocSite:
+    sid = len(ctx.sites)
+    site = alloc_site_new(sid, vreg, var_name, size)
+    ctx.sites.append(site)
+    give site
+
+fn escape_mark_state(ctx: EscapeContext, vreg: int, state: int):
+    count = len(ctx.sites)
+    i = 0
+    jabtak i < count:
+        site = ctx.sites[i]
+        agar site.vreg == vreg:
+            agar state > site.escape_state:
+                site.escape_state = state
+        i = i + 1
+
+fn escape_analyze_program(prog: NthIRProgram): array:
+    sites = []
+    i = 0
+    jabtak i < prog.count:
+        inst = prog.insts[i]
+        // Check for heap allocations
+        agar inst.op == IR_RAW_ALLOC or inst.op == IR_OS_ALLOC:
+            site = alloc_site_new(len(sites), inst.dest, inst.label, inst.imm)
+            sites.append(site)
+        // Check if vreg escapes via return
+        elif inst.op == IR_RET and inst.src1 >= 0:
+            s_idx = 0
+            s_count = len(sites)
+            jabtak s_idx < s_count:
+                agar sites[s_idx].vreg == inst.src1:
+                    sites[s_idx].escape_state = ESCAPE_RETURN
+                s_idx = s_idx + 1
+        i = i + 1
+    give sites
+
+fn escape_promote_stack_allocs(prog: NthIRProgram, sites: array): int:
+    promoted_count = 0
+    count = len(sites)
+    i = 0
+    jabtak i < count:
+        site = sites[i]
+        agar site.escape_state == ESCAPE_NONE:
+            // Promote heap allocation to stack address calculation
+            site.promoted_offset = (i + 1) * 32
+            promoted_count = promoted_count + 1
+        i = i + 1
+    give promoted_count
