@@ -1,0 +1,13 @@
+import "src_nth/backends/backend_interface.nth"
+import "src_nth/backends/polyglot/ptx.nth"
+
+var registry: map = map_new()
+
+fn register_backend(name: string, backend: Backend) -> void:
+    registry[name] = backend
+
+fn get_backend(name: string) -> Backend:
+    return registry[name]
+
+fn init_registry() -> void:
+    register_backend("ptx", PtxBackend{"", "", ""})

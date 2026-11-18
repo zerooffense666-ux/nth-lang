@@ -1,0 +1,37 @@
+// M4 Backend Tests
+import "src_nth/backends/polyglot/uefi.nth"
+import "src_nth/backends/polyglot/kernel.nth"
+import "src_nth/backends/polyglot/verilog.nth"
+import "src_nth/backends/polyglot/qasm.nth"
+import "src_nth/backends/wasm/codegen.nth"
+
+fn test_uefi_emitter(): int:
+    emit_uefi_file("uefi.efi")
+    give 0
+
+fn test_kernel_emitter(): int:
+    emit_kernel_file("kernel.elf")
+    give 0
+
+fn test_verilog_emitter(): int:
+    emit_verilog_file("top", "top.v")
+    give 0
+
+fn test_qasm_emitter(): int:
+    emit_qasm_file(2, "circuit.qasm")
+    give 0
+
+fn test_wasm_emitter(): int:
+    emit_wasm_file("out.wasm")
+    give 0
+
+fn main(): int:
+    test_uefi_emitter()
+    test_kernel_emitter()
+    test_verilog_emitter()
+    test_qasm_emitter()
+    test_wasm_emitter()
+    print("M4 Backend Tests Passed")
+    give 0
+
+main()

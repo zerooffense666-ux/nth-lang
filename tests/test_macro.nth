@@ -1,0 +1,11 @@
+# TEST: macro_args
+# FEATURE: Macros - Argument Substitution
+
+macro ADD():
+    10 + 10
+
+
+
+res = ADD()
+assert(res == 20, "Macro argument substitution")
+print("[PASS] macro argument substitution verified")

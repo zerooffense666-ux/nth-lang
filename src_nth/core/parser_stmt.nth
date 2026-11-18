@@ -242,8 +242,29 @@ fn parse_stmt_comptime(c: ParserCursor): AstNode:
     n = ast_node_new(AST_STMT_COMPTIME, tok.line, tok.col)
     give n
 
+fn parse_decl_macro(c: ParserCursor): AstNode:
+    global AST_DECL_MACRO, TOK_LPAREN, TOK_RPAREN, TOK_COLON, TOK_COMMA, TOK_IDENT
+    tok = cursor_advance(c) // consume 'macro'
+    macro_col = tok.col
+    name_tok = cursor_advance(c)
+    n = ast_node_new(AST_DECL_MACRO, tok.line, tok.col)
+    n.name = name_tok.text
+
+    cursor_match(c, TOK_LPAREN)
+    agar cursor_check(c, TOK_RPAREN) == 0:
+        param_tok = cursor_advance(c)
+        n.args.append(param_tok.text)
+        jabtak cursor_match(c, TOK_COMMA) == 1:
+            next_param = cursor_advance(c)
+            n.args.append(next_param.text)
+    cursor_match(c, TOK_RPAREN)
+
+    cursor_match(c, TOK_COLON)
+    n.children = parse_block_statements(c, macro_col)
+    give n
+
 fn parse_statement(c: ParserCursor): AstNode:
-    global TOK_MK, TOK_STRUCT, TOK_ENUM, TOK_TRAIT, TOK_IMPL, TOK_IF, TOK_WHILE, TOK_FOR, TOK_GIVE, TOK_STOP, TOK_SKIP, TOK_MATCH, TOK_DEFER, TOK_COMPTIME, TOK_EQ, AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_ASSIGN, AST_STMT_EXPR
+    global TOK_MK, TOK_STRUCT, TOK_ENUM, TOK_TRAIT, TOK_IMPL, TOK_MACRO, TOK_IF, TOK_WHILE, TOK_FOR, TOK_GIVE, TOK_STOP, TOK_SKIP, TOK_MATCH, TOK_DEFER, TOK_COMPTIME, TOK_EQ, AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_ASSIGN, AST_STMT_EXPR
     tok = cursor_peek(c)
 
     // Declarations
@@ -257,6 +278,8 @@ fn parse_statement(c: ParserCursor): AstNode:
         give parse_decl_trait(c)
     agar tok.type == TOK_IMPL:
         give parse_decl_impl(c)
+    agar tok.type == TOK_MACRO:
+        give parse_decl_macro(c)
 
     // Control Flow
     agar tok.type == TOK_IF:

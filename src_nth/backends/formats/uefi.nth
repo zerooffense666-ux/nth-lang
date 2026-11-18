@@ -1,0 +1,70 @@
+// =============================================================================
+// NTH SOVEREIGN COMPILER: BARE-METAL UEFI BOOTLOADER EMITTER (src_nth/backends/formats/uefi.nth)
+// PE32+ Subsystem 10 (IMAGE_SUBSYSTEM_EFI_APPLICATION) Standalone EFI Generator
+// =============================================================================
+
+fn craft_uefi_binary(out_path: str): int:
+    // Standalone PE32+ Header with Subsystem 10 (EFI Application)
+    // MS-DOS 64-byte Header (Stub)
+    bytes = []
+    // MZ signature
+    bytes.append(0x4D)
+    bytes.append(0x5A)
+
+    i = 2
+    jabtak i < 60:
+        bytes.append(0)
+        i = i + 1
+
+    // e_lfanew at offset 60 points to 0x40 (PE Header)
+    bytes.append(0x40)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+
+    // PE Signature ("PE\0\0")
+    bytes.append(0x50)
+    bytes.append(0x45)
+    bytes.append(0x00)
+    bytes.append(0x00)
+
+    // COFF Header (20 bytes): Machine AMD64 (0x8664), 2 sections
+    bytes.append(0x64)
+    bytes.append(0x86)
+    bytes.append(2)
+    bytes.append(0)
+
+    j = 0
+    jabtak j < 16:
+        bytes.append(0)
+        j = j + 1
+
+    // Optional Header Magic: PE32+ (0x020B)
+    bytes.append(0x0B)
+    bytes.append(0x02)
+
+    k = 0
+    jabtak k < 66:
+        bytes.append(0)
+        k = k + 1
+
+    // Subsystem at offset 68 in optional header: 10 (IMAGE_SUBSYSTEM_EFI_APPLICATION)
+    bytes.append(10)
+    bytes.append(0)
+
+    // Pad header to 512 bytes
+    jabtak len(bytes) < 512:
+        bytes.append(0)
+
+    // Entry point code (.text section): clean EFI return
+    // xor %eax, %eax; ret (EFI_SUCCESS = 0)
+    bytes.append(0x31)
+    bytes.append(0xC0)
+    bytes.append(0xC3)
+
+    // Pad to 1024 bytes
+    jabtak len(bytes) < 1024:
+        bytes.append(0)
+
+    file.write_bytes(out_path, bytes)
+    give 0

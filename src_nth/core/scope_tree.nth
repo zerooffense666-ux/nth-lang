@@ -1,0 +1,58 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: SCOPE TREE (src_nth/core/scope_tree.nth)
+// Lifetime Boundary & Scope Tracking for Borrow Checker
+// =============================================================================
+
+struct ScopeNode:
+    id: int
+    parent_id: int
+    start_line: int
+    end_line: int
+
+struct ScopeTree:
+    nodes: array
+    current_scope: array
+    next_id: array
+
+fn scope_tree_new(): ScopeTree:
+    // Create root scope (id: 1, parent: 0)
+    root = ScopeNode(1, 0, 0, 0)
+    give ScopeTree([root], [1], [2])
+
+fn scope_tree_enter(st: ScopeTree, start_line: int): int:
+    new_id = st.next_id[0]
+    new_node = ScopeNode(new_id, st.current_scope[0], start_line, 0)
+    st.nodes.append(new_node)
+    st.current_scope[0] = new_id
+    st.next_id[0] = st.next_id[0] + 1
+    give new_id
+
+fn scope_tree_exit(st: ScopeTree, end_line: int): int:
+    // Close current scope
+    count = len(st.nodes)
+    i = 0
+    jabtak i < count:
+        n = st.nodes[i]
+        agar n.id == st.current_scope[0]:
+            n.end_line = end_line
+            st.current_scope[0] = n.parent_id
+            give 0
+        i = i + 1
+    give -1
+
+fn scope_tree_is_child_of(st: ScopeTree, child_id: int, parent_id: int): int:
+    agar child_id == parent_id:
+        give 1
+    
+    // Find child node
+    count = len(st.nodes)
+    i = 0
+    jabtak i < count:
+        n = st.nodes[i]
+        agar n.id == child_id:
+            // Recurse to parent
+            agar n.parent_id == 0:
+                give 0
+            give scope_tree_is_child_of(st, n.parent_id, parent_id)
+        i = i + 1
+    give 0

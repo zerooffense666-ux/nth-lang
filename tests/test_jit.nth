@@ -1,0 +1,114 @@
+// =============================================================================
+// NTH MILESTONE 3 TEST SUITE: JIT & DYNAMIC ENGINES (tests/test_jit_dynamic_engines.nth)
+// =============================================================================
+
+import "src_nth/core/ir.nth"
+import "src_nth/jit/engine.nth"
+import "src_nth/jit/adaptive.nth"
+import "src_nth/jit/trampoline.nth"
+import "src_nth/jit/timetravel.nth"
+
+fn test_jit_engine():
+    // 1. Allocate executable page
+    exe = jit_executable_new(4096)
+    assert(exe.code_ptr > 0)
+    assert(exe.size == 4096)
+
+    // 2. Protect and finalize
+    rc = jit_finalize(exe)
+    assert(rc == 0)
+    assert(exe.is_executable == 1)
+
+    // 3. Free pages
+    frc = jit_free_pages(exe.code_ptr, exe.size)
+    assert(frc == 0)
+
+    dikhao("[PASS] 1. In-Memory JIT executable paging & memory safety verified")
+
+fn test_adaptive_jit():
+    mgr = adaptive_manager_new()
+    assert(mgr.threshold == 1000)
+    assert(mgr.promotions == 0)
+
+    // Record 999 loop backedges (no promotion yet)
+    i = 0
+    jabtak i < 999:
+        prom = adaptive_record_backedge(mgr, 42)
+        assert(prom == 0)
+        i = i + 1
+
+    // 1000th iteration triggers Tier-1 promotion!
+    prom_hot = adaptive_record_backedge(mgr, 42)
+    assert(prom_hot == 1)
+    assert(mgr.promotions == 1)
+
+    // Subsequent iterations stay promoted
+    prom_after = adaptive_record_backedge(mgr, 42)
+    assert(prom_after == 0)
+
+    dikhao("[PASS] 2. Adaptive tiered JIT backedge profiling & threshold promotion (1000) verified")
+
+fn test_trampoline_and_closures():
+    slab = closure_slab_new()
+    assert(slab.base_ptr > 0)
+    assert(slab.used == 0)
+
+    // Allocate 32-byte closure trampoline
+    fake_fn = 0x401000
+    fake_env = 0x7FFF0000
+    slot1 = closure_slab_alloc_trampoline(slab, fake_fn, fake_env)
+    assert(slot1 == slab.base_ptr)
+    assert(slab.used == 1)
+
+    slot2 = closure_slab_alloc_trampoline(slab, fake_fn + 32, fake_env + 64)
+    assert(slot2 == slab.base_ptr + 32)
+    assert(slab.used == 2)
+
+    dikhao("[PASS] 3. Closure trampoline 32-byte RWX allocation verified")
+
+fn test_timetravel():
+    rec = timetravel_new()
+    assert(rec.current_step == 0)
+    assert(len(rec.deltas) == 0)
+
+    // Record memory modifications
+    dummy_mem = raw.alloc(64)
+    poke(dummy_mem, 10)
+
+    timetravel_record_write(rec, dummy_mem, 10, 20)
+    poke(dummy_mem, 20)
+    assert(rec.current_step == 1)
+
+    timetravel_record_write(rec, dummy_mem, 20, 30)
+    poke(dummy_mem, 30)
+    assert(rec.current_step == 2)
+    assert(peek(dummy_mem) == 30)
+
+    // Rewind 1 step
+    rewound = timetravel_rewind(rec, 1)
+    assert(rewound == 1)
+    assert(peek(dummy_mem) == 20)
+    assert(rec.current_step == 1)
+
+    // Rewind another step
+    rewound2 = timetravel_rewind(rec, 1)
+    assert(rewound2 == 1)
+    assert(peek(dummy_mem) == 10)
+    assert(rec.current_step == 0)
+
+    raw.free(dummy_mem)
+    dikhao("[PASS] 4. Reversible time-travel state delta recording & memory rewind verified")
+
+fn main():
+    dikhao("==================================================================")
+    dikhao("  MILESTONE 3 VERIFICATION SUITE: JIT & DYNAMIC ENGINES           ")
+    dikhao("==================================================================")
+    test_jit_engine()
+    test_adaptive_jit()
+    test_trampoline_and_closures()
+    test_timetravel()
+    dikhao("==================================================================")
+    dikhao("  ALL MILESTONE 3 TESTS 100% VERIFIED! [PASS]                     ")
+    dikhao("==================================================================")
+
+main()

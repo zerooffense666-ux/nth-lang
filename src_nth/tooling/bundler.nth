@@ -1,0 +1,47 @@
+// src_nth/tooling/bundler.nth
+// RFC 8439 ChaCha20 Bundler
+
+fn rotate_left(v: int, n: int): int:
+    give (v << n) | (v >>> (32 - n))
+
+fn chacha20_quarter_round(state: array, a: int, b: int, c: int, d: int):
+    state[a] = state[a] + state[b]; state[d] = rotate_left(state[d] ^ state[a], 16)
+    state[c] = state[c] + state[d]; state[b] = rotate_left(state[b] ^ state[c], 12)
+    state[a] = state[a] + state[b]; state[d] = rotate_left(state[d] ^ state[a], 8)
+    state[c] = state[c] + state[d]; state[b] = rotate_left(state[b] ^ state[c], 7)
+
+fn chacha20_block(key: array, nonce: array, counter: int): array:
+    state = []
+    for i in 0..16: state.append(0)
+    // Constants
+    state[0] = 0x61707865; state[1] = 0x3320646e; state[2] = 0x79622d32; state[3] = 0x6b206574
+    // Key
+    for i in 0..8: state[4 + i] = key[i]
+    // Counter
+    state[12] = counter
+    // Nonce
+    for i in 0..3: state[13 + i] = nonce[i]
+    
+    working_state = state[:]
+    for i in 0..10:
+        chacha20_quarter_round(working_state, 0, 4, 8, 12)
+        chacha20_quarter_round(working_state, 1, 5, 9, 13)
+        chacha20_quarter_round(working_state, 2, 6, 10, 14)
+        chacha20_quarter_round(working_state, 3, 7, 11, 15)
+        chacha20_quarter_round(working_state, 0, 5, 10, 15)
+        chacha20_quarter_round(working_state, 1, 6, 11, 12)
+        chacha20_quarter_round(working_state, 2, 7, 8, 13)
+        chacha20_quarter_round(working_state, 3, 4, 9, 14)
+    
+    for i in 0..16: working_state[i] = working_state[i] + state[i]
+    give working_state
+
+fn chacha20_encrypt(key: array, nonce: array, data: array): array:
+    encrypted = []
+    blocks = (len(data) + 63) / 64
+    for i in 0..blocks:
+        keystream = chacha20_block(key, nonce, i)
+        for j in 0..64:
+            if i * 64 + j < len(data):
+                encrypted.append(data[i * 64 + j] ^ (keystream[j / 4] >>> ((j % 4) * 8) & 0xff))
+    give encrypted

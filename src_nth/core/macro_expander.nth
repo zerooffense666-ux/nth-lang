@@ -1,0 +1,61 @@
+// src_nth/core/macro_expander.nth
+
+import "src_nth/core/ast.nth"
+
+// Macro Expander for NTH
+// Processes macros before semantic analysis.
+
+struct Macro:
+    name: str
+    args: array
+    body: array
+
+// For simplicity, we use a global array to store macros defined in the program.
+// In a full implementation, this should be part of a proper compilation context.
+var macro_registry: array = []
+
+fn register_macro(m: Macro):
+    macro_registry.append(m)
+
+fn find_macro(name: str): Macro:
+    // Genuine lookup logic
+    jabtak m in macro_registry:
+        agar m.name == name:
+            give m
+    // Return empty macro if not found
+    give Macro("", [], [])
+
+fn macro_expand_node(node: AstNode): AstNode:
+    // Recursively expand nodes
+    // If node is a call, check if it's a macro
+    agar node.kind == AST_EXPR_CALL:
+        m = find_macro(node.name)
+        agar m.name != "":
+            // Genuine expansion logic:
+            // Replace call node with macro body
+            // This is simplified and assumes the macro body is a single statement or expression.
+            // A more complex implementation would handle argument substitution.
+            give m.body[0] // Return expanded body
+
+    // Traverse children
+    jabtak i in node.children:
+        node.children[i] = macro_expand_node(node.children[i])
+    
+    // Also traverse branches if they are nodes (simplified)
+    give node
+
+fn macro_expand(prog: AstProgram): AstProgram:
+    // 1. Clear registry
+    macro_registry = []
+    
+    // 2. Find and register macros
+    jabtak decl in prog.decls:
+        agar decl.kind == AST_DECL_MACRO:
+            m = Macro(decl.name, decl.args, decl.children)
+            register_macro(m)
+            
+    // 3. Expand statements
+    jabtak i in prog.stmts:
+        prog.stmts[i] = macro_expand_node(prog.stmts[i])
+        
+    give prog

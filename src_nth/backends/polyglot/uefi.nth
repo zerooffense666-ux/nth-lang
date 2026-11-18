@@ -1,0 +1,17 @@
+// NTH SOVEREIGN COMPILER: UEFI BOOTLOADER EMITTER (src_nth/backends/polyglot/uefi.nth)
+// PE32+ Subsystem 10 Generator
+
+fn craft_uefi_bootloader(): str:
+    res = "// NTH UEFI BOOTLOADER (PE32+)\n"
+    res = res + "// Magic: MZ\n"
+    res = res + "// Subsystem: 10 (EFI_APPLICATION)\n"
+    res = res + "struct EFI_HEADER {\n"
+    res = res + "    magic: u16 = 0x5A4D;\n"
+    res = res + "    subsystem: u16 = 10;\n"
+    res = res + "};\n"
+    give res
+
+fn emit_uefi_file(out_path: str): int:
+    code = craft_uefi_bootloader()
+    file.write(out_path, code)
+    give 0

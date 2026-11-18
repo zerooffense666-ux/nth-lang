@@ -1,0 +1,7 @@
+import "src_nth/core/ir.nth"
+
+// Common interface for all backends
+trait Backend:
+    fn initialize(config: map) -> bool
+    fn emit_object(ir: NthIRProgram) -> array
+    fn finalize() -> bool

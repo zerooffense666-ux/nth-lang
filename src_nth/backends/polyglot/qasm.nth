@@ -1,0 +1,15 @@
+// NTH SOVEREIGN COMPILER: OPENQASM 3.0 EMITTER (src_nth/backends/polyglot/qasm.nth)
+// Quantum Circuit Generator
+
+fn craft_qasm_circuit(qubits: int): str:
+    res = "OPENQASM 3.0;\n"
+    res = res + "include \"stdgates.inc\";\n"
+    res = res + "qubit[" + str(qubits) + "] q;\n"
+    res = res + "h q[0];\n"
+    res = res + "measure q[0] -> c[0];\n"
+    give res
+
+fn emit_qasm_file(qubits: int, out_path: str): int:
+    code = craft_qasm_circuit(qubits)
+    file.write(out_path, code)
+    give 0

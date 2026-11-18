@@ -1,0 +1,80 @@
+// =============================================================================
+// NTH SOVEREIGN COMPILER: LINUX KERNEL eBPF BYTECODE EMITTER (src_nth/backends/polyglot/ebpf.nth)
+// 64-bit Extended Berkeley Packet Filter (eBPF) Instruction Synthesizer
+// =============================================================================
+
+fn craft_ebpf_bytecode(op_kind: str): array:
+    bytes = []
+
+    // Instruction 1: mov64 r0, 0 (b7 00 00 00 00 00 00 00)
+    bytes.append(0xb7)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+
+    // Instruction 2: mov64 r1, 40 (b7 01 00 00 28 00 00 00)
+    bytes.append(0xb7)
+    bytes.append(0x01)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x28)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+
+    // Instruction 3: mov64 r2, 2 (b7 02 00 00 02 00 00 00)
+    bytes.append(0xb7)
+    bytes.append(0x02)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x02)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+
+    // Instruction 4: mov64 r0, r1 (bf 10 00 00 00 00 00 00)
+    bytes.append(0xbf)
+    bytes.append(0x10)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+
+    // Instruction 5: ALU op r0, r2
+    alu_op = 0x0f // BPF_ADD
+    agar op_kind == "mul":
+        alu_op = 0x2f // BPF_MUL
+    elif op_kind == "sub":
+        alu_op = 0x1f // BPF_SUB
+
+    bytes.append(alu_op)
+    bytes.append(0x20)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+
+    // Instruction 6: BPF_EXIT (95 00 00 00 00 00 00 00)
+    bytes.append(0x95)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+    bytes.append(0x00)
+
+    give bytes
+
+fn emit_ebpf_file(op_kind: str, out_path: str): int:
+    bytes = craft_ebpf_bytecode(op_kind)
+    file.write_bytes(out_path, bytes)
+    give 0

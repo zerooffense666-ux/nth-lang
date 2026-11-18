@@ -1,0 +1,36 @@
+import "src_nth/core/ir.nth"
+import "src_nth/backends/backend_interface.nth"
+import "src_nth/backends/registry.nth"
+import "src_nth/core/traits.nth"
+
+struct WasmEmitter:
+    dummy: int
+
+impl Backend for WasmEmitter:
+    fn initialize(config: map) -> bool:
+        give true
+    
+    fn emit_object(ir: NthIRProgram) -> array:
+        // For now, return a dummy array representing wasm code
+        give [0, 1, 2, 3]
+    
+    fn finalize() -> bool:
+        give true
+
+fn register_wasm_backend():
+    register_backend("wasm", WasmEmitter(0))
+
+fn craft_wasm_module(): str:
+    res = "// NTH WASM EMITTER\n"
+    res = res + "module {\n"
+    res = res + "  func $main() -> i32 {\n"
+    res = res + "    i32.const 0\n"
+    res = res + "  }\n"
+    res = res + "  export \"main\" $main\n"
+    res = res + "}\n"
+    give res
+
+fn emit_wasm_file(out_path: str): int:
+    code = craft_wasm_module()
+    file.write(out_path, code)
+    give 0

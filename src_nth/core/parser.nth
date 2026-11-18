@@ -35,7 +35,7 @@ fn parser_state_new(tokens: array, file_path: str): ParserState:
     give ParserState(tokens, 0, len(tokens), syms, typs, trts, gens, prog, eng)
 
 fn parse_program(state: ParserState): AstProgram:
-    global TOK_EOF, TOK_NEWLINE, TOK_IMPORT, TOK_STRING, TOK_IDENT, AST_STMT_EXPR, AST_DECL_FUNC, AST_DECL_STRUCT, AST_DECL_ENUM, AST_DECL_TRAIT, AST_DECL_IMPL
+    global TOK_EOF, TOK_NEWLINE, TOK_IMPORT, TOK_STRING, TOK_IDENT, AST_STMT_EXPR, AST_DECL_FUNC, AST_DECL_STRUCT, AST_DECL_ENUM, AST_DECL_TRAIT, AST_DECL_IMPL, AST_DECL_MACRO
     cursor = cursor_new(state.tokens)
 
     jabtak cursor.pos < cursor.count:
@@ -55,7 +55,7 @@ fn parse_program(state: ParserState): AstProgram:
                 state.program.stmts.append(imp_node)
         warna:
             stmt = parse_statement(cursor)
-            agar stmt.kind == AST_DECL_FUNC or stmt.kind == AST_DECL_STRUCT or stmt.kind == AST_DECL_ENUM or stmt.kind == AST_DECL_TRAIT or stmt.kind == AST_DECL_IMPL:
+            agar stmt.kind == AST_DECL_FUNC or stmt.kind == AST_DECL_STRUCT or stmt.kind == AST_DECL_ENUM or stmt.kind == AST_DECL_TRAIT or stmt.kind == AST_DECL_IMPL or stmt.kind == AST_DECL_MACRO:
                 state.program.decls.append(stmt)
             warna:
                 state.program.stmts.append(stmt)

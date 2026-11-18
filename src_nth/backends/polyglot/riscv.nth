@@ -1,0 +1,83 @@
+// =============================================================================
+// NTH SOVEREIGN COMPILER: RISC-V RV32I & RV64GC EMITTERS (src_nth/backends/polyglot/riscv.nth)
+// 64-bit ELF64 Executable (e_machine 0xF3) & 32-bit Bare-Metal Firmware Generator
+// =============================================================================
+
+fn craft_riscv64_binary(out_path: str): int:
+    // ELF64 Header (64 bytes)
+    eh = [
+        0x7F, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        2, 0, 0xF3, 0, 1, 0, 0, 0,
+        0x78, 0x00, 0x01, 0, 0, 0, 0, 0,
+        0x40, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0,
+        64, 0, 56, 0, 1, 0, 0, 0, 0, 0, 0, 0
+    ]
+
+    // RV64 instructions (32-bit words)
+    words = []
+    words.append(0x00000513) // addi a0, zero, 0
+    words.append(0x02a00593) // addi a1, zero, 42
+    words.append(0x00b50533) // add a0, a0, a1
+    words.append(0x05d00893) // addi a7, zero, 93 (sys_exit)
+    words.append(0x00000073) // ecall
+    words.append(0x0000006f) // j . (halt loop)
+
+    code_bytes = len(words) * 4
+    total_sz = 64 + 56 + code_bytes
+
+    // Program header (56 bytes): PT_LOAD, r-x, offset 0, vaddr 0x10000
+    ph = [
+        1, 0, 0, 0, 5, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 1, 0, 0, 0, 0, 0,
+        0, 0, 1, 0, 0, 0, 0, 0,
+        total_sz & 0xFF, (total_sz >> 8) & 0xFF, 0, 0, 0, 0, 0, 0,
+        total_sz & 0xFF, (total_sz >> 8) & 0xFF, 0, 0, 0, 0, 0, 0,
+        0, 16, 0, 0, 0, 0, 0, 0
+    ]
+
+    out_bytes = []
+    i = 0
+    jabtak i < 64:
+        out_bytes.append(eh[i])
+        i = i + 1
+
+    j = 0
+    jabtak j < 56:
+        out_bytes.append(ph[j])
+        j = j + 1
+
+    w = 0
+    jabtak w < len(words):
+        word = words[w]
+        out_bytes.append(word & 0xFF)
+        out_bytes.append((word >> 8) & 0xFF)
+        out_bytes.append((word >> 16) & 0xFF)
+        out_bytes.append((word >> 24) & 0xFF)
+        w = w + 1
+
+    file.write_bytes(out_path, out_bytes)
+    give 0
+
+fn craft_riscv32_binary(out_path: str): int:
+    // Bare-metal 32-bit machine code instructions
+    words = []
+    words.append(0x00000513) // addi a0, zero, 0
+    words.append(0x02a00593) // addi a1, zero, 42
+    words.append(0x00b50533) // add a0, a0, a1
+    words.append(0x00008067) // ret (jalr zero, ra, 0)
+
+    out_bytes = []
+    w = 0
+    jabtak w < len(words):
+        word = words[w]
+        out_bytes.append(word & 0xFF)
+        out_bytes.append((word >> 8) & 0xFF)
+        out_bytes.append((word >> 16) & 0xFF)
+        out_bytes.append((word >> 24) & 0xFF)
+        w = w + 1
+
+    file.write_bytes(out_path, out_bytes)
+    give 0

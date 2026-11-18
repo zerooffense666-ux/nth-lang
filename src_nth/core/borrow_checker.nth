@@ -2,6 +2,7 @@
 // NTH SOVEREIGN MODULAR COMPILER: BORROW CHECKER (src_nth/core/borrow_checker.nth)
 // Compile-Time Affine Ownership, Aliasing XOR Mutability & Lifetime Validator
 // =============================================================================
+import "src_nth/core/scope_tree.nth"
 
 // Resource Lifecycle States
 global BC_RES_UNTRACKED = 0
@@ -18,10 +19,11 @@ struct BCResource:
     line_declared: int
     line_freed: int
     line_moved: int
+    declared_lifetime: int
 
-fn bc_resource_new(name: str, line: int): BCResource:
+fn bc_resource_new(name: str, line: int, lifetime: int): BCResource:
     global BC_RES_OWNED
-    give BCResource(name, BC_RES_OWNED, 0, line, 0, 0)
+    give BCResource(name, BC_RES_OWNED, 0, line, 0, 0, lifetime)
 
 struct BCBorrowRef:
     ref_name: str
@@ -37,9 +39,10 @@ struct BorrowChecker:
     refs: array
     errors: array
     last_error: str
+    scopes: ScopeTree
 
 fn bc_init(): BorrowChecker:
-    give BorrowChecker([], [], [], "")
+    give BorrowChecker([], [], [], "", scope_tree_new())
 
 fn bc_register_resource(bc: BorrowChecker, name: str, line: int): int:
     res = bc_resource_new(name, line)
@@ -85,11 +88,16 @@ fn bc_move_resource(bc: BorrowChecker, src_name: str, dst_name: str, line: int):
     bc_register_resource(bc, dst_name, line)
     give 0
 
-fn bc_borrow_shared(bc: BorrowChecker, name: str, ref_name: str, line: int): int:
+fn bc_borrow_shared(bc: BorrowChecker, name: str, ref_name: str, borrow_lifetime: int, line: int): int:
     global BC_RES_UNTRACKED, BC_RES_FREED, BC_RES_MOVED, BC_RES_BORROWED_MUT, BC_RES_BORROWED_SHARED
     r = bc_find_resource(bc, name)
     agar r.state == BC_RES_UNTRACKED:
         bc.last_error = "[BorrowChecker Error] Resource not found: " + name
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar !scope_tree_is_child_of(bc.scopes, borrow_lifetime, r.declared_lifetime):
+        bc.last_error = "[BorrowChecker Error] Lifetime mismatch: Borrow cannot outlive resource '" + name + "'!"
         bc.errors.append(bc.last_error)
         give -1
 
@@ -114,11 +122,16 @@ fn bc_borrow_shared(bc: BorrowChecker, name: str, ref_name: str, line: int): int
     bc.refs.append(ref_entry)
     give 0
 
-fn bc_borrow_mut(bc: BorrowChecker, name: str, ref_name: str, line: int): int:
+fn bc_borrow_mut(bc: BorrowChecker, name: str, ref_name: str, borrow_lifetime: int, line: int): int:
     global BC_RES_UNTRACKED, BC_RES_FREED, BC_RES_MOVED, BC_RES_BORROWED_MUT
     r = bc_find_resource(bc, name)
     agar r.state == BC_RES_UNTRACKED:
         bc.last_error = "[BorrowChecker Error] Resource not found: " + name
+        bc.errors.append(bc.last_error)
+        give -1
+
+    agar !scope_tree_is_child_of(bc.scopes, borrow_lifetime, r.declared_lifetime):
+        bc.last_error = "[BorrowChecker Error] Lifetime mismatch: Borrow cannot outlive resource '" + name + "'!"
         bc.errors.append(bc.last_error)
         give -1
 

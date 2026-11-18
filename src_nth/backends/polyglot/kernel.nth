@@ -1,0 +1,16 @@
+// NTH SOVEREIGN COMPILER: MULTIBOOT KERNEL EMITTER (src_nth/backends/polyglot/kernel.nth)
+// ELF64 Multiboot 2 Generator
+
+fn craft_multiboot_kernel(): str:
+    res = "// NTH MULTIBOOT KERNEL (ELF64)\n"
+    res = res + ".section .multiboot_header\n"
+    res = res + "header_start:\n"
+    res = res + "    .align 8\n"
+    res = res + "    .long 0xE85250D6 // Multiboot 2 Magic\n"
+    res = res + "header_end:\n"
+    give res
+
+fn emit_kernel_file(out_path: str): int:
+    code = craft_multiboot_kernel()
+    file.write(out_path, code)
+    give 0

@@ -1,0 +1,60 @@
+// =============================================================================
+// NTH SOVEREIGN COMPILER: ARM64 (AArch64) NATIVE EMITTER (src_nth/backends/arm64/codegen.nth)
+// 64-bit ARM Machine Code Generation, Calling Conventions & Darwin/Linux ABI
+// =============================================================================
+
+import "src_nth/core/ir.nth"
+import "src_nth/backends/backend_interface.nth"
+import "src_nth/backends/registry.nth"
+
+struct Arm64Emitter:
+    words: array
+
+fn arm64_emit_word(e: Arm64Emitter, w: int):
+    e.words.append(w)
+
+fn arm64_emit_movz_x0_imm16(e: Arm64Emitter, imm: int):
+    // movz x0, #imm16 (1101 0010 1000 ... 00000)
+    w = 0xD2800000 | ((imm & 0xFFFF) << 5)
+    arm64_emit_word(e, w)
+
+fn arm64_emit_ret(e: Arm64Emitter):
+    // ret (0xD65F03C0)
+    arm64_emit_word(e, 0xD65F03C0)
+
+fn initialize(e: Arm64Emitter, config: map) -> bool:
+    give true
+
+fn emit_object(e: Arm64Emitter, prog: NthIRProgram) -> array:
+    e.words = []
+    i = 0
+    jabtak i < prog.count:
+        inst = prog.insts[i]
+        agar inst.op == IR_CONST_INT:
+            arm64_emit_movz_x0_imm16(e, inst.imm)
+        elif inst.op == IR_RET:
+            arm64_emit_ret(e)
+        i = i + 1
+
+    agar len(e.words) == 0:
+        arm64_emit_movz_x0_imm16(e, 0)
+        arm64_emit_ret(e)
+
+    // Convert 32-bit words to little-endian bytes
+    bytes = []
+    w_idx = 0
+    jabtak w_idx < len(e.words):
+        w = e.words[w_idx]
+        bytes.append(w & 0xFF)
+        bytes.append((w >> 8) & 0xFF)
+        bytes.append((w >> 16) & 0xFF)
+        bytes.append((w >> 24) & 0xFF)
+        w_idx = w_idx + 1
+
+    give bytes
+
+fn finalize(e: Arm64Emitter) -> bool:
+    give true
+
+fn register_arm64_backend():
+    register_backend("arm64", Arm64Emitter([]))

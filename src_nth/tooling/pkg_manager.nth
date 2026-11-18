@@ -1,0 +1,11 @@
+// src_nth/tooling/pkg_manager.nth
+// Standalone Package Manager
+
+fn pkg_cmd(subcmd: str, args: array):
+    dikhao("Executing package command: ", subcmd)
+    agar subcmd == "list":
+        dikhao("Package list: []")
+    elif subcmd == "init":
+        dikhao("Initialized new NTH project.")
+    warna:
+        dikhao("Unknown subcmd: ", subcmd)

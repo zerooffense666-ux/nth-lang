@@ -22,15 +22,27 @@ struct ARCBlock:
     user_sz: int
     alloc_sz: int
 
+struct Message:
+    sender_id: int
+    payload: int
+
+struct MessageQueue:
+    messages: array
+
+struct Actor:
+    id: int
+    queue: MessageQueue
+
 struct MemoryRuntime:
     gc_blocks: array
     arc_blocks: array
+    actors: array
     gc_bytes: int
     gc_threshold: int
     gc_count: int
 
 fn memory_runtime_new(): MemoryRuntime:
-    give MemoryRuntime([], [], 0, 1048576, 0)
+    give MemoryRuntime([], [], [], 0, 1048576, 0)
 
 // Global runtime instance
 global g_mem_rt = memory_runtime_new()
@@ -156,3 +168,43 @@ fn arc_break_cycles(): int:
             broken = broken + 1
         i = i + 1
     give broken
+
+fn actor_new(id: int): Actor:
+    give Actor(id, MessageQueue([]))
+
+fn actor_spawn(id: int):
+    global g_mem_rt
+    new_actor = actor_new(id)
+    g_mem_rt.actors.append(new_actor)
+
+fn send_message(receiver_id: int, sender_id: int, payload: int):
+    global g_mem_rt
+    count = len(g_mem_rt.actors)
+    i = 0
+    jabtak i < count:
+        actor = g_mem_rt.actors[i]
+        agar actor.id == receiver_id:
+            msg = Message(sender_id, payload)
+            actor.queue.messages.append(msg)
+            ruk
+        i = i + 1
+
+fn receive_message(actor_id: int): Message:
+    global g_mem_rt
+    count = len(g_mem_rt.actors)
+    i = 0
+    jabtak i < count:
+        actor = g_mem_rt.actors[i]
+        agar actor.id == actor_id:
+            agar len(actor.queue.messages) > 0:
+                msg = actor.queue.messages[0]
+                new_messages = []
+                j = 1
+                jabtak j < len(actor.queue.messages):
+                    new_messages.append(actor.queue.messages[j])
+                    j = j + 1
+                actor.queue.messages = new_messages
+                give msg
+            ruk
+        i = i + 1
+    give Message(0, 0)

@@ -13,6 +13,7 @@ global AST_DECL_STRUCT = 3
 global AST_DECL_ENUM = 4
 global AST_DECL_TRAIT = 5
 global AST_DECL_IMPL = 6
+global AST_DECL_MACRO = 7
 
 global AST_STMT_ASSIGN = 10
 global AST_STMT_UNPACK = 11
@@ -67,6 +68,7 @@ struct AstNode:
     args: array
     name: str
     type_name: str
+    lifetime: int
 
 struct AstProgram:
     file_path: str
@@ -74,7 +76,7 @@ struct AstProgram:
     stmts: array
 
 fn ast_node_new(kind: int, line: int, col: int): AstNode:
-    give AstNode(kind, line, col, 0, "", 0, 0, [], [], [], [], [], [], [], "", "")
+    give AstNode(kind, line, col, 0, "", 0, 0, [], [], [], [], [], [], [], "", "", 0)
 
 fn ast_make_lit_int(val: int, line: int, col: int): AstNode:
     global AST_EXPR_LIT_INT, TYPE_INT

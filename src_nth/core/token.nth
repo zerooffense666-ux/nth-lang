@@ -111,6 +111,8 @@ global TOK_COMPTIME = 103
 global TOK_NEWLINE = 104
 global TOK_INDENT = 105
 global TOK_DEDENT = 106
+global TOK_MACRO = 107
+
 
 struct Token:
     type: int
@@ -259,6 +261,8 @@ fn lookup_keyword(word: str): int:
         give TOK_MUT
     agar word == "comptime":
         give TOK_COMPTIME
+    agar word == "macro":
+        give TOK_MACRO
 
     // Hindi / Hinglish keywords
     agar word == "banao" or word == "kaam" or word == "karya":

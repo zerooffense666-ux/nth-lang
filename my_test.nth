@@ -1,0 +1,18 @@
+import "src_nth/core/scope_tree.nth"
+
+st = scope_tree_new()
+s1 = scope_tree_enter(st, 10)
+dikhao("s1: ")
+dikhao(s1)
+dikhao("current: ")
+dikhao(st.current_scope)
+s2 = scope_tree_enter(st, 20)
+dikhao("s2: ")
+dikhao(s2)
+dikhao("current: ")
+dikhao(st.current_scope)
+
+is_child = scope_tree_is_child_of(st, s2, s1)
+
+dikhao("Is child: ")
+dikhao(is_child)

@@ -5,6 +5,28 @@
 
 import "src_nth/core/ir.nth"
 
+global PGO_DATA_LOADED = 0
+global pgo_counts = []
+
+fn load_pgo_data():
+    global PGO_DATA_LOADED, pgo_counts
+    agar PGO_DATA_LOADED == 1:
+        give
+    fd = syscall(2, "profile.dat", 0, 0)
+    agar fd < 0:
+        give
+    buf = raw.alloc(16384)
+    syscall(0, fd, buf, 16384)
+    syscall(3, fd)
+    i = 0
+    jabtak i < 1024:
+        count = peek_i64(buf, i * 16 + 8)
+        pgo_counts.append(count)
+        i = i + 1
+    raw.free(buf)
+    PGO_DATA_LOADED = 1
+
+
 struct CseExpr:
     op: int
     dest: int
@@ -235,6 +257,25 @@ fn opt_pass_redundant_moves_and_jumps(prog: NthIRProgram): int:
         i = i + 1
     give opts
 
+fn opt_pass_pgo(prog: NthIRProgram): int:
+    global IR_PGO_PROBE, PGO_DATA_LOADED, pgo_counts
+    load_pgo_data()
+    agar PGO_DATA_LOADED == 0:
+        give 0
+    opts = 0
+    i = 0
+    jabtak i < prog.count:
+        inst = prog.insts[i]
+        agar inst.op == IR_PGO_PROBE:
+            probe_id = inst.imm
+            agar probe_id < len(pgo_counts):
+                count = pgo_counts[probe_id]
+                agar count == 0:
+                    inst.op = IR_NOP
+                    opts = opts + 1
+        i = i + 1
+    give opts
+
 fn opt_pass_unreachable_code(prog: NthIRProgram): int:
     global IR_LABEL, IR_FUNC_BEGIN, IR_FUNC_END, IR_NOP, IR_JUMP, IR_RET, IR_PANIC
     opts = 0
@@ -276,6 +317,8 @@ fn nth_ir_optimize(prog: NthIRProgram): int:
         pass_opts = pass_opts + opt_pass_dce(prog)
         pass_opts = pass_opts + opt_pass_redundant_moves_and_jumps(prog)
         pass_opts = pass_opts + opt_pass_unreachable_code(prog)
+        pass_opts = pass_opts + opt_pass_pgo(prog)
+
 
         total_opts = total_opts + pass_opts
         agar pass_opts == 0:

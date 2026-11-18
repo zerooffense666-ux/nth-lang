@@ -1,0 +1,413 @@
+============================================================================
+  NTH 4-TIER E2E VERIFICATION TEST RUNNER
+============================================================================
+  Compiler Binary : /home/zero/Documents/NTH/NTH-binary/nth-sovereign
+  Test Directory  : /home/zero/Documents/NTH/NTH-binary/tests/e2e
+  Discovered Tests: 330
+============================================================================
+
+[FAIL] (  1/330) [M1|T1|F01] t1_f01_identity                     (1.09s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (  2/330) [M1|T1|F01] t1_f01_max                          (1.10s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (  3/330) [M1|T1|F01] t1_f01_multi_param                  (1.09s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (  4/330) [M1|T1|F01] t1_f01_nested_calls                 (1.10s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (  5/330) [M1|T1|F01] t1_f01_swap                         (1.09s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (  6/330) [M1|T1|F02] t1_f02_box                          (0.00s)
+[PASS] (  7/330) [M1|T1|F02] t1_f02_field_mutation               (0.00s)
+[PASS] (  8/330) [M1|T1|F02] t1_f02_nested                       (0.00s)
+[PASS] (  9/330) [M1|T1|F02] t1_f02_pair                         (0.00s)
+[FAIL] ( 10/330) [M1|T1|F02] t1_f02_struct_method                (1.10s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] ( 11/330) [M1|T1|F03] t1_f03_default_method               (1.10s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] ( 12/330) [M1|T1|F03] t1_f03_equatable                    (0.00s)
+[PASS] ( 13/330) [M1|T1|F03] t1_f03_multi_method                 (0.00s)
+[PASS] ( 14/330) [M1|T1|F03] t1_f03_printable                    (0.00s)
+[PASS] ( 15/330) [M1|T1|F03] t1_f03_trait_inheritance            (0.00s)
+[FAIL] ( 16/330) [M1|T1|F04] t1_f04_dynamic_dispatch             (1.09s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] ( 17/330) [M1|T1|F04] t1_f04_impl_struct                  (1.09s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] ( 18/330) [M1|T1|F04] t1_f04_multi_impl                   (1.10s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] ( 19/330) [M1|T1|F04] t1_f04_state_mutation               (0.00s)
+[FAIL] ( 20/330) [M1|T1|F04] t1_f04_static_dispatch              (1.10s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] ( 21/330) [M1|T1|F05] t1_f05_missing_method_err           (1.10s)
+       Reason: Exit code mismatch: expected 1, got -11
+[FAIL] ( 22/330) [M1|T1|F05] t1_f05_multi_trait_conformance      (1.10s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] ( 23/330) [M1|T1|F05] t1_f05_return_type_mismatch         (1.11s)
+       Reason: Exit code mismatch: expected 1, got -11
+[FAIL] ( 24/330) [M1|T1|F05] t1_f05_signature_mismatch_err       (1.10s)
+       Reason: Exit code mismatch: expected 1, got -11
+[FAIL] ( 25/330) [M1|T1|F05] t1_f05_valid_conformance            (1.10s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] ( 26/330) [M1|T1|F06] t1_f06_fibonacci                    (0.00s)
+[PASS] ( 27/330) [M1|T1|F06] t1_f06_generator_finish             (0.00s)
+[PASS] ( 28/330) [M1|T1|F06] t1_f06_range_gen                    (0.00s)
+[PASS] ( 29/330) [M1|T1|F06] t1_f06_simple_counter               (0.00s)
+[PASS] ( 30/330) [M1|T1|F06] t1_f06_state_preservation           (0.00s)
+[PASS] ( 31/330) [M1|T1|F07] t1_f07_array_iterator               (0.00s)
+[PASS] ( 32/330) [M1|T1|F07] t1_f07_custom_iterator              (0.00s)
+[PASS] ( 33/330) [M1|T1|F07] t1_f07_dict_iterator                (0.00s)
+[PASS] ( 34/330) [M1|T1|F07] t1_f07_for_in_loop                  (0.00s)
+[FAIL] ( 35/330) [M1|T1|F07] t1_f07_manual_next                  (1.11s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] ( 36/330) [M1|T1|F08] t1_f08_async_chain                  (1.10s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] ( 37/330) [M1|T1|F08] t1_f08_async_complex_return         (1.10s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] ( 38/330) [M1|T1|F08] t1_f08_async_timer                  (1.10s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] ( 39/330) [M1|T1|F08] t1_f08_concurrent_tasks             (1.09s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] ( 40/330) [M1|T1|F08] t1_f08_simple_async                 (1.10s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] ( 41/330) [M2|T1|F09] t1_f09_arc_alloc_header             (0.00s)
+[PASS] ( 42/330) [M2|T1|F09] t1_f09_arc_stats                    (0.00s)
+[PASS] ( 43/330) [M2|T1|F09] t1_f09_cli_flag                     (0.00s)
+[PASS] ( 44/330) [M2|T1|F09] t1_f09_dual_mode_build              (0.00s)
+[PASS] ( 45/330) [M2|T1|F09] t1_f09_pragma_directive             (0.00s)
+[PASS] ( 46/330) [M2|T1|F10] t1_f10_assignment_retain            (0.00s)
+[PASS] ( 47/330) [M2|T1|F10] t1_f10_destructor_call              (0.00s)
+[PASS] ( 48/330) [M2|T1|F10] t1_f10_param_retain                 (0.00s)
+[PASS] ( 49/330) [M2|T1|F10] t1_f10_reassign_release             (0.00s)
+[PASS] ( 50/330) [M2|T1|F10] t1_f10_scope_exit_free              (0.00s)
+[PASS] ( 51/330) [M2|T1|F11] t1_f11_backup_cycle_collector       (0.00s)
+[PASS] ( 52/330) [M2|T1|F11] t1_f11_parent_child_cycle           (0.00s)
+[FAIL] ( 53/330) [M2|T1|F11] t1_f11_weak_deref_expired           (1.09s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] ( 54/330) [M2|T1|F11] t1_f11_weak_deref_valid             (0.00s)
+[PASS] ( 55/330) [M2|T1|F11] t1_f11_weak_ref_create              (0.00s)
+[FAIL] ( 56/330) [M2|T1|F12] t1_f12_cyclic_graph_sweep           (1.10s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] ( 57/330) [M2|T1|F12] t1_f12_deep_tree_mark               (0.00s)
+[PASS] ( 58/330) [M2|T1|F12] t1_f12_default_gc_alloc             (0.00s)
+[PASS] ( 59/330) [M2|T1|F12] t1_f12_gc_stats                     (0.00s)
+[PASS] ( 60/330) [M2|T1|F12] t1_f12_manual_collect               (0.00s)
+[PASS] ( 61/330) [M3|T1|F13] t1_f13_array_index_cse              (0.00s)
+[PASS] ( 62/330) [M3|T1|F13] t1_f13_complex_subexpr              (0.00s)
+[PASS] ( 63/330) [M3|T1|F13] t1_f13_identical_loads              (0.00s)
+[PASS] ( 64/330) [M3|T1|F13] t1_f13_ir_dump_verification         (0.02s)
+[PASS] ( 65/330) [M3|T1|F13] t1_f13_pure_arithmetic              (0.00s)
+[PASS] ( 66/330) [M3|T1|F14] t1_f14_debug_abbrev                 (0.01s)
+[PASS] ( 67/330) [M3|T1|F14] t1_f14_debug_flag                   (0.03s)
+[PASS] ( 68/330) [M3|T1|F14] t1_f14_debug_line_matrix            (0.01s)
+[PASS] ( 69/330) [M3|T1|F14] t1_f14_section_headers              (0.03s)
+[PASS] ( 70/330) [M3|T1|F14] t1_f14_subprogram_die               (0.01s)
+[PASS] ( 71/330) [M3|T1|F15] t1_f15_backtrace                    (0.02s)
+[PASS] ( 72/330) [M3|T1|F15] t1_f15_breakpoint_hit               (0.03s)
+[PASS] ( 73/330) [M3|T1|F15] t1_f15_crash_location               (0.01s)
+[PASS] ( 74/330) [M3|T1|F15] t1_f15_line_step                    (0.01s)
+[PASS] ( 75/330) [M3|T1|F15] t1_f15_print_variable               (0.01s)
+[PASS] ( 76/330) [M3|T1|F16] t1_f16_initialize                   (0.03s)
+[PASS] ( 77/330) [M3|T1|F16] t1_f16_initialized_notif            (0.01s)
+[PASS] ( 78/330) [M3|T1|F16] t1_f16_lsp_flag                     (0.02s)
+[PASS] ( 79/330) [M3|T1|F16] t1_f16_malformed_header             (0.01s)
+[PASS] ( 80/330) [M3|T1|F16] t1_f16_shutdown_exit                (0.01s)
+[PASS] ( 81/330) [M3|T1|F17] t1_f17_completion_keywords          (0.02s)
+[PASS] ( 82/330) [M3|T1|F17] t1_f17_definition_goto              (0.02s)
+[PASS] ( 83/330) [M3|T1|F17] t1_f17_diagnostics_syntax           (0.02s)
+[PASS] ( 84/330) [M3|T1|F17] t1_f17_did_change                   (0.01s)
+[PASS] ( 85/330) [M3|T1|F17] t1_f17_hover_doc                    (0.01s)
+[PASS] ( 86/330) [M4|T1|F18] t1_f18_import_crypto                (0.00s)
+[PASS] ( 87/330) [M4|T1|F18] t1_f18_import_json                  (0.00s)
+[PASS] ( 88/330) [M4|T1|F18] t1_f18_import_math                  (0.00s)
+[PASS] ( 89/330) [M4|T1|F18] t1_f18_import_net                   (0.00s)
+[PASS] ( 90/330) [M4|T1|F18] t1_f18_import_time                  (0.00s)
+[PASS] ( 91/330) [M4|T1|F19] t1_f19_close_client                 (0.00s)
+[PASS] ( 92/330) [M4|T1|F19] t1_f19_connect_loopback             (0.00s)
+[PASS] ( 93/330) [M4|T1|F19] t1_f19_net_connect_api              (0.00s)
+[PASS] ( 94/330) [M4|T1|F19] t1_f19_recv_after_connect           (0.00s)
+[PASS] ( 95/330) [M4|T1|F19] t1_f19_send_after_connect           (0.00s)
+[PASS] ( 96/330) [M4|T1|F20] t1_f20_custom_headers               (0.00s)
+[PASS] ( 97/330) [M4|T1|F20] t1_f20_http_get_basic               (0.00s)
+[PASS] ( 98/330) [M4|T1|F20] t1_f20_http_post_basic              (0.00s)
+[PASS] ( 99/330) [M4|T1|F20] t1_f20_response_headers             (0.00s)
+[PASS] (100/330) [M4|T1|F20] t1_f20_status_code_parse            (0.00s)
+[PASS] (101/330) [M4|T1|F21] t1_f21_post_body_recv               (0.00s)
+[PASS] (102/330) [M4|T1|F21] t1_f21_response_headers_send        (0.00s)
+[PASS] (103/330) [M4|T1|F21] t1_f21_route_dispatch               (0.00s)
+[PASS] (104/330) [M4|T1|F21] t1_f21_server_start                 (0.00s)
+[PASS] (105/330) [M4|T1|F21] t1_f21_status_code_send             (0.00s)
+[PASS] (106/330) [M4|T1|F22] t1_f22_anchors                      (0.00s)
+[PASS] (107/330) [M4|T1|F22] t1_f22_char_classes                 (0.00s)
+[PASS] (108/330) [M4|T1|F22] t1_f22_literal_match                (0.00s)
+[PASS] (109/330) [M4|T1|F22] t1_f22_quantifiers                  (0.00s)
+[PASS] (110/330) [M4|T1|F22] t1_f22_replace                      (0.00s)
+[PASS] (111/330) [M5|T1|F23] t1_f23_close_window                 (0.00s)
+[PASS] (112/330) [M5|T1|F23] t1_f23_create_window                (0.00s)
+[PASS] (113/330) [M5|T1|F23] t1_f23_poll_event                   (0.00s)
+[PASS] (114/330) [M5|T1|F23] t1_f23_present_fb                   (0.00s)
+[PASS] (115/330) [M5|T1|F23] t1_f23_title_update                 (0.00s)
+[PASS] (116/330) [M5|T1|F24] t1_f24_headless_exit_clean          (0.00s)
+[PASS] (117/330) [M5|T1|F24] t1_f24_headless_poll                (0.00s)
+[PASS] (118/330) [M5|T1|F24] t1_f24_headless_present             (0.00s)
+[PASS] (119/330) [M5|T1|F24] t1_f24_headless_render_to_file      (0.00s)
+[PASS] (120/330) [M5|T1|F24] t1_f24_unset_display                (0.00s)
+[PASS] (121/330) [M5|T1|F25] t1_f25_color_fidelity               (0.00s)
+[PASS] (122/330) [M5|T1|F25] t1_f25_deflate_decomp               (0.00s)
+[PASS] (123/330) [M5|T1|F25] t1_f25_dimension_check              (0.00s)
+[PASS] (124/330) [M5|T1|F25] t1_f25_scanline_unfilter            (0.00s)
+[PASS] (125/330) [M5|T1|F25] t1_f25_valid_png_decode             (0.00s)
+[PASS] (126/330) [M5|T1|F26] t1_f26_draw_text_basic              (0.00s)
+[PASS] (127/330) [M5|T1|F26] t1_f26_glyph_non_empty              (0.00s)
+[PASS] (128/330) [M5|T1|F26] t1_f26_kerning_advance              (0.00s)
+[PASS] (129/330) [M5|T1|F26] t1_f26_load_font                    (0.00s)
+[PASS] (130/330) [M5|T1|F26] t1_f26_multi_size_raster            (0.00s)
+[PASS] (131/330) [M6|T1|F27] t1_f27_clang_check                  (0.01s)
+[PASS] (132/330) [M6|T1|F27] t1_f27_format_trunc                 (0.01s)
+[PASS] (133/330) [M6|T1|F27] t1_f27_gcc_flags                    (0.01s)
+[PASS] (134/330) [M6|T1|F27] t1_f27_rebuilt_exec                 (0.01s)
+[PASS] (135/330) [M6|T1|F27] t1_f27_unused_vars                  (0.02s)
+[PASS] (136/330) [M6|T1|F28] t1_f28_all_tier1_pass               (0.02s)
+[PASS] (137/330) [M6|T1|F28] t1_f28_all_tier2_pass               (0.01s)
+[PASS] (138/330) [M6|T1|F28] t1_f28_all_tier3_pass               (0.01s)
+[PASS] (139/330) [M6|T1|F28] t1_f28_all_tier4_pass               (0.01s)
+[PASS] (140/330) [M6|T1|F28] t1_f28_test_ready_pub               (0.01s)
+[PASS] (141/330) [M6|T1|F29] t1_f29_enterprise_titan             (0.01s)
+[PASS] (142/330) [M6|T1|F29] t1_f29_existing_test_runner         (0.01s)
+[PASS] (143/330) [M6|T1|F29] t1_f29_pkg_matrix                   (0.01s)
+[PASS] (144/330) [M6|T1|F29] t1_f29_verify_macho_arm64           (0.01s)
+[PASS] (145/330) [M6|T1|F29] t1_f29_verify_pe                    (0.01s)
+[PASS] (146/330) [M6|T1|F30] t1_f30_deep_ast_nesting             (0.00s)
+[PASS] (147/330) [M6|T1|F30] t1_f30_fuzz_1000                    (0.02s)
+[PASS] (148/330) [M6|T1|F30] t1_f30_int64_overflow               (0.00s)
+[PASS] (149/330) [M6|T1|F30] t1_f30_long_ident                   (0.00s)
+[PASS] (150/330) [M6|T1|F30] t1_f30_string_escapes               (0.00s)
+[FAIL] (151/330) [M1|T2|F01] t2_f01_array_generic                (1.10s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (152/330) [M1|T2|F01] t2_f01_deep_monomorph               (2.05s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (153/330) [M1|T2|F01] t2_f01_same_type_param              (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (154/330) [M1|T2|F01] t2_f01_type_inference               (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (155/330) [M1|T2|F01] t2_f01_zero_val_return              (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (156/330) [M1|T2|F02] t2_f02_empty_struct                 (0.00s)
+[PASS] (157/330) [M1|T2|F02] t2_f02_hetero_array                 (0.00s)
+[PASS] (158/330) [M1|T2|F02] t2_f02_large_payload                (0.00s)
+[PASS] (159/330) [M1|T2|F02] t2_f02_recursive                    (0.00s)
+[PASS] (160/330) [M1|T2|F02] t2_f02_zero_init                    (0.00s)
+[PASS] (161/330) [M1|T2|F03] t2_f03_empty_trait                  (0.00s)
+[PASS] (162/330) [M1|T2|F03] t2_f03_generic_trait                (0.00s)
+[PASS] (163/330) [M1|T2|F03] t2_f03_large_trait                  (0.00s)
+[PASS] (164/330) [M1|T2|F03] t2_f03_same_name_diff_trait         (0.00s)
+[PASS] (165/330) [M1|T2|F03] t2_f03_variadic_trait               (0.00s)
+[FAIL] (166/330) [M1|T2|F04] t2_f04_chained_calls                (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (167/330) [M1|T2|F04] t2_f04_empty_struct_impl            (2.05s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (168/330) [M1|T2|F04] t2_f04_generic_impl                 (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (169/330) [M1|T2|F04] t2_f04_multiple_instances           (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (170/330) [M1|T2|F04] t2_f04_override_default             (2.05s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (171/330) [M1|T2|F05] t2_f05_clear_error_format           (0.00s)
+       Reason: Exit code mismatch: expected 1, got 0
+[FAIL] (172/330) [M1|T2|F05] t2_f05_duplicate_impl_err           (2.03s)
+       Reason: Exit code mismatch: expected 1, got -11
+[FAIL] (173/330) [M1|T2|F05] t2_f05_param_types_strict           (2.04s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (174/330) [M1|T2|F05] t2_f05_unimplemented_inherited      (0.00s)
+       Reason: Exit code mismatch: expected 1, got 0
+[FAIL] (175/330) [M1|T2|F05] t2_f05_visibility_check             (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (176/330) [M1|T2|F06] t2_f06_early_termination            (0.00s)
+[FAIL] (177/330) [M1|T2|F06] t2_f06_exception_inside_gen         (2.03s)
+       Reason: Exit code mismatch: expected 0, got -8
+[FAIL] (178/330) [M1|T2|F06] t2_f06_immediate_return             (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (179/330) [M1|T2|F06] t2_f06_large_state_frame            (0.00s)
+[PASS] (180/330) [M1|T2|F06] t2_f06_nested_generators            (0.00s)
+[PASS] (181/330) [M1|T2|F07] t2_f07_10k_iteration                (0.00s)
+[PASS] (182/330) [M1|T2|F07] t2_f07_break_early                  (0.00s)
+[PASS] (183/330) [M1|T2|F07] t2_f07_continue_skip                (0.00s)
+[PASS] (184/330) [M1|T2|F07] t2_f07_empty_iterator               (0.00s)
+[PASS] (185/330) [M1|T2|F07] t2_f07_nested_iteration             (0.00s)
+[FAIL] (186/330) [M1|T2|F08] t2_f08_async_exception              (2.02s)
+       Reason: Exit code mismatch: expected 0, got -8
+[FAIL] (187/330) [M1|T2|F08] t2_f08_async_loop                   (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (188/330) [M1|T2|F08] t2_f08_high_concurrency             (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (189/330) [M1|T2|F08] t2_f08_nested_async                 (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (190/330) [M1|T2|F08] t2_f08_zero_delay                   (2.04s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (191/330) [M2|T2|F09] t2_f09_arc_with_optimizations       (0.00s)
+[FAIL] (192/330) [M2|T2|F09] t2_f09_invalid_gc_flag              (0.00s)
+       Reason: Exit code mismatch: expected 1, got 0
+[PASS] (193/330) [M2|T2|F09] t2_f09_pragma_syntax_variations     (0.00s)
+[PASS] (194/330) [M2|T2|F09] t2_f09_repeated_flag                (0.00s)
+[PASS] (195/330) [M2|T2|F09] t2_f09_zero_alloc_arc               (0.00s)
+[PASS] (196/330) [M2|T2|F10] t2_f10_deep_tree                    (0.00s)
+[FAIL] (197/330) [M2|T2|F10] t2_f10_early_return                 (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (198/330) [M2|T2|F10] t2_f10_exception_unwind             (2.05s)
+       Reason: Exit code mismatch: expected 0, got -8
+[PASS] (199/330) [M2|T2|F10] t2_f10_loop_churn                   (0.00s)
+[PASS] (200/330) [M2|T2|F10] t2_f10_self_assign                  (0.00s)
+[PASS] (201/330) [M2|T2|F11] t2_f11_circular_doubly_linked       (0.00s)
+[PASS] (202/330) [M2|T2|F11] t2_f11_cycle_stress                 (0.00s)
+[PASS] (203/330) [M2|T2|F11] t2_f11_many_weak_refs               (0.00s)
+[PASS] (204/330) [M2|T2|F11] t2_f11_weak_rc_overflow_guard       (0.00s)
+[PASS] (205/330) [M2|T2|F11] t2_f11_weak_use_after_free_safe     (0.00s)
+[PASS] (206/330) [M2|T2|F12] t2_f12_high_churn_loop              (0.00s)
+[PASS] (207/330) [M2|T2|F12] t2_f12_interior_pointer_scan        (0.00s)
+[PASS] (208/330) [M2|T2|F12] t2_f12_large_payload_mmap           (0.00s)
+[PASS] (209/330) [M2|T2|F12] t2_f12_multithread_gc_safety        (0.00s)
+[PASS] (210/330) [M2|T2|F12] t2_f12_zero_allocation              (0.00s)
+[PASS] (211/330) [M3|T2|F13] t2_f13_branch_boundary              (0.00s)
+[PASS] (212/330) [M3|T2|F13] t2_f13_division_safety              (0.00s)
+[FAIL] (213/330) [M3|T2|F13] t2_f13_function_call_barrier        (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (214/330) [M3|T2|F13] t2_f13_store_barrier                (0.00s)
+[PASS] (215/330) [M3|T2|F13] t2_f13_volatile_raw_loads           (0.00s)
+[PASS] (216/330) [M3|T2|F14] t2_f14_dwarf_size_bound             (0.02s)
+[PASS] (217/330) [M3|T2|F14] t2_f14_empty_file_debug             (0.01s)
+[PASS] (218/330) [M3|T2|F14] t2_f14_inlined_lines                (0.01s)
+[PASS] (219/330) [M3|T2|F14] t2_f14_multi_file_debug             (0.01s)
+[PASS] (220/330) [M3|T2|F14] t2_f14_non_debug_strip              (0.01s)
+[PASS] (221/330) [M3|T2|F15] t2_f15_deep_callstack               (0.01s)
+[PASS] (222/330) [M3|T2|F15] t2_f15_gdb_batch_exit_code          (0.01s)
+[PASS] (223/330) [M3|T2|F15] t2_f15_jump_and_continue            (0.01s)
+[PASS] (224/330) [M3|T2|F15] t2_f15_optimized_vs_debug           (0.01s)
+[PASS] (225/330) [M3|T2|F15] t2_f15_watchpoint                   (0.02s)
+[PASS] (226/330) [M3|T2|F16] t2_f16_concurrent_requests          (0.02s)
+[PASS] (227/330) [M3|T2|F16] t2_f16_eof_disconnect               (0.02s)
+[PASS] (228/330) [M3|T2|F16] t2_f16_large_payload                (0.01s)
+[PASS] (229/330) [M3|T2|F16] t2_f16_unknown_method               (0.01s)
+[PASS] (230/330) [M3|T2|F16] t2_f16_utf8_handling                (0.01s)
+[PASS] (231/330) [M3|T2|F17] t2_f17_completion_oob               (0.01s)
+[PASS] (232/330) [M3|T2|F17] t2_f17_definition_builtin           (0.01s)
+[PASS] (233/330) [M3|T2|F17] t2_f17_empty_file_diag              (0.01s)
+[PASS] (234/330) [M3|T2|F17] t2_f17_fuzz_edits                   (0.01s)
+[PASS] (235/330) [M3|T2|F17] t2_f17_hover_unresolved             (0.01s)
+[PASS] (236/330) [M4|T2|F18] t2_f18_duplicate_import             (0.00s)
+[PASS] (237/330) [M4|T2|F18] t2_f18_embedded_fallback            (0.00s)
+[FAIL] (238/330) [M4|T2|F18] t2_f18_missing_module_error         (0.00s)
+       Reason: Exit code mismatch: expected 1, got 0
+[PASS] (239/330) [M4|T2|F18] t2_f18_multi_module_import          (0.00s)
+[PASS] (240/330) [M4|T2|F18] t2_f18_shamil_hinglish              (0.00s)
+[FAIL] (241/330) [M4|T2|F19] t2_f19_connection_refused           (1.75s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (242/330) [M4|T2|F19] t2_f19_invalid_ip                   (0.00s)
+[PASS] (243/330) [M4|T2|F19] t2_f19_large_buffer_send            (0.00s)
+[PASS] (244/330) [M4|T2|F19] t2_f19_rapid_reconnect              (0.00s)
+[PASS] (245/330) [M4|T2|F19] t2_f19_zero_port                    (0.00s)
+[PASS] (246/330) [M4|T2|F20] t2_f20_chunked_transfer             (0.00s)
+[PASS] (247/330) [M4|T2|F20] t2_f20_empty_body                   (0.00s)
+[PASS] (248/330) [M4|T2|F20] t2_f20_large_body                   (0.00s)
+[PASS] (249/330) [M4|T2|F20] t2_f20_malformed_url                (0.00s)
+[PASS] (250/330) [M4|T2|F20] t2_f20_redirect_status              (0.00s)
+[PASS] (251/330) [M4|T2|F21] t2_f21_client_abrupt_disconnect     (0.00s)
+[PASS] (252/330) [M4|T2|F21] t2_f21_concurrent_reqs              (0.00s)
+[PASS] (253/330) [M4|T2|F21] t2_f21_keepalive_pipeline           (0.00s)
+[PASS] (254/330) [M4|T2|F21] t2_f21_large_request                (0.00s)
+[PASS] (255/330) [M4|T2|F21] t2_f21_port_in_use                  (0.00s)
+[PASS] (256/330) [M4|T2|F22] t2_f22_catastrophic_backtrack       (0.00s)
+[PASS] (257/330) [M4|T2|F22] t2_f22_empty_pattern                (0.00s)
+[PASS] (258/330) [M4|T2|F22] t2_f22_large_text_search            (0.00s)
+[PASS] (259/330) [M4|T2|F22] t2_f22_unicode_regex                (0.00s)
+[PASS] (260/330) [M4|T2|F22] t2_f22_unmatched_paren              (0.00s)
+[PASS] (261/330) [M5|T2|F23] t2_f23_event_queue_drain            (0.00s)
+[PASS] (262/330) [M5|T2|F23] t2_f23_rapid_recreate               (0.00s)
+[PASS] (263/330) [M5|T2|F23] t2_f23_win32_pe_target              (0.01s)
+[PASS] (264/330) [M5|T2|F23] t2_f23_x11_wire_packets             (0.00s)
+[PASS] (265/330) [M5|T2|F23] t2_f23_zero_size                    (0.00s)
+[PASS] (266/330) [M5|T2|F24] t2_f24_headless_resize              (0.00s)
+[PASS] (267/330) [M5|T2|F24] t2_f24_headless_state_query         (0.00s)
+[PASS] (268/330) [M5|T2|F24] t2_f24_invalid_display_str          (0.00s)
+[PASS] (269/330) [M5|T2|F24] t2_f24_multithread_headless         (0.00s)
+[PASS] (270/330) [M5|T2|F24] t2_f24_stress_headless_loop         (0.00s)
+[PASS] (271/330) [M5|T2|F25] t2_f25_1x1_minimal_png              (0.00s)
+[PASS] (272/330) [M5|T2|F25] t2_f25_corrupt_signature            (0.00s)
+[PASS] (273/330) [M5|T2|F25] t2_f25_crc_error                    (0.00s)
+[PASS] (274/330) [M5|T2|F25] t2_f25_truncated_png                (0.00s)
+[PASS] (275/330) [M5|T2|F25] t2_f25_zero_dim_png                 (0.00s)
+[PASS] (276/330) [M5|T2|F26] t2_f26_clipped_text                 (0.00s)
+[PASS] (277/330) [M5|T2|F26] t2_f26_corrupted_ttf                (0.00s)
+[PASS] (278/330) [M5|T2|F26] t2_f26_missing_font                 (0.00s)
+[PASS] (279/330) [M5|T2|F26] t2_f26_notdef_fallback              (0.00s)
+[PASS] (280/330) [M5|T2|F26] t2_f26_zero_size_font               (0.00s)
+[PASS] (281/330) [M6|T2|F27] t2_f27_analyzer_clean               (0.01s)
+[PASS] (282/330) [M6|T2|F27] t2_f27_c11_strict                   (0.01s)
+[PASS] (283/330) [M6|T2|F27] t2_f27_c99_strict                   (0.02s)
+[PASS] (284/330) [M6|T2|F27] t2_f27_pedantic                     (0.02s)
+[PASS] (285/330) [M6|T2|F27] t2_f27_rebuild_hash                 (0.02s)
+[PASS] (286/330) [M6|T2|F28] t2_f28_json_schema                  (0.01s)
+[PASS] (287/330) [M6|T2|F28] t2_f28_no_flaky                     (0.01s)
+[PASS] (288/330) [M6|T2|F28] t2_f28_signal_safety                (0.01s)
+[PASS] (289/330) [M6|T2|F28] t2_f28_speed_benchmark              (0.01s)
+[PASS] (290/330) [M6|T2|F28] t2_f28_timeout_resilience           (0.01s)
+[PASS] (291/330) [M6|T2|F29] t2_f29_arm64_disasm                 (0.01s)
+[PASS] (292/330) [M6|T2|F29] t2_f29_ldd_check                    (0.01s)
+[PASS] (293/330) [M6|T2|F29] t2_f29_nx_stack                     (0.01s)
+[PASS] (294/330) [M6|T2|F29] t2_f29_pe_iat_count                 (0.01s)
+[PASS] (295/330) [M6|T2|F29] t2_f29_wasm_binary                  (0.02s)
+[FAIL] (296/330) [M6|T2|F30] t2_f30_code_buf_stress              (1.77s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (297/330) [M6|T2|F30] t2_f30_crater_chaos                 (0.02s)
+[PASS] (298/330) [M6|T2|F30] t2_f30_gc_stress_threads            (0.00s)
+[PASS] (299/330) [M6|T2|F30] t2_f30_malformed_args               (0.02s)
+[PASS] (300/330) [M6|T2|F30] t2_f30_symtab_saturation            (0.00s)
+[FAIL] (301/330) [M1|T3|F01] test_comb01_generics_traits         (1.99s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (302/330) [M1|T3|F06] test_comb02_generators_iterators    (0.00s)
+[FAIL] (303/330) [M1|T3|F06] test_comb03_async_generators        (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (304/330) [M2|T3|F02] test_comb04_arc_generic_structs     (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (305/330) [M2|T3|F10] test_comb05_arc_weak_cycles         (0.00s)
+[FAIL] (306/330) [M3|T3|F01] test_comb06_cse_with_generics       (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (307/330) [M4|T3|F21] test_comb07_http_server_regex_router (0.00s)
+[PASS] (308/330) [M4|T3|F19] test_comb08_http_client_server_loopback (0.00s)
+[PASS] (309/330) [M5|T3|F25] test_comb09_png_decode_to_fb_draw   (0.00s)
+[PASS] (310/330) [M5|T3|F23] test_comb10_ttf_render_to_window    (0.00s)
+[PASS] (311/330) [M5|T3|F23] test_comb11_headless_window_event_loop (0.00s)
+[PASS] (312/330) [M4|T3|F18] test_comb12_stdlib_http_regex_combo (0.00s)
+[PASS] (313/330) [M3|T3|F14] test_comb13_dwarf_gdb_source_step   (0.02s)
+[PASS] (314/330) [M3|T3|F16] test_comb14_lsp_diagnostics_and_completion (0.03s)
+[PASS] (315/330) [M2|T3|F09] test_comb15_arc_gc_dual_mode_matrix (0.00s)
+[FAIL] (316/330) [M1|T3|F01] test_comb16_generic_traits_monomorph_tree (1.99s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (317/330) [M4|T3|F08] test_comb17_async_network_echo      (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (318/330) [M4|T3|F18] test_comb18_regex_capture_json_transform (0.00s)
+[PASS] (319/330) [M5|T3|F25] test_comb19_gui_fb_png_ttf_composite (0.00s)
+[PASS] (320/330) [M3|T3|F13] test_comb20_optimizer_cse_loop_mutation (0.00s)
+[PASS] (321/330) [M4|T4|F18] app01_rest_api_service              (0.00s)
+[PASS] (322/330) [M5|T4|F23] app02_image_filter_pipeline         (0.00s)
+[FAIL] (323/330) [M1|T4|F06] app03_concurrent_task_scheduler     (2.03s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (324/330) [M5|T4|F23] app04_document_font_typesetter      (0.00s)
+[FAIL] (325/330) [M1|T4|F01] app05_generic_collections_library   (2.04s)
+       Reason: Exit code mismatch: expected 0, got -11
+[FAIL] (326/330) [M4|T4|F19] app06_http_reverse_proxy            (2.04s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (327/330) [M5|T4|F23] app07_interactive_gui_shell         (0.00s)
+[FAIL] (328/330) [M4|T4|F22] app08_regex_lexical_analyzer        (2.04s)
+       Reason: Exit code mismatch: expected 0, got -11
+[PASS] (329/330) [M2|T4|F10] app09_deterministic_memory_cache    (0.00s)
+[PASS] (330/330) [M4|T4|F18] app10_full_system_telemetry_agent   (0.00s)
+
+============================================================================
+  E2E TEST RUN SUMMARY
+============================================================================
+  Total Tests : 330
+  Passed      : 267
+  Failed      : 63
+  Timed Out   : 0
+  Skipped     : 0
+  Total Time  : 97.46s
+  Pass Rate   : 80.9%
+============================================================================

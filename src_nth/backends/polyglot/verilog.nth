@@ -1,0 +1,19 @@
+// NTH SOVEREIGN COMPILER: VERILOG RTL EMITTER (src_nth/backends/polyglot/verilog.nth)
+// Synthesizable SystemVerilog Netlist Generator
+
+fn craft_verilog_module(name: str): str:
+    res = "// NTH VERILOG EMITTER\n"
+    res = res + "module " + name + "(\n"
+    res = res + "    input wire clk,\n"
+    res = res + "    output reg [31:0] data_out\n"
+    res = res + ");\n"
+    res = res + "    always @(posedge clk) begin\n"
+    res = res + "        data_out <= 32'h0;\n"
+    res = res + "    end\n"
+    res = res + "endmodule\n"
+    give res
+
+fn emit_verilog_file(name: str, out_path: str): int:
+    code = craft_verilog_module(name)
+    file.write(out_path, code)
+    give 0

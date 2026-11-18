@@ -1,0 +1,36 @@
+import "src_nth/backends/backend_interface.nth"
+
+fn emit_ptx_file(name: str, op_kind: str, out_path: str):
+    code = craft_ptx_kernel(name, op_kind)
+    file.write(out_path, code)
+
+fn craft_ptx_kernel(name: str, op_kind: str): str:
+    ptx = ".version 7.0\n"
+    ptx = ptx + ".target sm_70\n"
+    ptx = ptx + ".visible .entry " + name + "(.param .u32 %in, .param .u32 %out) {\n"
+    ptx = ptx + "  ld.param.u32 %r1, [%in];\n"
+    ptx = ptx + "  " + op_kind + ".u32 %r2, %r1, 1;\n"
+    ptx = ptx + "  st.param.u32 [%out], %r2;\n"
+    ptx = ptx + "  ret;\n"
+    ptx = ptx + "}\n"
+    give ptx
+
+struct PtxBackend:
+    name: str
+    op_kind: str
+    out_path: str
+
+impl Backend for PtxBackend:
+    fn initialize(config: map) -> bool:
+        self.name = config["name"]
+        self.op_kind = config["op_kind"]
+        self.out_path = config["out_path"]
+        return true
+    
+    fn emit_object(ir: NthIRProgram) -> array:
+        code = craft_ptx_kernel(self.name, self.op_kind)
+        file.write(self.out_path, code)
+        return []
+    
+    fn finalize() -> bool:
+        return true

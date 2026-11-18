@@ -1,0 +1,26 @@
+# TEST: test_actor_model
+# FEATURE: 31 - Actor Model
+# TIER: 1
+# MILESTONE: M1
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] actor model verified
+
+import "../../../../src_nth/core/memory_runtime.nth"
+
+global g_mem_rt
+
+actor_spawn(1)
+actor_spawn(2)
+
+send_message(1, 2, 100)
+send_message(1, 2, 200)
+
+msg1 = receive_message(1)
+assert(msg1.sender_id == 2, "Sender ID mismatch")
+assert(msg1.payload == 100, "Payload mismatch 1")
+
+msg2 = receive_message(1)
+assert(msg2.sender_id == 2, "Sender ID mismatch")
+assert(msg2.payload == 200, "Payload mismatch 2")
+
+print("[PASS] actor model verified")

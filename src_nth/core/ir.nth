@@ -96,6 +96,7 @@ global IR_VEC_ADD256 = 88
 global IR_VEC_SUB256 = 89
 global IR_VEC_MUL256 = 90
 global IR_VEC_FMA256 = 91
+global IR_PGO_PROBE = 92
 
 struct NthIRInst:
     op: int
