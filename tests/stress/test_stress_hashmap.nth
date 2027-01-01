@@ -1,0 +1,42 @@
+// =============================================================================
+// STRESS TEST: Pure-NTH O(1) Hash Map
+// =============================================================================
+import "src_nth/core/hash_map.nth"
+
+print("=== Stress Test: Pure-NTH HashMap ===")
+m = hash_map_new(16)
+hash_map_put(m, "alpha", 100)
+hash_map_put(m, "beta", 200)
+hash_map_put(m, "gamma", 300)
+
+assert(hash_map_get(m, "alpha", -1) == 100, "Get alpha")
+assert(hash_map_get(m, "beta", -1) == 200, "Get beta")
+assert(hash_map_get(m, "gamma", -1) == 300, "Get gamma")
+assert(hash_map_get(m, "delta", -1) == -1, "Get missing delta")
+assert(hash_map_has(m, "beta") == 1, "Has beta")
+assert(hash_map_has(m, "delta") == 0, "Not has delta")
+
+// Overwrite
+hash_map_put(m, "alpha", 999)
+assert(hash_map_get(m, "alpha", -1) == 999, "Overwrite alpha")
+
+// High load: insert 1,000 keys with distinct values
+count_to_insert = 1000
+i = 0
+while i < count_to_insert:
+    k = "key_" + str(i)
+    hash_map_put(m, k, i * 7 + 3)
+    i = i + 1
+
+assert(hash_map_count(m) == count_to_insert + 3, "Total key count")
+
+// Verify all 1,000 keys retrieve accurately
+j = 0
+while j < count_to_insert:
+    k = "key_" + str(j)
+    expected = j * 7 + 3
+    actual = hash_map_get(m, k, -1)
+    assert(actual == expected, "Key retrieval match")
+    j = j + 1
+
+print("[PASS] 1,000 Key Stress Test Passed! Final Capacity: ", m.capacity, " Size: ", m.size)

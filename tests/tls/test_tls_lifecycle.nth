@@ -1,0 +1,47 @@
+// =============================================================================
+// TEST: test_tls_lifecycle.nth
+// FEATURE: R5 - High-Level TLSClient Lifecycle & Multiple Requests
+// MILESTONE: M5
+// EXPECT_EXIT: 0
+// EXPECT_STDOUT_CONTAINS: [PASS] test_tls_lifecycle verified
+// =============================================================================
+
+import "lib/tls_client.nth"
+
+client = tls_client_new()
+assert(client.context.ctx != 0, "Client initialized context")
+
+rc = tls_client_connect(client, "127.0.0.1", 19443)
+assert(rc == 1, "Connected via TLSClient")
+assert(client.is_open == 1, "Client is marked open")
+
+// Request 1
+req1 = "SESSION_TEST_1"
+sent1 = tls_client_send(client, req1)
+assert(sent1 == len(req1), "Sent request 1")
+
+buf = raw.alloc(256)
+n1 = tls_client_recv(client, buf, 256)
+assert(n1 > 0, "Received response 1")
+
+// Close session 1
+tls_client_close(client)
+assert(client.is_open == 0, "Client closed")
+
+// Connect session 2 on same context
+rc2 = tls_client_connect(client, "127.0.0.1", 19443)
+assert(rc2 == 1, "Connected session 2")
+assert(client.is_open == 1, "Client is open for session 2")
+
+req2 = "SESSION_TEST_2"
+sent2 = tls_client_send(client, req2)
+assert(sent2 == len(req2), "Sent request 2")
+
+n2 = tls_client_recv(client, buf, 256)
+assert(n2 > 0, "Received response 2")
+
+tls_client_close(client)
+tls_client_free(client)
+raw.free(buf)
+
+print("[PASS] test_tls_lifecycle verified")

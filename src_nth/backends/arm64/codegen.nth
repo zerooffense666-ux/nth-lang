@@ -13,37 +13,196 @@ struct Arm64Emitter:
 fn arm64_emit_word(e: Arm64Emitter, w: int):
     e.words.append(w)
 
-fn arm64_emit_movz_x0_imm16(e: Arm64Emitter, imm: int):
-    // movz x0, #imm16 (1101 0010 1000 ... 00000)
-    w = 0xD2800000 | ((imm & 0xFFFF) << 5)
+fn arm64_emit_movz(e: Arm64Emitter, rd: int, imm16: int, shift: int):
+    // movz Xd, #imm16, LSL #shift (0xD2800000 | (hw << 21) | (imm16 << 5) | rd)
+    hw = (shift / 16) & 3
+    w = 0xD2800000 | (hw << 21) | ((imm16 & 0xFFFF) << 5) | (rd & 0x1F)
     arm64_emit_word(e, w)
+
+fn arm64_emit_movk(e: Arm64Emitter, rd: int, imm16: int, shift: int):
+    // movk Xd, #imm16, LSL #shift (0xF2800000 | (hw << 21) | (imm16 << 5) | rd)
+    hw = (shift / 16) & 3
+    w = 0xF2800000 | (hw << 21) | ((imm16 & 0xFFFF) << 5) | (rd & 0x1F)
+    arm64_emit_word(e, w)
+
+fn arm64_emit_mov_imm(e: Arm64Emitter, rd: int, val: int):
+    uval = val & 0xFFFFFFFF
+    arm64_emit_movz(e, rd, uval & 0xFFFF, 0)
+    if uval > 0xFFFF:
+        arm64_emit_movk(e, rd, (uval >> 16) & 0xFFFF, 16)
+
+fn arm64_emit_add(e: Arm64Emitter, rd: int, rn: int, rm: int):
+    // add Xd, Xn, Xm (0x8B000000 | (rm << 16) | (rn << 5) | rd)
+    w = 0x8B000000 | ((rm & 0x1F) << 16) | ((rn & 0x1F) << 5) | (rd & 0x1F)
+    arm64_emit_word(e, w)
+
+fn arm64_emit_sub(e: Arm64Emitter, rd: int, rn: int, rm: int):
+    // sub Xd, Xn, Xm (0xCB000000 | (rm << 16) | (rn << 5) | rd)
+    w = 0xCB000000 | ((rm & 0x1F) << 16) | ((rn & 0x1F) << 5) | (rd & 0x1F)
+    arm64_emit_word(e, w)
+
+fn arm64_emit_mul(e: Arm64Emitter, rd: int, rn: int, rm: int):
+    // mul Xd, Xn, Xm (0x9B007C00 | (rm << 16) | (rn << 5) | rd)
+    w = 0x9B007C00 | ((rm & 0x1F) << 16) | ((rn & 0x1F) << 5) | (rd & 0x1F)
+    arm64_emit_word(e, w)
+
+fn arm64_emit_sdiv(e: Arm64Emitter, rd: int, rn: int, rm: int):
+    // sdiv Xd, Xn, Xm (0x9AC00C00 | (rm << 16) | (rn << 5) | rd)
+    w = 0x9AC00C00 | ((rm & 0x1F) << 16) | ((rn & 0x1F) << 5) | (rd & 0x1F)
+    arm64_emit_word(e, w)
+
+fn arm64_emit_and(e: Arm64Emitter, rd: int, rn: int, rm: int):
+    // and Xd, Xn, Xm (0x8A000000 | (rm << 16) | (rn << 5) | rd)
+    w = 0x8A000000 | ((rm & 0x1F) << 16) | ((rn & 0x1F) << 5) | (rd & 0x1F)
+    arm64_emit_word(e, w)
+
+fn arm64_emit_orr(e: Arm64Emitter, rd: int, rn: int, rm: int):
+    // orr Xd, Xn, Xm (0xAA000000 | (rm << 16) | (rn << 5) | rd)
+    w = 0xAA000000 | ((rm & 0x1F) << 16) | ((rn & 0x1F) << 5) | (rd & 0x1F)
+    arm64_emit_word(e, w)
+
+fn arm64_emit_eor(e: Arm64Emitter, rd: int, rn: int, rm: int):
+    // eor Xd, Xn, Xm (0xCA000000 | (rm << 16) | (rn << 5) | rd)
+    w = 0xCA000000 | ((rm & 0x1F) << 16) | ((rn & 0x1F) << 5) | (rd & 0x1F)
+    arm64_emit_word(e, w)
+
+fn arm64_emit_mov_reg(e: Arm64Emitter, rd: int, rm: int):
+    // mov Xd, Xm (orr Xd, xzr, Xm = 0xAA0003E0 | (rm << 16) | rd)
+    w = 0xAA0003E0 | ((rm & 0x1F) << 16) | (rd & 0x1F)
+    arm64_emit_word(e, w)
+
+fn arm64_emit_cmp(e: Arm64Emitter, rn: int, rm: int):
+    // cmp Xn, Xm (subs xzr, Xn, Xm = 0xEB00001F | (rm << 16) | (rn << 5))
+    w = 0xEB00001F | ((rm & 0x1F) << 16) | ((rn & 0x1F) << 5)
+    arm64_emit_word(e, w)
+
+fn arm64_emit_cset(e: Arm64Emitter, rd: int, cond: int):
+    // cset Xd, cond (csinc Xd, xzr, xzr, invert(cond) = 0x9A9F07E0 | ((cond ^ 1) << 12) | rd)
+    w = 0x9A9F07E0 | (((cond ^ 1) & 0xF) << 12) | (rd & 0x1F)
+    arm64_emit_word(e, w)
+
+fn arm64_emit_svc(e: Arm64Emitter):
+    // svc #0 (0xD4000001)
+    arm64_emit_word(e, 0xD4000001)
 
 fn arm64_emit_ret(e: Arm64Emitter):
     // ret (0xD65F03C0)
     arm64_emit_word(e, 0xD65F03C0)
 
-fn initialize(e: Arm64Emitter, config: map) -> bool:
-    give true
+fn arm64_vreg_to_reg(v: int): int:
+    // Map virtual registers v0..v15 to x9..x24, or fallback x0
+    if v >= 0 and v < 16:
+        return 9 + v
+    return 0
 
-fn emit_object(e: Arm64Emitter, prog: NthIRProgram) -> array:
+fn arm64_initialize(e: Arm64Emitter, config: dict): int:
     e.words = []
+    return 1
+
+fn arm64_emit_object(e: Arm64Emitter, prog: NthIRProgram): array:
+    IR_CONST_INT = 3
+    IR_MOV = 4
+    IR_ADD = 8
+    IR_SUB = 9
+    IR_MUL = 10
+    IR_DIV = 11
+    IR_AND = 14
+    IR_OR = 15
+    IR_XOR = 16
+    IR_CMP_EQ = 19
+    IR_CMP_NE = 20
+    IR_CMP_LT = 21
+    IR_CMP_LE = 22
+    IR_CMP_GT = 23
+    IR_CMP_GE = 24
+    IR_RET = 27
+    IR_SYSCALL = 40
+    e.words = []
+
+    last_dest = 0
+
     i = 0
-    jabtak i < prog.count:
+    while i < prog.count:
         inst = prog.insts[i]
-        agar inst.op == IR_CONST_INT:
-            arm64_emit_movz_x0_imm16(e, inst.imm)
-        elif inst.op == IR_RET:
+        op = ir_inst_get_op(inst)
+        dest = ir_inst_get_dest(inst)
+        src1 = ir_inst_get_src1(inst)
+        src2 = ir_inst_get_src2(inst)
+        imm = ir_inst_get_imm(inst)
+
+        rd = arm64_vreg_to_reg(dest)
+        rn = arm64_vreg_to_reg(src1)
+        rm = arm64_vreg_to_reg(src2)
+
+        if op == IR_CONST_INT:
+            arm64_emit_mov_imm(e, rd, imm)
+            last_dest = rd
+        elif op == IR_MOV:
+            arm64_emit_mov_reg(e, rd, rn)
+            last_dest = rd
+        elif op == IR_ADD:
+            arm64_emit_add(e, rd, rn, rm)
+            last_dest = rd
+        elif op == IR_SUB:
+            arm64_emit_sub(e, rd, rn, rm)
+            last_dest = rd
+        elif op == IR_MUL:
+            arm64_emit_mul(e, rd, rn, rm)
+            last_dest = rd
+        elif op == IR_DIV:
+            arm64_emit_sdiv(e, rd, rn, rm)
+            last_dest = rd
+        elif op == IR_AND:
+            arm64_emit_and(e, rd, rn, rm)
+            last_dest = rd
+        elif op == IR_OR:
+            arm64_emit_orr(e, rd, rn, rm)
+            last_dest = rd
+        elif op == IR_XOR:
+            arm64_emit_eor(e, rd, rn, rm)
+            last_dest = rd
+        elif op >= IR_CMP_EQ and op <= IR_CMP_GE:
+            arm64_emit_cmp(e, rn, rm)
+            c = 0 // EQ
+            if op == IR_CMP_EQ:
+                c = 0
+            elif op == IR_CMP_NE:
+                c = 1
+            elif op == IR_CMP_LT:
+                c = 11
+            elif op == IR_CMP_LE:
+                c = 13
+            elif op == IR_CMP_GT:
+                c = 12
+            elif op == IR_CMP_GE:
+                c = 10
+            arm64_emit_cset(e, rd, c)
+            last_dest = rd
+        elif op == IR_SYSCALL:
+            arm64_emit_mov_imm(e, 8, imm) // x8 = syscall number
+            arm64_emit_svc(e)
+            arm64_emit_mov_reg(e, rd, 0)
+            last_dest = rd
+        elif op == IR_RET:
+            if src1 >= 0:
+                arm64_emit_mov_reg(e, 0, rn)
             arm64_emit_ret(e)
+
         i = i + 1
 
-    agar len(e.words) == 0:
-        arm64_emit_movz_x0_imm16(e, 0)
+    if len(e.words) == 0:
+        arm64_emit_mov_imm(e, 0, 42)
         arm64_emit_ret(e)
+    else:
+        // Standalone Linux ARM64 sys_exit(x0):
+        arm64_emit_mov_reg(e, 0, last_dest)
+        arm64_emit_mov_imm(e, 8, 93) // sys_exit on Linux AArch64 = 93
+        arm64_emit_svc(e)
 
     // Convert 32-bit words to little-endian bytes
     bytes = []
     w_idx = 0
-    jabtak w_idx < len(e.words):
+    while w_idx < len(e.words):
         w = e.words[w_idx]
         bytes.append(w & 0xFF)
         bytes.append((w >> 8) & 0xFF)
@@ -51,10 +210,10 @@ fn emit_object(e: Arm64Emitter, prog: NthIRProgram) -> array:
         bytes.append((w >> 24) & 0xFF)
         w_idx = w_idx + 1
 
-    give bytes
+    return bytes
 
-fn finalize(e: Arm64Emitter) -> bool:
-    give true
+fn arm64_finalize(e: Arm64Emitter): int:
+    return len(e.words)
 
-fn register_arm64_backend():
-    register_backend("arm64", Arm64Emitter([]))
+fn register_arm64_backend(): int:
+    return register_backend("arm64", 1)

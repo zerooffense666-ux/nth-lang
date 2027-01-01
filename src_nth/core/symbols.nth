@@ -6,6 +6,11 @@
 import "src_nth/core/types.nth"
 import "src_nth/core/ast.nth"
 
+global SCOPE_GLOBAL = 0
+global SCOPE_FUNCTION = 1
+global SCOPE_BLOCK = 2
+global SCOPE_CLOSURE = 3
+
 struct Symbol:
     name: str
     offset: int
@@ -23,14 +28,35 @@ struct Symbol:
     reg: int
 
 fn symbol_new(name: str, type_val: int, offset: int, is_global: int): Symbol:
-    give Symbol(name, offset, is_global, 0, 0, 0, type_val, "", 0, "", 0, 0, 0, 0)
+    return Symbol(name, offset, is_global, 0, 0, 0, type_val, "", 0, "", 0, 0, 0, 0)
+
+fn symbol_new_typed(name: str, type_val: int, struct_type: str, offset: int, is_global: int): Symbol:
+    return Symbol(name, offset, is_global, 0, 0, 0, type_val, struct_type, 0, "", 0, 0, 0, 0)
+
+fn symbol_new_array(name: str, elem_type: int, elem_struct: str, offset: int, is_global: int): Symbol:
+    global TYPE_ARRAY
+    return Symbol(name, offset, is_global, 0, 0, 0, TYPE_ARRAY, "", elem_type, elem_struct, 0, 0, 0, 0)
+
+fn symbol_set_refinement(sym: Symbol, kind: int, bound: int):
+    sym.refinement_kind = kind
+    sym.refinement_bound = bound
+
+fn symbol_is_valid(sym: Symbol): int:
+    global TYPE_UNKNOWN
+    if sym.type != TYPE_UNKNOWN and sym.name != 0 and (peek(sym.name) & 255) != 0:
+        return 1
+    return 0
 
 struct ScopeFrame:
+    kind: int
     symbols: array
     declared_globals: array
 
-fn scope_frame_new(): ScopeFrame:
-    give ScopeFrame([], [])
+fn scope_frame_new(scope_kind: int): ScopeFrame:
+    return ScopeFrame(scope_kind, [], [])
+
+fn scope_frame_get_kind(sf: ScopeFrame): int:
+    return sf.kind
 
 struct FunctionDef:
     name: str
@@ -46,7 +72,7 @@ struct FunctionDef:
     capabilities: int
 
 fn function_def_new(name: str, param_count: int, ret_type: int): FunctionDef:
-    give FunctionDef(name, 0, 0, param_count, [], ret_type, "", 0, 0, 0, 0)
+    return FunctionDef(name, 0, 0, param_count, [], ret_type, "", 0, 0, 0, 0)
 
 struct CallFixup:
     patch_pos: int
@@ -58,27 +84,42 @@ struct SymbolTable:
     globals: array
     funcs: array
     fixups: array
+    structs: array
 
 fn symtab_new(): SymbolTable:
-    initial_scope = scope_frame_new()
-    st = SymbolTable([], 0, [], [], [])
+    global SCOPE_GLOBAL
+    initial_scope = scope_frame_new(SCOPE_GLOBAL)
+    st = SymbolTable([], 0, [], [], [], [])
     st.scope_stack.append(initial_scope)
-    give st
+    return st
 
 fn symtab_push_scope(st: SymbolTable):
-    new_frame = scope_frame_new()
+    global SCOPE_BLOCK
+    new_frame = scope_frame_new(SCOPE_BLOCK)
+    st.scope_stack.append(new_frame)
+    st.scope_depth = st.scope_depth + 1
+
+fn symtab_push_scope_kind(st: SymbolTable, scope_kind: int):
+    new_frame = scope_frame_new(scope_kind)
     st.scope_stack.append(new_frame)
     st.scope_depth = st.scope_depth + 1
 
 fn symtab_pop_scope(st: SymbolTable):
-    agar st.scope_depth > 0:
+    if st.scope_depth > 0:
         new_stack = []
         i = 0
-        jabtak i < st.scope_depth:
+        while i < st.scope_depth:
             new_stack.append(st.scope_stack[i])
             i = i + 1
         st.scope_stack = new_stack
         st.scope_depth = st.scope_depth - 1
+
+fn symtab_current_scope_kind(st: SymbolTable): int:
+    global SCOPE_GLOBAL
+    if st.scope_depth >= 0 and st.scope_depth < len(st.scope_stack):
+        curr_frame = st.scope_stack[st.scope_depth]
+        return scope_frame_get_kind(curr_frame)
+    return SCOPE_GLOBAL
 
 fn symtab_add_local(st: SymbolTable, sym: Symbol):
     curr_frame = st.scope_stack[st.scope_depth]
@@ -87,43 +128,87 @@ fn symtab_add_local(st: SymbolTable, sym: Symbol):
 fn symtab_add_global(st: SymbolTable, sym: Symbol):
     st.globals.append(sym)
 
+fn symtab_add_symbol(st: SymbolTable, sym: Symbol):
+    if sym.is_global == 1 or st.scope_depth == 0:
+        symtab_add_global(st, sym)
+    else:
+        symtab_add_local(st, sym)
+
 fn symtab_find_symbol(st: SymbolTable, name: str): Symbol:
-    // Search from innermost scope outwards
+    global TYPE_UNKNOWN
+    // Search from innermost scope outwards (hierarchical shadowing resolution)
     d = st.scope_depth
-    jabtak d >= 0:
+    while d >= 0:
         frame = st.scope_stack[d]
         count = len(frame.symbols)
         i = 0
-        jabtak i < count:
+        while i < count:
             sym = frame.symbols[i]
-            agar sym.name == name:
-                give sym
+            if nth_str_eq(sym.name, name) == 1:
+                return sym
             i = i + 1
         d = d - 1
 
     // Search global scope
     g_count = len(st.globals)
     j = 0
-    jabtak j < g_count:
+    while j < g_count:
         g_sym = st.globals[j]
-        agar g_sym.name == name:
-            give g_sym
+        if nth_str_eq(g_sym.name, name) == 1:
+            return g_sym
         j = j + 1
 
-    give Symbol("", 0, 0, 0, 0, 0, TYPE_UNKNOWN, "", 0, "", 0, 0, 0, 0)
+    return Symbol("", 0, 0, 0, 0, 0, TYPE_UNKNOWN, "", 0, "", 0, 0, 0, 0)
+
+fn symtab_find_symbol_depth(st: SymbolTable, name: str): int:
+    d = st.scope_depth
+    while d >= 0:
+        frame = st.scope_stack[d]
+        count = len(frame.symbols)
+        i = 0
+        while i < count:
+            sym = frame.symbols[i]
+            if nth_str_eq(sym.name, name) == 1:
+                return d
+            i = i + 1
+        d = d - 1
+
+    g_count = len(st.globals)
+    j = 0
+    while j < g_count:
+        g_sym = st.globals[j]
+        if nth_str_eq(g_sym.name, name) == 1:
+            return 0
+        j = j + 1
+
+    return -1
+
+fn symtab_find_in_current_scope(st: SymbolTable, name: str): Symbol:
+    global TYPE_UNKNOWN
+    if st.scope_depth >= 0 and st.scope_depth < len(st.scope_stack):
+        frame = st.scope_stack[st.scope_depth]
+        count = len(frame.symbols)
+        i = 0
+        while i < count:
+            sym = frame.symbols[i]
+            if nth_str_eq(sym.name, name) == 1:
+                return sym
+            i = i + 1
+    return Symbol("", 0, 0, 0, 0, 0, TYPE_UNKNOWN, "", 0, "", 0, 0, 0, 0)
 
 fn symtab_add_func(st: SymbolTable, fn_def: FunctionDef):
     st.funcs.append(fn_def)
 
 fn symtab_find_func(st: SymbolTable, name: str): FunctionDef:
+    global TYPE_UNKNOWN
     count = len(st.funcs)
     i = 0
-    jabtak i < count:
+    while i < count:
         f = st.funcs[i]
-        agar f.name == name:
-            give f
+        if nth_str_eq(f.name, name) == 1:
+            return f
         i = i + 1
-    give FunctionDef("", 0, 0, 0, [], TYPE_UNKNOWN, "", 0, 0, 0, 0)
+    return FunctionDef("", 0, 0, 0, [], TYPE_UNKNOWN, "", 0, 0, 0, 0)
 
 fn symtab_add_fixup(st: SymbolTable, patch_pos: int, callee: str):
     fix = CallFixup(patch_pos, callee)
@@ -131,5 +216,31 @@ fn symtab_add_fixup(st: SymbolTable, patch_pos: int, callee: str):
 
 fn symtab_promote_cell(st: SymbolTable, name: str):
     sym = symtab_find_symbol(st, name)
-    agar sym.name != "":
+    if nth_str_eq(sym.name, "") == 0:
         sym.is_cell = 1
+
+fn symtab_add_struct(st: SymbolTable, s: StructDef):
+    st.structs.append(s)
+
+fn symtab_find_struct(st: SymbolTable, name: str): StructDef:
+    count = len(st.structs)
+    i = 0
+    while i < count:
+        s = st.structs[i]
+        if nth_str_eq(s.name, name) == 1:
+            return s
+        i = i + 1
+    return StructDef("", [], [], [], 0, 0, 0)
+
+fn symtab_get_struct_field_offset(st: SymbolTable, struct_name: str, field_name: str): int:
+    s = symtab_find_struct(st, struct_name)
+    if nth_str_eq(s.name, "") == 1:
+        return -1
+    return struct_get_field_offset(s, field_name)
+
+fn symtab_get_struct_field_type(st: SymbolTable, struct_name: str, field_name: str): int:
+    global TYPE_UNKNOWN
+    s = symtab_find_struct(st, struct_name)
+    if nth_str_eq(s.name, "") == 1:
+        return TYPE_UNKNOWN
+    return struct_get_field_type(s, field_name)

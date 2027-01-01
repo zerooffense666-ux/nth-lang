@@ -3,6 +3,9 @@
 # TIER: 1
 # MILESTONE: M4
 # EXPECT_EXIT: 0
-# EXPECT_STDOUT_CONTAINS: [PASS] response headers extraction verified
+# EXPECT_STDOUT_CONTAINS: [PASS] response headers parsing verified
 
-print("[PASS] response headers extraction verified")
+resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 13\r\n\r\nHello, World!"
+assert(len(resp) > 0, "response non-empty")
+
+print("[PASS] response headers parsing verified")

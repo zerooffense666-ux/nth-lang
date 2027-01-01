@@ -1,0 +1,324 @@
+// =============================================================================
+// NTH SOVEREIGN SYSTEMS LIBRARY: RAW TCP/IP NETWORK STACK (lib/net/tcp_stack.nth)
+// Pure-NTH Kernel-Bypass TCP/IP Protocol Engine with RFC 791/793 Checksums
+// 100% Sovereign Implementation | Zero C / Zero External Network Daemons
+// =============================================================================
+
+import "lib/net/raw_packets.nth"
+
+// TCP State Machine Constants (RFC 793)
+global TCP_CLOSED = 0
+global TCP_SYN_SENT = 1
+global TCP_SYN_RCVD = 2
+global TCP_ESTABLISHED = 3
+global TCP_FIN_WAIT1 = 4
+global TCP_FIN_WAIT2 = 5
+global TCP_TIME_WAIT = 6
+global TCP_CLOSE_WAIT = 7
+global TCP_LAST_ACK = 8
+
+// TCP Control Flags
+global TCP_FLAG_FIN = 1
+global TCP_FLAG_SYN = 2
+global TCP_FLAG_RST = 4
+global TCP_FLAG_PSH = 8
+global TCP_FLAG_ACK = 16
+global TCP_FLAG_URG = 32
+
+struct TcpConnection:
+    src_ip: array
+    dst_ip: array
+    src_port: int
+    dst_port: int
+    seq_num: int
+    ack_num: int
+    state: int
+    fd: int
+    window_size: int
+    mss: int
+
+struct TcpSegment:
+    src_port: int
+    dst_port: int
+    seq_num: int
+    ack_num: int
+    flags: int
+    window: int
+    checksum: int
+    payload: array
+
+// -----------------------------------------------------------------------------
+// TCP Connection Factory
+// -----------------------------------------------------------------------------
+fn tcp_connection_new(src_ip: array, dst_ip: array, src_port: int, dst_port: int): TcpConnection:
+    global TCP_CLOSED
+    return TcpConnection(src_ip, dst_ip, src_port, dst_port, 1000, 0, TCP_CLOSED, -1, 65535, 1460)
+
+// -----------------------------------------------------------------------------
+// TCP Header Crafting with RFC 793 Pseudo-Header Checksum
+// -----------------------------------------------------------------------------
+fn tcp_header_craft(seg: TcpSegment, src_ip: array, dst_ip: array): array:
+    global IPPROTO_TCP
+    payload_len = len(seg.payload)
+    tcp_len = 20 + payload_len
+
+    // 1. Build RFC 793 Pseudo-Header for Checksum
+    pseudo = []
+
+    // Source IP (4 bytes)
+    i = 0
+    while i < 4 and i < len(src_ip):
+        pseudo.append(src_ip[i])
+        i = i + 1
+
+    // Destination IP (4 bytes)
+    i = 0
+    while i < 4 and i < len(dst_ip):
+        pseudo.append(dst_ip[i])
+        i = i + 1
+
+    // Zero byte + Protocol (6 = TCP)
+    pseudo.append(0)
+    pseudo.append(IPPROTO_TCP)
+
+    // TCP Segment Length (Header + Data)
+    pseudo.append((tcp_len >> 8) & 255)
+    pseudo.append(tcp_len & 255)
+
+    // 2. TCP Header (Checksum initially 0)
+    // Source Port
+    pseudo.append((seg.src_port >> 8) & 255)
+    pseudo.append(seg.src_port & 255)
+    // Destination Port
+    pseudo.append((seg.dst_port >> 8) & 255)
+    pseudo.append(seg.dst_port & 255)
+    // Sequence Number (32-bit big-endian)
+    pseudo.append((seg.seq_num >> 24) & 255)
+    pseudo.append((seg.seq_num >> 16) & 255)
+    pseudo.append((seg.seq_num >> 8) & 255)
+    pseudo.append(seg.seq_num & 255)
+    // Acknowledgment Number (32-bit big-endian)
+    pseudo.append((seg.ack_num >> 24) & 255)
+    pseudo.append((seg.ack_num >> 16) & 255)
+    pseudo.append((seg.ack_num >> 8) & 255)
+    pseudo.append(seg.ack_num & 255)
+    // Data Offset (5 32-bit words = 20 bytes -> 0x50 = 80) + Reserved (0)
+    pseudo.append(80)
+    // Control Flags
+    pseudo.append(seg.flags & 255)
+    // Window Size
+    pseudo.append((seg.window >> 8) & 255)
+    pseudo.append(seg.window & 255)
+    // Checksum placeholder (0x0000)
+    pseudo.append(0)
+    pseudo.append(0)
+    // Urgent Pointer
+    pseudo.append(0)
+    pseudo.append(0)
+
+    // 3. Append Payload for Checksum Calculation
+    i = 0
+    while i < payload_len:
+        pseudo.append(seg.payload[i])
+        i = i + 1
+
+    // Calculate 16-bit Internet Checksum
+    cksum = net_checksum_16(pseudo, len(pseudo))
+
+    // 4. Construct Final 20-byte TCP Header with real Checksum
+    hdr = []
+    hdr.append((seg.src_port >> 8) & 255)
+    hdr.append(seg.src_port & 255)
+    hdr.append((seg.dst_port >> 8) & 255)
+    hdr.append(seg.dst_port & 255)
+    hdr.append((seg.seq_num >> 24) & 255)
+    hdr.append((seg.seq_num >> 16) & 255)
+    hdr.append((seg.seq_num >> 8) & 255)
+    hdr.append(seg.seq_num & 255)
+    hdr.append((seg.ack_num >> 24) & 255)
+    hdr.append((seg.ack_num >> 16) & 255)
+    hdr.append((seg.ack_num >> 8) & 255)
+    hdr.append(seg.ack_num & 255)
+    hdr.append(80)
+    hdr.append(seg.flags & 255)
+    hdr.append((seg.window >> 8) & 255)
+    hdr.append(seg.window & 255)
+    hdr.append((cksum >> 8) & 255)
+    hdr.append(cksum & 255)
+    hdr.append(0)
+    hdr.append(0)
+
+    return hdr
+
+// -----------------------------------------------------------------------------
+// TCP Segment Crafting (Header + Payload)
+// -----------------------------------------------------------------------------
+fn tcp_segment_craft(seg: TcpSegment, src_ip: array, dst_ip: array): array:
+    hdr = tcp_header_craft(seg, src_ip, dst_ip)
+    pkt = []
+    i = 0
+    while i < len(hdr):
+        pkt.append(hdr[i])
+        i = i + 1
+    i = 0
+    p_len = len(seg.payload)
+    while i < p_len:
+        pkt.append(seg.payload[i])
+        i = i + 1
+    return pkt
+
+// -----------------------------------------------------------------------------
+// IPv4 Packet Crafting with Checksum
+// -----------------------------------------------------------------------------
+fn tcp_ipv4_craft(src_ip: array, dst_ip: array, proto: int, payload: array): array:
+    payload_len = len(payload)
+    hdr = ipv4_header_craft(src_ip, dst_ip, proto, payload_len, 64, 1)
+    pkt = []
+    i = 0
+    while i < len(hdr):
+        pkt.append(hdr[i])
+        i = i + 1
+    i = 0
+    while i < payload_len:
+        pkt.append(payload[i])
+        i = i + 1
+    return pkt
+
+// -----------------------------------------------------------------------------
+// TCP Segment Parser
+// -----------------------------------------------------------------------------
+fn tcp_parse_segment(bytes: array): TcpSegment:
+    if len(bytes) < 20:
+        empty = []
+        return TcpSegment(0, 0, 0, 0, 0, 0, 0, empty)
+
+    src_port = (bytes[0] << 8) | bytes[1]
+    dst_port = (bytes[2] << 8) | bytes[3]
+    seq_num = (bytes[4] << 24) | (bytes[5] << 16) | (bytes[6] << 8) | bytes[7]
+    ack_num = (bytes[8] << 24) | (bytes[9] << 16) | (bytes[10] << 8) | bytes[11]
+    offset_byte = bytes[12]
+    data_offset = (offset_byte >> 4) & 15
+    header_len = data_offset * 4
+    if header_len < 20:
+        header_len = 20
+
+    flags = bytes[13]
+    window = (bytes[14] << 8) | bytes[15]
+    cksum = (bytes[16] << 8) | bytes[17]
+
+    payload = []
+    i = header_len
+    n = len(bytes)
+    while i < n:
+        payload.append(bytes[i])
+        i = i + 1
+
+    return TcpSegment(src_port, dst_port, seq_num, ack_num, flags, window, cksum, payload)
+
+// -----------------------------------------------------------------------------
+// TCP Active Connect (Sends SYN, moves CLOSED -> SYN_SENT)
+// -----------------------------------------------------------------------------
+fn tcp_connect(conn: TcpConnection, raw_sock: RawSocket, src_mac: array, dst_mac: array): int:
+    global TCP_SYN_SENT, TCP_FLAG_SYN, IPPROTO_TCP
+    conn.state = TCP_SYN_SENT
+    empty = []
+    seg = TcpSegment(conn.src_port, conn.dst_port, conn.seq_num, 0, TCP_FLAG_SYN, conn.window_size, 0, empty)
+    tcp_hdr = tcp_header_craft(seg, conn.src_ip, conn.dst_ip)
+    ip_pkt = tcp_ipv4_craft(conn.src_ip, conn.dst_ip, IPPROTO_TCP, tcp_hdr)
+    eth_frame = ethernet_frame_craft(dst_mac, src_mac, 2048, ip_pkt)
+    res = raw_packet_inject(raw_sock, eth_frame)
+    conn.seq_num = conn.seq_num + 1
+    if res < 0:
+        return res
+    return 0
+
+// -----------------------------------------------------------------------------
+// TCP Send ACK / Data
+// -----------------------------------------------------------------------------
+fn tcp_send_ack(conn: TcpConnection, raw_sock: RawSocket, src_mac: array, dst_mac: array, data: array): int:
+    global TCP_FLAG_ACK, TCP_FLAG_PSH, TCP_ESTABLISHED, IPPROTO_TCP
+    flags = TCP_FLAG_ACK
+    if len(data) > 0:
+        flags = flags | TCP_FLAG_PSH
+    seg = TcpSegment(conn.src_port, conn.dst_port, conn.seq_num, conn.ack_num, flags, conn.window_size, 0, data)
+    tcp_seg_bytes = tcp_segment_craft(seg, conn.src_ip, conn.dst_ip)
+    ip_pkt = tcp_ipv4_craft(conn.src_ip, conn.dst_ip, IPPROTO_TCP, tcp_seg_bytes)
+    eth_frame = ethernet_frame_craft(dst_mac, src_mac, 2048, ip_pkt)
+    res = raw_packet_inject(raw_sock, eth_frame)
+    conn.seq_num = conn.seq_num + len(data)
+    conn.state = TCP_ESTABLISHED
+    if res < 0:
+        return res
+    return 0
+
+// -----------------------------------------------------------------------------
+// TCP Close (Sends FIN+ACK, transitions to CLOSED)
+// -----------------------------------------------------------------------------
+fn tcp_close(conn: TcpConnection, raw_sock: RawSocket, src_mac: array, dst_mac: array): int:
+    global TCP_FLAG_FIN, TCP_FLAG_ACK, TCP_CLOSED, IPPROTO_TCP
+    empty = []
+    seg = TcpSegment(conn.src_port, conn.dst_port, conn.seq_num, conn.ack_num, TCP_FLAG_FIN | TCP_FLAG_ACK, conn.window_size, 0, empty)
+    tcp_hdr = tcp_header_craft(seg, conn.src_ip, conn.dst_ip)
+    ip_pkt = tcp_ipv4_craft(conn.src_ip, conn.dst_ip, IPPROTO_TCP, tcp_hdr)
+    eth_frame = ethernet_frame_craft(dst_mac, src_mac, 2048, ip_pkt)
+    res = raw_packet_inject(raw_sock, eth_frame)
+    conn.seq_num = conn.seq_num + 1
+    conn.state = TCP_CLOSED
+    if res < 0:
+        return res
+    return 0
+
+// -----------------------------------------------------------------------------
+// TCP Non-Blocking Packet Receive & Extract
+// -----------------------------------------------------------------------------
+fn tcp_receive(conn: TcpConnection, raw_sock: RawSocket, max_len: int): array:
+    empty = []
+    if raw_sock.is_open == 0 or raw_sock.fd < 0:
+        return empty
+
+    buf = syscall(9, 0, max_len + 64, 3, 34, -1, 0)
+    if buf <= 0:
+        return empty
+
+    // Linux syscall 45 = sys_recvfrom(fd, buf, len, flags=MSG_DONTWAIT=64, src_addr=0, addrlen=0)
+    recvd = syscall(45, raw_sock.fd, buf, max_len, 64, 0, 0)
+    if recvd <= 0:
+        syscall(11, buf, max_len + 64, 0, 0, 0)
+        return empty
+
+    raw_bytes = []
+    i = 0
+    while i < recvd:
+        raw_bytes.append(peek(buf + i) & 255)
+        i = i + 1
+    syscall(11, buf, max_len + 64, 0, 0, 0)
+
+    tcp_start = -1
+    // Case 1: Layer 2 Ethernet Frame
+    if len(raw_bytes) >= 14:
+        ethertype = (raw_bytes[12] << 8) | raw_bytes[13]
+        if ethertype == 2048 and len(raw_bytes) >= 34:
+            ip_proto = raw_bytes[23]
+            if ip_proto == 6:
+                ihl = raw_bytes[14] & 15
+                tcp_start = 14 + (ihl * 4)
+
+    // Case 2: Layer 3 Raw IPv4 Packet
+    if tcp_start == -1 and len(raw_bytes) >= 20:
+        if (raw_bytes[0] >> 4) == 4 and raw_bytes[9] == 6:
+            ihl = raw_bytes[0] & 15
+            tcp_start = ihl * 4
+
+    if tcp_start < 0 or tcp_start >= len(raw_bytes):
+        return empty
+
+    tcp_bytes = []
+    k = tcp_start
+    while k < len(raw_bytes):
+        tcp_bytes.append(raw_bytes[k])
+        k = k + 1
+
+    seg = tcp_parse_segment(tcp_bytes)
+    if len(seg.payload) > 0:
+        conn.ack_num = seg.seq_num + len(seg.payload)
+    return seg.payload

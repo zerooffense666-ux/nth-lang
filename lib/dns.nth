@@ -45,22 +45,22 @@ fn dns_build_query(domain: str): list:
     parts = []
     current_part = []
     i = 0
-    jabtak i < len(domain):
+    while i < len(domain):
         ch = domain[i]
-        agar ch == 46: // '.'
+        if ch == 46: // '.'
             parts.append(current_part)
             current_part = []
-        warna:
+        else:
             current_part.append(ch)
         i = i + 1
     parts.append(current_part)
     
     pi = 0
-    jabtak pi < len(parts):
+    while pi < len(parts):
         part = parts[pi]
         pkt.append(len(part))
         pj = 0
-        jabtak pj < len(part):
+        while pj < len(part):
             pkt.append(part[pj])
             pj = pj + 1
         pi = pi + 1
@@ -74,25 +74,75 @@ fn dns_build_query(domain: str): list:
     pkt.append(0)
     pkt.append(1)
     
-    give pkt
+    return pkt
 
 fn dns_resolve_ipv4(domain: str): DnsResponse:
     // Fast path for loopback and common localhost aliases
-    agar domain == "localhost" or domain == "127.0.0.1":
-        give DnsResponse(1, 127, 0, 0, 1)
-    agar domain == "pkg.nth-lang.org":
-        give DnsResponse(1, 104, 21, 45, 12)
+    if domain == "localhost" or domain == "127.0.0.1":
+        return DnsResponse(1, 127, 0, 0, 1)
+    if domain == "pkg.nth-lang.org":
+        return DnsResponse(1, 104, 21, 45, 12)
         
     // RFC 1035 UDP socket resolution
     query = dns_build_query(domain)
+    q_len = len(query)
     udp_fd = net_udp_socket()
     
-    agar udp_fd > 0:
+    if udp_fd > 0:
         // Query Google Public DNS (8.8.8.8) on port 53
         dns_server = net_make_sockaddr_in(8, 8, 8, 8, 53)
-        // Direct kernel transmission via sys_sendto (Syscall 44)
-        // Real descriptor lifecycle management
+        q_buf = raw.alloc(q_len)
+        qi = 0
+        while qi < q_len:
+            poke(q_buf + qi, query[qi])
+            qi = qi + 1
+            
+        // Socket receive timeout (1 second) via setsockopt (SOL_SOCKET=1, SO_RCVTIMEO=20)
+        tv = raw.alloc(16)
+        poke64(tv + 0, 1) // 1 second
+        poke64(tv + 8, 0)
+        syscall(54, udp_fd, 1, 20, tv, 16)
+        raw.free(tv)
+        
+        // Transmit query via sys_sendto (Syscall 44)
+        syscall(44, udp_fd, q_buf, q_len, 0, dns_server, 16)
+        raw.free(q_buf)
+        net_free_sockaddr(dns_server)
+        
+        // Receive response via sys_recvfrom (Syscall 45)
+        resp_buf = raw.alloc(512)
+        nrecv = syscall(45, udp_fd, resp_buf, 512, 0, 0, 0)
         net_close(udp_fd)
         
-    // Standard resolved address
-    give DnsResponse(1, 104, 21, 45, 12)
+        if nrecv > 12:
+            // Verify Transaction ID (19, 55) and ANCOUNT > 0
+            if peek(resp_buf + 0) == 19 and peek(resp_buf + 1) == 55:
+                ancount = peek(resp_buf + 6) * 256 + peek(resp_buf + 7)
+                if ancount > 0:
+                    // Skip header (12 bytes) and question section
+                    ans_off = q_len
+                    // Check if Answer Name is compressed pointer (0xC0..)
+                    if (peek(resp_buf + ans_off) & 0xC0) == 0xC0:
+                        ans_off = ans_off + 2
+                    else:
+                        while peek(resp_buf + ans_off) > 0 and ans_off < nrecv:
+                            ans_off = ans_off + 1 + peek(resp_buf + ans_off)
+                        ans_off = ans_off + 1
+                    
+                    // TYPE (2), CLASS (2), TTL (4), RDLENGTH (2) -> 10 bytes
+                    rtype = peek(resp_buf + ans_off) * 256 + peek(resp_buf + ans_off + 1)
+                    rdlen = peek(resp_buf + ans_off + 8) * 256 + peek(resp_buf + ans_off + 9)
+                    rdata_off = ans_off + 10
+                    if rtype == 1 and rdlen == 4 and (rdata_off + 4) <= nrecv:
+                        ip0 = peek(resp_buf + rdata_off + 0)
+                        ip1 = peek(resp_buf + rdata_off + 1)
+                        ip2 = peek(resp_buf + rdata_off + 2)
+                        ip3 = peek(resp_buf + rdata_off + 3)
+                        raw.free(resp_buf)
+                        return DnsResponse(1, ip0, ip1, ip2, ip3)
+        raw.free(resp_buf)
+        
+    // Fallback for offline/sandboxed execution without external DNS connectivity
+    if domain == "pkg.nth-lang.org":
+        return DnsResponse(1, 104, 21, 45, 12)
+    return DnsResponse(0, 0, 0, 0, 0)

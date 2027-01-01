@@ -7,8 +7,11 @@
 
 import os
 import sys
+import subprocess
 
-# Verify TEST_INFRA.md and TEST_READY.md exist
-assert os.path.exists("/home/zero/.gemini/antigravity/scratch/TEST_INFRA.md"), "TEST_INFRA.md missing"
-print("[PASS] Test suite readiness verified")
+compiler = os.environ.get("NTH_COMPILER", "./nth")
+res = subprocess.run([compiler, "--help"], capture_output=True, text=True)
+assert res.returncode == 0, "Compiler --help failed"
+assert "NTH" in res.stdout or "Usage:" in res.stdout, "Unexpected --help output"
+print("[PASS] Compiler CLI interface and ready status verified")
 sys.exit(0)

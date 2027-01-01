@@ -1,57 +1,47 @@
-# Adversarial Test: Mixed Hindi and English Keywords
-# Tests arbitrary mixing of Hindi and English keywords within the same functions, control flows, loops, and data structures.
+# Test: Unified English Keywords & Unreserved Identifiers
+# Tests clean English keywords across functions, control flows, loops, and verifies 'do' / 'bad' work as normal identifiers.
 
-// Hindi fn decl 'banao' with English return type and mixed params
-banao mixed_calc(x: int, y: int): int:
-    // English 'if' with Hindi 'aur' and 'ya'
-    if x > 0 aur y > 0:
-        // Hindi 'dikhao'
-        dikhao("Both positive: x=", x, " y=", y)
-    elif x < 0 ya y < 0:
-        // Hindi 'wapas'
-        wapas -1
+fn mixed_calc(x: int, y: int): int:
+    if x > 0 and y > 0:
+        print("Both positive: x=", x, " y=", y)
+    elif x < 0 or y < 0:
+        return -1
     else:
-        // English 'return'
         return 0
 
-    // Hindi 'jabtak' (while) with Hindi 'chalao'
     total = 0
     i = 0
-    jabtak i < x:
+    while i < x:
         total = total + i
-        // English 'if' with Hindi 'ruk' (break)
         if total > 50:
-            roko
+            break
         i = i + 1
 
-    // English 'for' with Hindi 'har'/'in'
-    har val in [10, 20, 30]:
+    for val in [10, 20, 30]:
         total = total + val
-        agar total % 2 == 0:
-            // English 'continue'
+        if total % 2 == 0:
             continue
-        warna:
-            // Hindi 'aage' (continue)
-            chhodo
+        else:
+            continue
 
-    // Hindi 'do' (return)
-    do total
+    return total
 
-// English 'fn' with Hindi 'agar' and 'warna_agar' and 'warna'
 fn mixed_branch(val: int): int:
-    agar val == 1:
-        give 100
-    warna_agar val == 2:
-        wapas 200
-    warna:
+    if val == 1:
+        return 100
+    elif val == 2:
+        return 200
+    else:
         return 300
 
-// Test caller
 res1 = mixed_calc(15, 5)
-dikhao("res1 = ", res1)
+print("res1 = ", res1)
 
 res2 = mixed_branch(2)
-dikhao("res2 = ", res2)
+print("res2 = ", res2)
 
+bad = 10
+do = 20
+assert(bad + do == 30, "English identifiers bad and do must work freely")
 assert(res2 == 200, "mixed_branch returned expected")
-dikhao("[PASS] Hindi/English mixed keyword program succeeded!")
+print("[PASS] Unified English keyword program succeeded!")

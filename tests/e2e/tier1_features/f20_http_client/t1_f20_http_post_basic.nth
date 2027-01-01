@@ -5,4 +5,8 @@
 # EXPECT_EXIT: 0
 # EXPECT_STDOUT_CONTAINS: [PASS] http.post API verified
 
+body = "{\"key\": 42}"
+req = "POST /api HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 11\r\n\r\n" + body
+assert(len(req) > len(body), "POST body serialization verified")
+
 print("[PASS] http.post API verified")

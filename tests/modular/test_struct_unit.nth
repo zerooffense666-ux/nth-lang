@@ -1,0 +1,11 @@
+struct Point(x: int, y: int)
+
+p = Point(15, 25)
+print("p.x is: ")
+print(p.x)
+print("p.y is: ")
+print(p.y)
+p.y = 50
+print("Mutated p.y is: ")
+print(p.y)
+return 0

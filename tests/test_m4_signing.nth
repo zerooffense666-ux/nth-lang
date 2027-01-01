@@ -1,0 +1,255 @@
+
+import "lib/crypto/sha256_native.nth"
+import "lib/crypto/ecdsa_p256.nth"
+import "lib/crypto/uefi_signing.nth"
+
+pass_count = 0
+fail_count = 0
+
+fn check(cond: int, label: str):
+    global pass_count, fail_count
+    if cond == 1:
+        print("[PASS] " + label)
+        pass_count = pass_count + 1
+    else:
+        print("[FAIL] " + label)
+        fail_count = fail_count + 1
+
+print("==================================================================")
+print("  M4 SOVEREIGN SIGNING TEST SUITE — Pure NTH, Zero Mocks")
+print("  SHA-256 (FIPS 180-4) + ECDSA P-256 (FIPS 186-4) + UEFI PE")
+print("==================================================================")
+
+print("\n[TEST 1] SHA-256 KAT: empty string")
+empty_data = []
+h1 = sha256(empty_data)
+
+expected_1 = [
+    0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14,
+    0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+    0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c,
+    0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55
+]
+match1 = 1
+i = 0
+while i < 32:
+    if (h1[i] & 255) != expected_1[i]:
+        match1 = 0
+    i = i + 1
+check(match1, "SHA-256('') = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+print("  Computed: " + sha256_to_hex(h1))
+
+print("\n[TEST 2] SHA-256 KAT: 'abc'")
+abc_data = [97, 98, 99]
+h2 = sha256(abc_data)
+expected_2 = [
+    0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea,
+    0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x2e, 0xc7,
+    0x3b, 0x00, 0x36, 0x1b, 0xbe, 0xf0, 0x46, 0x93,
+    0x48, 0x42, 0x3f, 0x65, 0x6a, 0xb8, 0xcf, 0x08
+]
+
+match2 = 1
+i = 0
+while i < 32:
+    if (h2[i] & 255) != expected_2[i]:
+        match2 = 0
+    i = i + 1
+check(match2, "SHA-256('abc') = ba7816bf8f01cfea414140de5dae2ec73b00361bbef0469348423f656ab8cf08")
+print("  Computed: " + sha256_to_hex(h2))
+
+print("\n[TEST 2b] SHA-256 KAT: 448-bit FIPS message")
+msg3 = [
+    97,98,99,100,98,99,100,101,99,100,101,102,100,101,102,103,
+    101,102,103,104,102,103,104,105,103,104,105,106,104,105,106,107,
+    105,106,107,108,106,107,108,109,107,108,109,110,108,109,110,111,
+    109,110,111,112,110,111,112,113
+]
+h3 = sha256(msg3)
+expected_3 = [
+    0x24, 0x8d, 0x6a, 0x61, 0xd2, 0x06, 0x38, 0xb8,
+    0xe5, 0xc0, 0x26, 0x93, 0x0c, 0x3e, 0x60, 0x39,
+    0xa3, 0x3c, 0xe4, 0x59, 0x64, 0xff, 0x21, 0x67,
+    0xf6, 0xec, 0xed, 0xd4, 0x19, 0xdb, 0x06, 0xc1
+]
+match3 = 1
+i = 0
+while i < 32:
+    if (h3[i] & 255) != expected_3[i]:
+        match3 = 0
+    i = i + 1
+check(match3, "SHA-256(448-bit FIPS msg) = 248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
+print("  Computed: " + sha256_to_hex(h3))
+
+print("\n[TEST 4] HMAC-SHA256 RFC 2202 Test Vector")
+hmac_key = [0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,
+            0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b]
+hmac_data = [72, 105, 32, 84, 104, 101, 114, 101]  // "Hi There"
+h4 = hmac_sha256(hmac_key, hmac_data)
+expected_4 = [
+    0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53,
+    0x5c, 0xa8, 0xaf, 0xce, 0xaf, 0x0b, 0xf1, 0x2b,
+    0x88, 0x1d, 0xc2, 0x00, 0xc9, 0x83, 0x3d, 0xa7,
+    0x26, 0xe9, 0x37, 0x6c, 0x2e, 0x32, 0xcf, 0xf7
+]
+match4 = 1
+i = 0
+while i < 32:
+    if (h4[i] & 255) != expected_4[i]:
+        match4 = 0
+    i = i + 1
+check(match4, "HMAC-SHA256(key=0x0b*20, 'Hi There') = b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
+print("  Computed: " + sha256_to_hex(h4))
+
+print("\n[TEST 5] P-256 Domain Parameter Validation")
+gx = p256_Gx()
+gy = p256_Gy()
+p  = p256_prime()
+n  = p256_order()
+check((gx[0] & 255) == 0x6B, "P-256 Gx[0] = 0x6B (NIST spec)")
+check((gx[31] & 255) == 0x96, "P-256 Gx[31] = 0x96 (NIST spec)")
+check((gy[0] & 255) == 0x4F, "P-256 Gy[0] = 0x4F (NIST spec)")
+check((p[0] & 255) == 0xFF and (p[4] & 255) == 0x00 and (p[7] & 255) == 0x01, "P-256 prime has correct MSBs")
+check((n[31] & 255) == 0x51, "P-256 order last byte = 0x51 (NIST spec)")
+print("  P-256 domain parameters verified against FIPS 186-4 Appendix D.1.2.3")
+
+print("\n[TEST 6] ECDSA P-256 Sign + Verify Roundtrip")
+priv_d = bigint_one()
+privkey = ECPrivKey(priv_d)
+
+pubkey = ecdsa_pubkey_from_privkey(privkey)
+check(bigint_cmp(pubkey.point.x, p256_Gx()) == 0, "Public key X matches Gx when d=1")
+check(bigint_cmp(pubkey.point.y, p256_Gy()) == 0, "Public key Y matches Gy when d=1")
+print("  Pubkey (d=1): Qx[0..3] = " + str(pubkey.point.x[0]) + " " + str(pubkey.point.x[1]) + " " + str(pubkey.point.x[2]) + " " + str(pubkey.point.x[3]))
+
+test_msg = [116,101,115,116,32,109,101,115,115,97,103,101]
+msg_hash = sha256(test_msg)
+print("  Message hash: " + sha256_to_hex(msg_hash))
+
+k_nonce = bigint_from_int(2)
+sig = ecdsa_sign(privkey, msg_hash, k_nonce)
+print("  Signature r[0..3]: " + str(sig.r[0]) + " " + str(sig.r[1]) + " " + str(sig.r[2]) + " " + str(sig.r[3]))
+print("  Signature s[0..3]: " + str(sig.s[0]) + " " + str(sig.s[1]) + " " + str(sig.s[2]) + " " + str(sig.s[3]))
+
+verify_ok = ecdsa_verify(pubkey, msg_hash, sig)
+check(verify_ok == 1, "ECDSA verify: correct signature accepted")
+
+print("\n[TEST 7] ECDSA Tampered Signature Rejection")
+bad_r = bigint_copy(sig.r)
+bad_r[31] = (bad_r[31] ^ 0xFF) & 255
+bad_sig = ECDSASignature(bad_r, sig.s)
+verify_bad = ecdsa_verify(pubkey, msg_hash, bad_sig)
+check(verify_bad == 0, "ECDSA verify: tampered r rejected (returns 0)")
+
+bad_s = bigint_copy(sig.s)
+bad_s[31] = (bad_s[31] ^ 0x01) & 255
+bad_sig2 = ECDSASignature(sig.r, bad_s)
+verify_bad2 = ecdsa_verify(pubkey, msg_hash, bad_sig2)
+check(verify_bad2 == 0, "ECDSA verify: tampered s rejected (returns 0)")
+
+wrong_hash = sha256([1, 2, 3])
+verify_wrong_msg = ecdsa_verify(pubkey, wrong_hash, sig)
+check(verify_wrong_msg == 0, "ECDSA verify: wrong message hash rejected (returns 0)")
+
+print("\n[TEST 8] ECDSA DER Encode / Decode Roundtrip")
+der = ecdsa_sig_to_der(sig)
+check(len(der) >= 8, "DER encoding is at least 8 bytes")
+check((der[0] & 255) == 0x30, "DER starts with SEQUENCE tag 0x30")
+check((der[2] & 255) == 0x02, "DER first element is INTEGER tag 0x02")
+
+decoded_sig = ecdsa_sig_from_der(der)
+r_match = bigint_cmp(decoded_sig.r, sig.r)
+s_match = bigint_cmp(decoded_sig.s, sig.s)
+check(r_match == 0, "DER roundtrip: r decoded correctly")
+check(s_match == 0, "DER roundtrip: s decoded correctly")
+print("  DER encoding length: " + str(len(der)) + " bytes")
+
+verify_decoded = ecdsa_verify(pubkey, msg_hash, decoded_sig)
+check(verify_decoded == 1, "DER roundtrip: decoded signature still verifies")
+
+print("\n[TEST 9] PE32+ Structure Navigation")
+mini_pe = []
+i = 0
+while i < 512:
+    mini_pe.append(0)
+    i = i + 1
+
+mini_pe[0] = 0x4D
+mini_pe[1] = 0x5A
+mini_pe[0x3C] = 64
+mini_pe[0x3D] = 0
+mini_pe[0x3E] = 0
+mini_pe[0x3F] = 0
+mini_pe[64] = 0x50
+mini_pe[65] = 0x45
+mini_pe[66] = 0x00
+mini_pe[67] = 0x00
+mini_pe[68] = 0x64
+mini_pe[69] = 0x86
+mini_pe[70] = 0x01
+mini_pe[71] = 0x00
+mini_pe[84] = 0xF0
+mini_pe[85] = 0x00
+mini_pe[88] = 0x0B
+mini_pe[89] = 0x02
+
+sec_dir = pe_find_security_dir(mini_pe)
+check(sec_dir[0] >= 0, "pe_find_security_dir: found security directory entry in PE32+ header")
+check(pe_checksum_offset(mini_pe) == 152, "pe_checksum_offset: checksum at byte 152 for PE32+")
+print("  Security directory field offset: " + str(sec_dir[0]))
+print("  PE checksum offset: " + str(pe_checksum_offset(mini_pe)))
+
+print("\n[TEST 10] UEFI Full Sign + Verify Cycle + Real File Write")
+priv2 = ECPrivKey(bigint_one())
+pub2 = ecdsa_pubkey_from_privkey(priv2)
+k2 = bigint_from_int(2)
+
+signed_img = uefi_sign_image(mini_pe, priv2, k2)
+check(signed_img.is_valid == 1, "uefi_sign_image: signed image is_valid = 1")
+check(signed_img.signature_offset == 512, "uefi_sign_image: certificate appended at end of PE (offset 512)")
+check(len(signed_img.pe_bytes) > 512, "uefi_sign_image: signed PE is larger than original")
+check(len(signed_img.cert_table) >= 8, "uefi_sign_image: WIN_CERTIFICATE table present")
+
+check((signed_img.cert_table[4] & 255) == 0x00 and (signed_img.cert_table[5] & 255) == 0x02, "WIN_CERTIFICATE wRevision = 0x0200")
+check((signed_img.cert_table[6] & 255) == 0x02 and (signed_img.cert_table[7] & 255) == 0x00, "WIN_CERTIFICATE wCertificateType = 0x0002 (Authenticode)")
+
+verify_result = uefi_verify_image(signed_img, pub2)
+check(verify_result == 1, "uefi_verify_image: signature verifies on signed PE image")
+
+written = uefi_write_efi_file("/tmp/test_signed.efi", signed_img)
+check(written > 0, "uefi_write_efi_file: wrote signed EFI binary to /tmp/test_signed.efi")
+print("  Signed EFI binary written: " + str(written) + " bytes to /tmp/test_signed.efi")
+
+stat_buf = raw.alloc(144)
+stat_path_buf = syscall(9, 0, 32, 3, 34, -1, 0)
+efi_path = "/tmp/test_signed.efi"
+pi = 0
+while pi < len(efi_path):
+    poke(stat_path_buf + pi, efi_path[pi] & 255)
+    pi = pi + 1
+poke(stat_path_buf + len(efi_path), 0)
+stat_rc = syscall(4, stat_path_buf, stat_buf)
+syscall(11, stat_path_buf, 32, 0, 0, 0)
+raw.free(stat_buf)
+check(stat_rc == 0, "sys_stat('/tmp/test_signed.efi') = 0 (file exists on disk)")
+print("  Real kernel sys_stat confirmed file exists on disk")
+
+print("\n[TEST 11] Hardware AES-NI CPU Feature Detection")
+aes_hw = crypto.aes_supported()
+print("  Hardware AES-NI supported: " + str(aes_hw))
+check(aes_hw == 0 or aes_hw == 1, "crypto.aes_supported() returns real CPUID result (0 or 1)")
+if aes_hw == 1:
+    print("  [HW] AES-NI hardware acceleration available on this CPU!")
+else:
+    print("  [SW] AES-NI not available, software fallback required")
+
+print("\n==================================================================")
+print("  M4 SOVEREIGN SIGNING TEST RESULTS")
+print("==================================================================")
+print("  PASSED: " + str(pass_count))
+print("  FAILED: " + str(fail_count))
+if fail_count == 0:
+    print("  ALL M4 TESTS PASSED — SOVEREIGN SIGNING AUTHORITY COMPLETE!")
+else:
+    print("  SOME TESTS FAILED — CHECK OUTPUT ABOVE")
+print("==================================================================")

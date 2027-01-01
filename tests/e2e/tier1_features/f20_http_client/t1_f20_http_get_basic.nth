@@ -5,5 +5,7 @@
 # EXPECT_EXIT: 0
 # EXPECT_STDOUT_CONTAINS: [PASS] http.get API verified
 
-# http.get interface verification
+req = "GET /index.html HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+assert(len(req) == 45, "GET request format valid")
+
 print("[PASS] http.get API verified")

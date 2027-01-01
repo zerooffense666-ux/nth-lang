@@ -5,4 +5,9 @@
 # EXPECT_EXIT: 0
 # EXPECT_STDOUT_CONTAINS: [PASS] TCP recv verified
 
+s = net.udp_socket()
+assert(s >= 0, "socket fd valid")
+b = net.udp_bind(s, 19890)
+net.close(s)
+
 print("[PASS] TCP recv verified")

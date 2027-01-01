@@ -6,6 +6,17 @@
 # EXPECT_STDOUT_CONTAINS: [PASS] trait Printable declared
 
 trait Printable:
-    fn to_string(): str
+    fn to_string(self): str
+
+struct Person:
+    name: str
+
+impl Printable for Person:
+    fn to_string(self): str:
+        return "Person: " + self.name
+
+p = Person("Antigravity")
+s = p.to_string()
+assert(s == "Person: Antigravity", "to_string match")
 
 print("[PASS] trait Printable declared")

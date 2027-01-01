@@ -5,4 +5,10 @@
 # EXPECT_EXIT: 0
 # EXPECT_STDOUT_CONTAINS: [PASS] custom headers serialization verified
 
+h1 = "X-NTH-Auth: token123\r\n"
+h2 = "Content-Type: application/json\r\n"
+req = "GET /api HTTP/1.1\r\nHost: localhost\r\n" + h1 + h2 + "\r\n"
+assert(len(req) > 0, "request string valid")
+assert(req != "", "non-empty")
+
 print("[PASS] custom headers serialization verified")

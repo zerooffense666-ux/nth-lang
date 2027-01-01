@@ -1,0 +1,1333 @@
+// =============================================================================
+// NTH SOVEREIGN COMPILER: MILESTONE D SECURITY & FORMAL VERIFIER
+// Capability Sandboxing ([net],[fs],[raw],[sys]) + Interval/Contract Prover
+// =============================================================================
+
+import "src_nth/core/token.nth"
+import "src_nth/core/ast.nth"
+import "src_nth/core/types.nth"
+import "src_nth/tooling/smt_verifier.nth"
+
+global CAP_NONE = 0
+global CAP_NET = 1
+global CAP_FS = 2
+global CAP_RAW = 4
+global CAP_SYS = 8
+global CAP_ALL = 15
+
+// Typed AstNode accessors (safe across both C-seed untyped array elements and Pure-NTH)
+fn sec_n_kind(n: AstNode): int:
+    return n.kind
+
+fn sec_n_op(n: AstNode): int:
+    return n.op
+
+fn sec_n_set_op(n: AstNode, op_v: int):
+    n.op = op_v
+
+fn sec_n_line(n: AstNode): int:
+    return n.line
+
+fn sec_n_val_int(n: AstNode): int:
+    return n.val_int
+
+fn sec_n_val_str(n: AstNode): str:
+    return n.val_str
+
+fn sec_n_name(n: AstNode): str:
+    return n.name
+
+fn sec_n_tname(n: AstNode): str:
+    return n.type_name
+
+fn sec_n_left(n: AstNode): array:
+    return n.left_node
+
+fn sec_n_right(n: AstNode): array:
+    return n.right_node
+
+fn sec_n_cond(n: AstNode): array:
+    return n.cond_node
+
+fn sec_n_then(n: AstNode): array:
+    return n.then_branch
+
+fn sec_n_else(n: AstNode): array:
+    return n.else_branch
+
+fn sec_n_col(n: AstNode): int:
+    return n.col
+
+fn sec_n_children(n: AstNode): array:
+    return n.children
+
+fn sec_n_args(n: AstNode): array:
+    return n.args
+
+struct SecEnv:
+    names: array
+    mins: array
+    maxs: array
+    knowns: array // 0=unknown, 1=interval, 2=nonzero-only
+    arr_names: array
+    arr_lens: array
+
+struct SecCapCtx:
+    fn_names: array
+    fn_caps: array
+    fn_explicit: array
+    fn_dir_req: array
+    fn_eff_req: array
+    fn_callees: array
+    fn_lines: array
+    strict_sandbox: int
+    req_mask: int
+    cur_callees: array
+
+struct SecProgCtx:
+    fn_names: array
+    fn_nodes: array
+    post_list: array
+    err_msg: str
+    proven_cnt: int
+    strict_proofs: int
+
+global g_sec_strict_check = 0
+global g_sec_json_mode = 0
+global g_sec_bounds_check = 0
+global g_sec_proof_bounds = 0
+global g_sec_proof_divs = 0
+global g_sec_diag_lines = []
+global g_sec_diag_cols = []
+global g_sec_diag_cats = []
+global g_sec_diag_msgs = []
+global g_sec_enum_names = []
+global g_sec_enum_vars = []
+global g_sec_cur_ret_type = ""
+
+fn sec_set_options(strict_chk: int, json_m: int):
+    global g_sec_strict_check, g_sec_json_mode
+    g_sec_strict_check = strict_chk
+    g_sec_json_mode = json_m
+
+fn sec_add_diag(ln: int, cl: int, cat: str, msg: str):
+    global g_sec_diag_lines, g_sec_diag_cols, g_sec_diag_cats, g_sec_diag_msgs
+    g_sec_diag_lines.append(ln)
+    g_sec_diag_cols.append(cl)
+    g_sec_diag_cats.append(cat)
+    g_sec_diag_msgs.append(msg)
+
+fn sec_json_escape(s: str): str:
+    if s == "":
+        return ""
+    res = ""
+    i = 0
+    n = len(s)
+    while i < n:
+        c = s[i] & 255
+        if c == 34:
+            res = res + "\\\""
+        elif c == 92:
+            res = res + "\\\\"
+        elif c == 10:
+            res = res + "\\n"
+        elif c == 13:
+            res = res + "\\r"
+        elif c == 9:
+            res = res + "\\t"
+        else:
+            res = res + chr(c)
+        i = i + 1
+    return res
+
+fn sec_print_json_report(src_file: str, is_ok: int):
+    global g_sec_diag_lines, g_sec_diag_cols, g_sec_diag_cats, g_sec_diag_msgs, g_sec_proof_bounds, g_sec_proof_divs
+    ecnt = len(g_sec_diag_msgs)
+    ok_str = "true"
+    if is_ok == 0 or ecnt > 0:
+        ok_str = "false"
+    out_s = "{\"file\":\"" + sec_json_escape(src_file) + "\",\"ok\":" + ok_str + ",\"error_count\":" + str(ecnt) + ",\"warning_count\":0,\"proofs\":{\"bounds\":" + str(g_sec_proof_bounds) + ",\"divisions\":" + str(g_sec_proof_divs) + "},\"diagnostics\":["
+    di = 0
+    while di < ecnt:
+        if di > 0:
+            out_s = out_s + ","
+        out_s = out_s + "{\"severity\":\"error\",\"category\":\"" + sec_json_escape(g_sec_diag_cats[di]) + "\",\"line\":" + str(g_sec_diag_lines[di]) + ",\"col\":" + str(g_sec_diag_cols[di]) + ",\"message\":\"" + sec_json_escape(g_sec_diag_msgs[di]) + "\"}"
+        di = di + 1
+    out_s = out_s + "]}"
+    print(out_s)
+
+fn sec_env_new(): SecEnv:
+    return SecEnv([], [], [], [], [], [])
+
+fn sec_env_clone(env: SecEnv): SecEnv:
+    res = SecEnv([], [], [], [], [], [])
+    i = 0
+    n = len(env.names)
+    while i < n:
+        res.names.append(env.names[i])
+        res.mins.append(env.mins[i])
+        res.maxs.append(env.maxs[i])
+        res.knowns.append(env.knowns[i])
+        i = i + 1
+    ai = 0
+    an = len(env.arr_names)
+    while ai < an:
+        res.arr_names.append(env.arr_names[ai])
+        res.arr_lens.append(env.arr_lens[ai])
+        ai = ai + 1
+    return res
+
+fn sec_env_find(env: SecEnv, name: str): int:
+    i = 0
+    n = len(env.names)
+    while i < n:
+        if nth_str_eq(env.names[i], name) == 1:
+            return i
+        i = i + 1
+    return -1
+
+fn sec_env_set(env: SecEnv, name: str, mn: int, mx: int, kn: int):
+    idx = sec_env_find(env, name)
+    if idx >= 0:
+        env.mins[idx] = mn
+        env.maxs[idx] = mx
+        env.knowns[idx] = kn
+        return
+    env.names.append(name)
+    env.mins.append(mn)
+    env.maxs.append(mx)
+    env.knowns.append(kn)
+
+fn sec_env_set_arr(env: SecEnv, name: str, alen: int):
+    i = 0
+    n = len(env.arr_names)
+    while i < n:
+        if nth_str_eq(env.arr_names[i], name) == 1:
+            env.arr_lens[i] = alen
+            return
+        i = i + 1
+    env.arr_names.append(name)
+    env.arr_lens.append(alen)
+
+fn sec_env_get_arr(env: SecEnv, name: str): int:
+    i = 0
+    n = len(env.arr_names)
+    while i < n:
+        if nth_str_eq(env.arr_names[i], name) == 1:
+            return env.arr_lens[i]
+        i = i + 1
+    return -1
+
+fn sec_env_join(a: SecEnv, b: SecEnv): SecEnv:
+    joined = sec_env_new()
+    i = 0
+    na = len(a.names)
+    while i < na:
+        nm = a.names[i]
+        bi = sec_env_find(b, nm)
+        if bi >= 0:
+            ka = a.knowns[i]
+            kb = b.knowns[bi]
+            if ka == 1 and kb == 1:
+                low_b = a.mins[i]
+                if b.mins[bi] < low_b:
+                    low_b = b.mins[bi]
+                high_b = a.maxs[i]
+                if b.maxs[bi] > high_b:
+                    high_b = b.maxs[bi]
+                sec_env_set(joined, nm, low_b, high_b, 1)
+            elif ka == 2 and kb == 2:
+                sec_env_set(joined, nm, 0, 0, 2)
+            elif ka == 1 and (a.mins[i] > 0 or a.maxs[i] < 0) and kb == 2:
+                sec_env_set(joined, nm, 0, 0, 2)
+            elif ka == 2 and kb == 1 and (b.mins[bi] > 0 or b.maxs[bi] < 0):
+                sec_env_set(joined, nm, 0, 0, 2)
+            else:
+                sec_env_set(joined, nm, 0, 0, 0)
+        else:
+            sec_env_set(joined, nm, 0, 0, 0)
+        i = i + 1
+    ai = 0
+    an = len(a.arr_names)
+    while ai < an:
+        anm = a.arr_names[ai]
+        blen = sec_env_get_arr(b, anm)
+        if blen == a.arr_lens[ai] and blen >= 0:
+            sec_env_set_arr(joined, anm, blen)
+        ai = ai + 1
+    return joined
+
+// -----------------------------------------------------------------------------
+// Part 1: Transitive Capability Sandboxing ([net], [fs], [raw], [sys])
+// -----------------------------------------------------------------------------
+
+fn sec_str_starts_with(s: int, prefix: int): int:
+    if s == 0 or prefix == 0:
+        return 0
+    plen = nth_str_len(prefix)
+    slen = nth_str_len(s)
+    if slen < plen:
+        return 0
+    i = 0
+    while i < plen:
+        if (peek(s + i) & 255) != (peek(prefix + i) & 255):
+            return 0
+        i = i + 1
+    return 1
+
+fn sec_format_caps(mask: int): str:
+    if mask == 0:
+        return "[]"
+    cap_s = ""
+    if (mask & 1) != 0:
+        cap_s = cap_s + "[net]"
+    if (mask & 2) != 0:
+        if cap_s != "":
+            cap_s = cap_s + ","
+        cap_s = cap_s + "[fs]"
+    if (mask & 4) != 0:
+        if cap_s != "":
+            cap_s = cap_s + ","
+        cap_s = cap_s + "[raw]"
+    if (mask & 8) != 0:
+        if cap_s != "":
+            cap_s = cap_s + ","
+        cap_s = cap_s + "[sys]"
+    return cap_s
+
+fn sec_req_for_namespace(ns: str): int:
+    global CAP_NET, CAP_FS, CAP_RAW, CAP_SYS
+    if nth_str_eq(ns, "net") == 1 or nth_str_eq(ns, "p2p") == 1 or nth_str_eq(ns, "http") == 1:
+        return CAP_NET
+    if nth_str_eq(ns, "file") == 1 or nth_str_eq(ns, "dir") == 1:
+        return CAP_FS
+    if nth_str_eq(ns, "raw") == 1 or nth_str_eq(ns, "mmap") == 1 or nth_str_eq(ns, "hardware") == 1 or nth_str_eq(ns, "vga") == 1:
+        return CAP_RAW
+    if nth_str_eq(ns, "os") == 1 or nth_str_eq(ns, "ffi") == 1 or nth_str_eq(ns, "sys") == 1:
+        return CAP_SYS
+    return 0
+
+fn sec_req_for_call_name(cname: str): int:
+    global CAP_NET, CAP_FS, CAP_RAW, CAP_SYS
+    if sec_str_starts_with(cname, "net.") == 1 or sec_str_starts_with(cname, "p2p.") == 1 or sec_str_starts_with(cname, "http.") == 1:
+        return CAP_NET
+    if sec_str_starts_with(cname, "file.") == 1 or sec_str_starts_with(cname, "dir.") == 1:
+        return CAP_FS
+    if sec_str_starts_with(cname, "raw.") == 1 or sec_str_starts_with(cname, "mmap.") == 1 or sec_str_starts_with(cname, "hardware.") == 1 or sec_str_starts_with(cname, "vga.") == 1 or sec_str_starts_with(cname, "raw_") == 1:
+        return CAP_RAW
+    if nth_str_eq(cname, "peek") == 1 or nth_str_eq(cname, "poke") == 1 or nth_str_eq(cname, "peek64") == 1 or nth_str_eq(cname, "poke64") == 1 or sec_str_starts_with(cname, "ptr_cast") == 1:
+        return CAP_RAW
+    if sec_str_starts_with(cname, "os.") == 1 or sec_str_starts_with(cname, "os_") == 1 or sec_str_starts_with(cname, "ffi.") == 1 or sec_str_starts_with(cname, "sys.") == 1:
+        return CAP_SYS
+    if nth_str_eq(cname, "syscall") == 1 or nth_str_eq(cname, "asm") == 1 or nth_str_eq(cname, "__nth_ext_asm") == 1:
+        return CAP_SYS
+    return 0
+
+fn sec_args_are_nodes(k: int): int:
+    global AST_EXPR_CALL, AST_EXPR_METHOD_CALL, AST_EXPR_ARRAY, AST_EXPR_TUPLE, AST_EXPR_DICT, AST_STMT_PRINT, AST_MATCH_CASE
+    if k == AST_EXPR_CALL or k == AST_EXPR_METHOD_CALL or k == AST_EXPR_ARRAY or k == AST_EXPR_TUPLE or k == AST_EXPR_DICT or k == AST_STMT_PRINT or k == AST_MATCH_CASE:
+        return 1
+    return 0
+
+fn sec_scan_ast_caps(node: AstNode, ctx: SecCapCtx):
+    global AST_EXPR_CALL, AST_EXPR_METHOD_CALL
+    if node == 0:
+        return
+    nk = sec_n_kind(node)
+    nname = sec_n_name(node)
+    if nk == AST_EXPR_CALL:
+        ctx.req_mask = ctx.req_mask | sec_req_for_call_name(nname)
+        ctx.cur_callees.append(nname)
+    elif nk == AST_EXPR_METHOD_CALL:
+        ln_arr = sec_n_left(node)
+        if ln_arr != 0 and len(ln_arr) > 0:
+            ns_name = sec_n_name(ln_arr[0])
+            ns_req = sec_req_for_namespace(ns_name)
+            if ns_req != 0:
+                ctx.req_mask = ctx.req_mask | ns_req
+            else:
+                ctx.cur_callees.append(nname)
+
+    l_arr = sec_n_left(node)
+    if l_arr != 0:
+        i = 0
+        while i < len(l_arr):
+            sec_scan_ast_caps(l_arr[i], ctx)
+            i = i + 1
+    r_arr = sec_n_right(node)
+    if r_arr != 0:
+        i = 0
+        while i < len(r_arr):
+            sec_scan_ast_caps(r_arr[i], ctx)
+            i = i + 1
+    c_arr = sec_n_cond(node)
+    if c_arr != 0:
+        i = 0
+        while i < len(c_arr):
+            sec_scan_ast_caps(c_arr[i], ctx)
+            i = i + 1
+    t_arr = sec_n_then(node)
+    if t_arr != 0:
+        i = 0
+        while i < len(t_arr):
+            sec_scan_ast_caps(t_arr[i], ctx)
+            i = i + 1
+    e_arr = sec_n_else(node)
+    if e_arr != 0:
+        i = 0
+        while i < len(e_arr):
+            sec_scan_ast_caps(e_arr[i], ctx)
+            i = i + 1
+    ch_arr = sec_n_children(node)
+    if ch_arr != 0:
+        i = 0
+        while i < len(ch_arr):
+            sec_scan_ast_caps(ch_arr[i], ctx)
+            i = i + 1
+    if sec_args_are_nodes(nk) == 1:
+        a_arr = sec_n_args(node)
+        if a_arr != 0:
+            i = 0
+            while i < len(a_arr):
+                sec_scan_ast_caps(a_arr[i], ctx)
+                i = i + 1
+
+fn sec_find_fn_idx(fn_names: array, name: str): int:
+    i = 0
+    n = len(fn_names)
+    while i < n:
+        if nth_str_eq(fn_names[i], name) == 1:
+            return i
+        i = i + 1
+    return -1
+
+fn sec_record_cap_func(fnode: AstNode, full_name: str, ctx: SecCapCtx):
+    global CAP_ALL, CAP_NONE
+    caps = CAP_ALL
+    expl = 0
+    vi = sec_n_val_int(fnode)
+    if vi >= 256:
+        caps = vi - 256
+        expl = 1
+    elif ctx.strict_sandbox == 1:
+        caps = CAP_NONE
+    ctx.req_mask = 0
+    ctx.cur_callees = []
+    ch = sec_n_children(fnode)
+    ci = 0
+    if ch != 0:
+        while ci < len(ch):
+            sec_scan_ast_caps(ch[ci], ctx)
+            ci = ci + 1
+    ctx.fn_names.append(full_name)
+    ctx.fn_caps.append(caps)
+    ctx.fn_explicit.append(expl)
+    ctx.fn_dir_req.append(ctx.req_mask)
+    ctx.fn_eff_req.append(ctx.req_mask)
+    ctx.fn_callees.append(ctx.cur_callees)
+    ctx.fn_lines.append(sec_n_line(fnode))
+
+fn sec_impl_method_name(dt: str, ms: str): str:
+    return dt + "__" + ms
+
+fn sec_collect_decl_caps(d: AstNode, ctx: SecCapCtx):
+    global AST_DECL_FUNC, AST_DECL_IMPL
+    dk = sec_n_kind(d)
+    if dk == AST_DECL_FUNC:
+        sec_record_cap_func(d, sec_n_name(d), ctx)
+    elif dk == AST_DECL_IMPL:
+        dch = sec_n_children(d)
+        dt = sec_n_tname(d)
+        mi = 0
+        while mi < len(dch):
+            m = dch[mi]
+            if sec_n_kind(m) == AST_DECL_FUNC:
+                m_full = sec_impl_method_name(dt, sec_n_name(m))
+                sec_record_cap_func(m, m_full, ctx)
+            mi = mi + 1
+
+fn sec_verify_capabilities(prog: AstProgram, strict_sandbox: int): str:
+    ctx = SecCapCtx([], [], [], [], [], [], [], strict_sandbox, 0, [])
+
+    di = 0
+    d_cnt = len(prog.decls)
+    while di < d_cnt:
+        sec_collect_decl_caps(prog.decls[di], ctx)
+        di = di + 1
+
+    // Transitive fixed-point callgraph propagation
+    nfn = len(ctx.fn_names)
+    changed = 1
+    step = 0
+    while changed == 1 and step <= nfn:
+        changed = 0
+        ui = 0
+        while ui < nfn:
+            edges = ctx.fn_callees[ui]
+            ei = 0
+            while ei < len(edges):
+                vi = sec_find_fn_idx(ctx.fn_names, edges[ei])
+                if vi >= 0:
+                    merged = ctx.fn_eff_req[ui] | ctx.fn_eff_req[vi]
+                    if merged != ctx.fn_eff_req[ui]:
+                        ctx.fn_eff_req[ui] = merged
+                        changed = 1
+                ei = ei + 1
+            ui = ui + 1
+        step = step + 1
+
+    ui = 0
+    while ui < nfn:
+        if ctx.fn_explicit[ui] == 1 or strict_sandbox == 1:
+            allowed = ctx.fn_caps[ui] & 15
+            disallowed = 15 ^ allowed
+            missing = ctx.fn_eff_req[ui] & disallowed
+            if missing != 0:
+                dir_missing = ctx.fn_dir_req[ui] & disallowed
+                if dir_missing != 0:
+                    return "[NTH Security Sandbox Violation] Line " + str(ctx.fn_lines[ui]) + ": Function '" + ctx.fn_names[ui] + "' performs restricted operations requiring capability " + sec_format_caps(dir_missing) + " (granted: " + sec_format_caps(allowed) + ")."
+                return "[NTH Security Sandbox Violation] Line " + str(ctx.fn_lines[ui]) + ": Function '" + ctx.fn_names[ui] + "' (granted: " + sec_format_caps(allowed) + ") transitively calls helper requiring capability " + sec_format_caps(missing) + " (capability escape blocked)."
+        ui = ui + 1
+
+    return ""
+
+// -----------------------------------------------------------------------------
+// Part 2: Interval Abstract Interpretation & Contract Prover
+// -----------------------------------------------------------------------------
+
+fn sec_iv_const(v: int): Interval:
+    return Interval(v, v, 1)
+
+fn sec_iv_bool(is_true: int): Interval:
+    if is_true == 1:
+        return Interval(1, 1, 1)
+    return Interval(0, 0, 1)
+
+fn sec_add_overflows(a: int, b: int): int:
+    imax = 9223372036854775807
+    imin_s = -9223372036854775807
+    if a > 0:
+        if b > imax - a:
+            return 1
+    if a < 0:
+        if b < imin_s - a:
+            return 1
+    return 0
+
+fn sec_sub_overflows(a: int, b: int): int:
+    imax = 9223372036854775807
+    imin_s = -9223372036854775807
+    if b < 0:
+        if b <= imin_s:
+            return 1
+        if a > imax + b:
+            return 1
+    if b > 0:
+        if a < imin_s + b:
+            return 1
+    return 0
+
+fn sec_mul_overflows(a: int, b: int): int:
+    imax = 9223372036854775807
+    imin_s = -9223372036854775807
+    if a == 0 or b == 0:
+        return 0
+    if a <= imin_s or b <= imin_s:
+        return 1
+    aa = a
+    if aa < 0:
+        aa = 0 - aa
+    ab = b
+    if ab < 0:
+        ab = 0 - ab
+    if ab > 0:
+        if aa > imax / ab:
+            return 1
+    return 0
+
+fn sec_iv_eval_cmp(op: int, lv: Interval, rv: Interval, l_nonzero: int): Interval:
+    global TOK_EQEQ, TOK_NEQ, TOK_LT, TOK_LTE, TOK_GT, TOK_GTE
+    if lv.valid == 0 or rv.valid == 0:
+        if l_nonzero == 1 and rv.valid == 1 and rv.low == 0 and rv.high == 0:
+            if op == TOK_NEQ:
+                return sec_iv_bool(1)
+            if op == TOK_EQEQ:
+                return sec_iv_bool(0)
+        return Interval(0, 0, 0)
+
+    if op == TOK_EQEQ:
+        if lv.low == lv.high and rv.low == rv.high and lv.low == rv.low:
+            return sec_iv_bool(1)
+        if lv.high < rv.low or rv.high < lv.low:
+            return sec_iv_bool(0)
+    elif op == TOK_NEQ:
+        if lv.high < rv.low or rv.high < lv.low:
+            return sec_iv_bool(1)
+        if lv.low == lv.high and rv.low == rv.high and lv.low == rv.low:
+            return sec_iv_bool(0)
+    elif op == TOK_LT:
+        if lv.high < rv.low:
+            return sec_iv_bool(1)
+        if lv.low >= rv.high:
+            return sec_iv_bool(0)
+    elif op == TOK_LTE:
+        if lv.high <= rv.low:
+            return sec_iv_bool(1)
+        if lv.low > rv.high:
+            return sec_iv_bool(0)
+    elif op == TOK_GT:
+        if lv.low > rv.high:
+            return sec_iv_bool(1)
+        if lv.high <= rv.low:
+            return sec_iv_bool(0)
+    elif op == TOK_GTE:
+        if lv.low >= rv.high:
+            return sec_iv_bool(1)
+        if lv.high < rv.low:
+            return sec_iv_bool(0)
+
+    return Interval(0, 0, 0)
+
+fn sec_check_call_contracts(callee_node: AstNode, call_line: int, call_name: str, arg_ivs: array, ctx: SecProgCtx):
+    global AST_STMT_REFINE
+    cargs = sec_n_args(callee_node)
+    call_env = sec_env_new()
+    pi = 0
+    while pi < len(cargs) and pi < len(arg_ivs):
+        aiv = arg_ivs[pi]
+        if aiv.valid == 1:
+            sec_env_set(call_env, cargs[pi], aiv.low, aiv.high, 1)
+        else:
+            sec_env_set(call_env, cargs[pi], 0, 0, 0)
+        pi = pi + 1
+
+    ccond = sec_n_cond(callee_node)
+    ki = 0
+    while ki < len(ccond):
+        ck = ccond[ki]
+        ck_str = sec_n_val_str(ck)
+        ck_conds = sec_n_cond(ck)
+        if (nth_str_eq(ck_str, "param") == 1 or nth_str_eq(ck_str, "pre") == 1) and len(ck_conds) > 0:
+            res_iv = sec_eval_interval(ck_conds[0], call_env, ctx, 0)
+            if res_iv.valid == 1 and res_iv.low == 0 and res_iv.high == 0:
+                msg = "[NTH Formal Proof Violation] Line " + str(call_line) + ": Call to '" + call_name + "' violates requires() " + ck_str + " contract for '" + sec_n_name(ck) + "'!"
+                sec_add_diag(call_line, 1, "contract", msg)
+                ctx.err_msg = msg
+                return
+        ki = ki + 1
+
+    cch = sec_n_children(callee_node)
+    bi = 0
+    while bi < len(cch):
+        bs = cch[bi]
+        if sec_n_kind(bs) == AST_STMT_REFINE:
+            bstr = sec_n_val_str(bs)
+            bconds = sec_n_cond(bs)
+            if nth_str_eq(bstr, "pre") == 1 and len(bconds) > 0:
+                res_iv2 = sec_eval_interval(bconds[0], call_env, ctx, 0)
+                if res_iv2.valid == 1 and res_iv2.low == 0 and res_iv2.high == 0:
+                    msg2 = "[NTH Formal Proof Violation] Line " + str(call_line) + ": Call to '" + call_name + "' requires() violated!"
+                    sec_add_diag(call_line, 1, "contract", msg2)
+                    ctx.err_msg = msg2
+                    return
+        bi = bi + 1
+
+fn sec_eval_interval(expr: AstNode, env: SecEnv, ctx: SecProgCtx, check_ovf: int): Interval:
+    global AST_EXPR_LIT_INT, AST_EXPR_LIT_BOOL, AST_EXPR_IDENT, AST_EXPR_UNARY, AST_EXPR_BINARY, AST_EXPR_CALL, AST_EXPR_INDEX
+    global TOK_MINUS, TOK_NOT, TOK_BANG, TOK_PLUS, TOK_STAR, TOK_SLASH, TOK_PERCENT, TOK_AND, TOK_OR, TOK_AMPAMP, TOK_PIPEPIPE, TOK_AMP, TOK_LSHIFT, TOK_RSHIFT, TOK_URSHIFT
+    global TOK_EQEQ, TOK_NEQ, TOK_LT, TOK_LTE, TOK_GT, TOK_GTE
+    global g_sec_bounds_check, g_sec_proof_bounds, g_sec_proof_divs
+
+    if expr == 0:
+        return Interval(0, 0, 0)
+
+    ek = sec_n_kind(expr)
+    eop = sec_n_op(expr)
+    eline = sec_n_line(expr)
+    ecol = sec_n_col(expr)
+    ename = sec_n_name(expr)
+    evi = sec_n_val_int(expr)
+    el = sec_n_left(expr)
+    er = sec_n_right(expr)
+    ea = sec_n_args(expr)
+
+    if ek == AST_EXPR_LIT_INT:
+        return sec_iv_const(evi)
+    if ek == AST_EXPR_LIT_BOOL:
+        return sec_iv_const(evi)
+
+    if ek == AST_EXPR_IDENT:
+        idx = sec_env_find(env, ename)
+        if idx >= 0:
+            if env.knowns[idx] == 1:
+                return Interval(env.mins[idx], env.maxs[idx], 1)
+        return Interval(0, 0, 0)
+
+    if ek == AST_EXPR_INDEX and len(el) > 0 and len(er) > 0:
+        idx_iv = sec_eval_interval(er[0], env, ctx, check_ovf)
+        if ctx.err_msg != "":
+            return Interval(0, 0, 0)
+        if sec_n_kind(el[0]) == AST_EXPR_IDENT:
+            aname = sec_n_name(el[0])
+            alen = sec_env_get_arr(env, aname)
+            if alen >= 0 and idx_iv.valid == 1 and (check_ovf == 1 or g_sec_bounds_check == 1):
+                if idx_iv.low < 0 or idx_iv.high >= alen:
+                    bmsg = "[NTH Formal Proof Violation] Line " + str(eline) + ": Array index out of bounds for '" + aname + "' (len=" + str(alen) + ")!"
+                    sec_add_diag(eline, ecol, "bounds", bmsg)
+                    if ctx.err_msg == "":
+                        ctx.err_msg = bmsg
+                else:
+                    g_sec_proof_bounds = g_sec_proof_bounds + 1
+        return Interval(0, 0, 0)
+
+    if ek == AST_EXPR_UNARY and len(el) > 0:
+        ch = sec_eval_interval(el[0], env, ctx, check_ovf)
+        if eop == TOK_MINUS and ch.valid == 1:
+            if ch.low > -9223372036854775807:
+                return Interval(0 - ch.high, 0 - ch.low, 1)
+            if check_ovf == 1 and ctx.err_msg == "":
+                ctx.err_msg = "[NTH Formal Proof Violation] Line " + str(eline) + ": Signed negation overflow on INT64_MIN."
+            return Interval(0, 0, 0)
+        if eop == TOK_NOT or eop == TOK_BANG:
+            if ch.valid == 1:
+                if ch.low == 0 and ch.high == 0:
+                    return sec_iv_bool(1)
+                if ch.low > 0 or ch.high < 0:
+                    return sec_iv_bool(0)
+        return Interval(0, 0, 0)
+
+    if ek == AST_EXPR_BINARY and len(el) > 0 and len(er) > 0:
+        lnode = el[0]
+        rnode = er[0]
+        lv = sec_eval_interval(lnode, env, ctx, check_ovf)
+        rv = sec_eval_interval(rnode, env, ctx, check_ovf)
+
+        if eop == TOK_PLUS:
+            if lv.valid == 1 and rv.valid == 1:
+                o_lo = sec_add_overflows(lv.low, rv.low)
+                o_hi = sec_add_overflows(lv.high, rv.high)
+                if o_lo == 1 and o_hi == 1:
+                    if check_ovf == 1 and ctx.err_msg == "":
+                        omsg = "[NTH Formal Proof Violation] Line " + str(eline) + ": Proven signed 64-bit addition overflow."
+                        sec_add_diag(eline, ecol, "overflow", omsg)
+                        ctx.err_msg = omsg
+                    return Interval(0, 0, 0)
+                n_lo = -9223372036854775807
+                if o_lo == 0:
+                    n_lo = lv.low + rv.low
+                n_hi = 9223372036854775807
+                if o_hi == 0:
+                    n_hi = lv.high + rv.high
+                return Interval(n_lo, n_hi, 1)
+            return Interval(0, 0, 0)
+
+        if eop == TOK_MINUS:
+            if lv.valid == 1 and rv.valid == 1:
+                o_lo = sec_sub_overflows(lv.low, rv.high)
+                o_hi = sec_sub_overflows(lv.high, rv.low)
+                if o_lo == 1 and o_hi == 1:
+                    if check_ovf == 1 and ctx.err_msg == "":
+                        omsg2 = "[NTH Formal Proof Violation] Line " + str(eline) + ": Proven signed 64-bit subtraction overflow."
+                        sec_add_diag(eline, ecol, "overflow", omsg2)
+                        ctx.err_msg = omsg2
+                    return Interval(0, 0, 0)
+                n_lo = -9223372036854775807
+                if o_lo == 0:
+                    n_lo = lv.low - rv.high
+                n_hi = 9223372036854775807
+                if o_hi == 0:
+                    n_hi = lv.high - rv.low
+                return Interval(n_lo, n_hi, 1)
+            return Interval(0, 0, 0)
+
+        if eop == TOK_STAR:
+            if lv.valid == 1 and rv.valid == 1:
+                o1 = sec_mul_overflows(lv.low, rv.low)
+                o2 = sec_mul_overflows(lv.low, rv.high)
+                o3 = sec_mul_overflows(lv.high, rv.low)
+                o4 = sec_mul_overflows(lv.high, rv.high)
+                if o1 == 0 and o2 == 0 and o3 == 0 and o4 == 0:
+                    return interval_mul(lv, rv)
+                if lv.low == lv.high and rv.low == rv.high:
+                    if check_ovf == 1 and ctx.err_msg == "":
+                        omsg3 = "[NTH Formal Proof Violation] Line " + str(eline) + ": Proven signed 64-bit multiplication overflow."
+                        sec_add_diag(eline, ecol, "overflow", omsg3)
+                        ctx.err_msg = omsg3
+            return Interval(0, 0, 0)
+
+        if eop == TOK_SLASH or eop == TOK_PERCENT:
+            if rv.valid == 1 and rv.low <= 0 and rv.high >= 0:
+                if check_ovf == 1 and ctx.err_msg == "":
+                    if rv.low == 0 and rv.high == 0 and sec_n_kind(rnode) == AST_EXPR_LIT_INT:
+                        dmsg = "[NTH Formal Proof Violation] Line " + str(eline) + ": Division by zero!"
+                    else:
+                        dmsg = "[NTH Formal Proof Violation] Line " + str(eline) + ": Potential division by zero (divisor interval contains 0)!"
+                    sec_add_diag(eline, ecol, "division", dmsg)
+                    ctx.err_msg = dmsg
+                return Interval(0, 0, 0)
+            if rv.valid == 1:
+                g_sec_proof_divs = g_sec_proof_divs + 1
+            if eop == TOK_SLASH and lv.valid == 1 and rv.valid == 1:
+                return interval_div(lv, rv)
+            return Interval(0, 0, 0)
+
+        if eop == TOK_AMP:
+            if rv.valid == 1 and rv.low >= 0 and rv.high >= 0:
+                u = rv.high
+                if lv.valid == 1 and lv.low >= 0 and lv.high < u:
+                    u = lv.high
+                return Interval(0, u, 1)
+            if lv.valid == 1 and lv.low >= 0 and lv.high >= 0:
+                return Interval(0, lv.high, 1)
+            return Interval(0, 0, 0)
+
+        if eop == TOK_LSHIFT or eop == TOK_RSHIFT or eop == TOK_URSHIFT:
+            if rv.valid == 1 and (rv.high >= 64 or rv.low < 0):
+                if check_ovf == 1 and ctx.err_msg == "":
+                    smsg = "[NTH Formal Proof Violation] Line " + str(eline) + ": Bitshift amount out of 64-bit integer bounds!"
+                    sec_add_diag(eline, ecol, "overflow", smsg)
+                    ctx.err_msg = smsg
+            return Interval(0, 0, 0)
+
+        if eop == TOK_AND or eop == TOK_AMPAMP:
+            if lv.valid == 1 and lv.low == 0 and lv.high == 0:
+                return sec_iv_bool(0)
+            if rv.valid == 1 and rv.low == 0 and rv.high == 0:
+                return sec_iv_bool(0)
+            if lv.valid == 1 and rv.valid == 1 and (lv.low > 0 or lv.high < 0) and (rv.low > 0 or rv.high < 0):
+                return sec_iv_bool(1)
+            return Interval(0, 0, 0)
+
+        if eop == TOK_OR or eop == TOK_PIPEPIPE:
+            if lv.valid == 1 and (lv.low > 0 or lv.high < 0):
+                return sec_iv_bool(1)
+            if rv.valid == 1 and (rv.low > 0 or rv.high < 0):
+                return sec_iv_bool(1)
+            if lv.valid == 1 and rv.valid == 1 and lv.low == 0 and lv.high == 0 and rv.low == 0 and rv.high == 0:
+                return sec_iv_bool(0)
+            return Interval(0, 0, 0)
+
+        if eop >= TOK_EQEQ and eop <= TOK_GTE:
+            l_nz = 0
+            if sec_n_kind(lnode) == AST_EXPR_IDENT:
+                li = sec_env_find(env, sec_n_name(lnode))
+                if li >= 0:
+                    if env.knowns[li] == 2:
+                        l_nz = 1
+            return sec_iv_eval_cmp(eop, lv, rv, l_nz)
+
+    if ek == AST_EXPR_CALL:
+        ci = sec_find_fn_idx(ctx.fn_names, ename)
+        arg_ivs = []
+        ai = 0
+        while ai < len(ea):
+            aiv = sec_eval_interval(ea[ai], env, ctx, check_ovf)
+            arg_ivs.append(aiv)
+            ai = ai + 1
+        if ci >= 0 and ctx.err_msg == "":
+            sec_check_call_contracts(ctx.fn_nodes[ci], eline, ename, arg_ivs, ctx)
+
+    return Interval(0, 0, 0)
+
+fn sec_narrow_env_with_cond(env: SecEnv, cond: AstNode, ctx: SecProgCtx):
+    global AST_EXPR_BINARY, AST_EXPR_IDENT, TOK_AND, TOK_AMPAMP, TOK_EQEQ, TOK_NEQ, TOK_LT, TOK_LTE, TOK_GT, TOK_GTE
+    if cond == 0:
+        return
+    ck = sec_n_kind(cond)
+    if ck != AST_EXPR_BINARY:
+        return
+    cop = sec_n_op(cond)
+    cl = sec_n_left(cond)
+    cr = sec_n_right(cond)
+    if (cop == TOK_AND or cop == TOK_AMPAMP) and len(cl) > 0 and len(cr) > 0:
+        sec_narrow_env_with_cond(env, cl[0], ctx)
+        sec_narrow_env_with_cond(env, cr[0], ctx)
+        return
+    if len(cl) == 0 or len(cr) == 0:
+        return
+    ln = cl[0]
+    rn = cr[0]
+    if sec_n_kind(ln) != AST_EXPR_IDENT:
+        return
+    lname = sec_n_name(ln)
+    saved_err = ctx.err_msg
+    riv = sec_eval_interval(rn, env, ctx, 0)
+    ctx.err_msg = saved_err
+    if riv.valid == 0:
+        return
+    idx = sec_env_find(env, lname)
+    low_b = -9223372036854775807
+    high_b = 9223372036854775807
+    kn = 0
+    if idx >= 0:
+        kn = env.knowns[idx]
+        if kn == 1:
+            low_b = env.mins[idx]
+            high_b = env.maxs[idx]
+
+    if cop == TOK_EQEQ and riv.low == riv.high:
+        sec_env_set(env, lname, riv.low, riv.high, 1)
+    elif cop == TOK_NEQ and riv.low == 0 and riv.high == 0:
+        if kn == 1 and (low_b > 0 or high_b < 0):
+            return
+        sec_env_set(env, lname, 0, 0, 2)
+    elif cop == TOK_GT:
+        nlo = riv.low
+        if riv.low < 9223372036854775807:
+            nlo = riv.low + 1
+        if nlo > low_b:
+            low_b = nlo
+        sec_env_set(env, lname, low_b, high_b, 1)
+    elif cop == TOK_GTE:
+        nlo = riv.low
+        if nlo > low_b:
+            low_b = nlo
+        sec_env_set(env, lname, low_b, high_b, 1)
+    elif cop == TOK_LT:
+        nhi = riv.high
+        if riv.high > -9223372036854775807:
+            nhi = riv.high - 1
+        if nhi < high_b:
+            high_b = nhi
+        sec_env_set(env, lname, low_b, high_b, 1)
+    elif cop == TOK_LTE:
+        nhi = riv.high
+        if nhi < high_b:
+            high_b = nhi
+        sec_env_set(env, lname, low_b, high_b, 1)
+
+fn sec_env_is_empty(env: SecEnv): int:
+    i = 0
+    n = len(env.names)
+    while i < n:
+        if env.knowns[i] == 1 and env.mins[i] > env.maxs[i]:
+            return 1
+        i = i + 1
+    return 0
+
+fn sec_verify_contract_node(cn: AstNode, env: SecEnv, ctx: SecProgCtx):
+    if cn == 0:
+        return
+    cnd_arr = sec_n_cond(cn)
+    if len(cnd_arr) == 0:
+        return
+    civ = sec_eval_interval(cnd_arr[0], env, ctx, ctx.strict_proofs)
+    if ctx.err_msg != "":
+        return
+    if civ.valid == 1 and civ.low > 0:
+        sec_n_set_op(cn, 99)
+        ctx.proven_cnt = ctx.proven_cnt + 1
+        sec_narrow_env_with_cond(env, cnd_arr[0], ctx)
+        return
+    if civ.valid == 1 and civ.low == 0 and civ.high == 0:
+        ctx.err_msg = "[NTH Formal Proof Violation] Line " + str(sec_n_line(cn)) + ": Contract (" + sec_n_val_str(cn) + ") statically proven FALSE!"
+        return
+    sec_narrow_env_with_cond(env, cnd_arr[0], ctx)
+
+fn sec_widen_loop_vars(node: AstNode, env: SecEnv):
+    global AST_STMT_ASSIGN
+    if node == 0:
+        return
+    if sec_n_kind(node) == AST_STMT_ASSIGN:
+        wname = sec_n_name(node)
+        if wname == "":
+            nl = sec_n_left(node)
+            if len(nl) > 0:
+                wname = sec_n_name(nl[0])
+        if wname != "":
+            sec_env_set(env, wname, 0, 0, 0)
+        return
+    tb = sec_n_then(node)
+    i = 0
+    while i < len(tb):
+        sec_widen_loop_vars(tb[i], env)
+        i = i + 1
+    eb = sec_n_else(node)
+    i = 0
+    while i < len(eb):
+        sec_widen_loop_vars(eb[i], env)
+        i = i + 1
+    ch = sec_n_children(node)
+    i = 0
+    while i < len(ch):
+        sec_widen_loop_vars(ch[i], env)
+        i = i + 1
+
+fn sec_check_single_post(pcn: AstNode, penv: SecEnv, stmt_line: int, ctx: SecProgCtx):
+    pc_arr = sec_n_cond(pcn)
+    if len(pc_arr) == 0:
+        return
+    civ = sec_eval_interval(pc_arr[0], penv, ctx, ctx.strict_proofs)
+    if ctx.err_msg != "":
+        return
+    if civ.valid == 1 and civ.low == 0 and civ.high == 0:
+        pmsg = "[NTH Formal Proof Violation] Line " + str(stmt_line) + ": Return expression violates ensures() postcondition!"
+        sec_add_diag(stmt_line, 1, "contract", pmsg)
+        ctx.err_msg = pmsg
+
+fn sec_find_enum_idx(ename: str): int:
+    global g_sec_enum_names
+    i = 0
+    n = len(g_sec_enum_names)
+    while i < n:
+        if nth_str_eq(g_sec_enum_names[i], ename) == 1:
+            return i
+        i = i + 1
+    return -1
+
+fn sec_check_match_exhaustive(stmt: AstNode, ctx: SecProgCtx):
+    global AST_MATCH_DEFAULT, AST_MATCH_CASE, AST_EXPR_MEMBER, AST_EXPR_IDENT, g_sec_enum_vars, g_sec_enum_names
+    arms = sec_n_children(stmt)
+    if arms == 0:
+        return
+    has_default = 0
+    ename = ""
+    covered = []
+    ai = 0
+    while ai < len(arms):
+        arm = arms[ai]
+        ak = sec_n_kind(arm)
+        if ak == AST_MATCH_DEFAULT:
+            has_default = 1
+        elif ak == AST_MATCH_CASE:
+            pats = sec_n_args(arm)
+            pi = 0
+            while pi < len(pats):
+                p = pats[pi]
+                if sec_n_kind(p) == AST_EXPR_MEMBER:
+                    pl = sec_n_left(p)
+                    if len(pl) > 0 and sec_n_kind(pl[0]) == AST_EXPR_IDENT:
+                        ename = sec_n_name(pl[0])
+                        covered.append(sec_n_name(p))
+                pi = pi + 1
+        ai = ai + 1
+    if has_default == 1 or ename == "":
+        return
+    eidx = sec_find_enum_idx(ename)
+    if eidx < 0:
+        return
+    evars = g_sec_enum_vars[eidx]
+    vi = 0
+    while vi < len(evars):
+        vname = evars[vi]
+        found = 0
+        ci = 0
+        while ci < len(covered):
+            if nth_str_eq(covered[ci], vname) == 1:
+                found = 1
+                break
+            ci = ci + 1
+        if found == 0:
+            mln = sec_n_line(stmt)
+            mmsg = "[NTH Strict Audit Error] Line " + str(mln) + ": Non-exhaustive match on enum '" + ename + "' (missing '" + vname + "')!"
+            sec_add_diag(mln, 1, "audit", mmsg)
+            ctx.err_msg = mmsg
+            return
+        vi = vi + 1
+
+fn sec_verify_stmt_list(stmts: array, env: SecEnv, ctx: SecProgCtx):
+    global AST_STMT_RETURN, AST_STMT_BREAK, AST_STMT_CONTINUE, g_sec_strict_check
+    if stmts == 0:
+        return
+    term = 0
+    i = 0
+    n = len(stmts)
+    while i < n:
+        st = stmts[i]
+        if g_sec_strict_check == 1 and term == 1:
+            uln = sec_n_line(st)
+            umsg = "[NTH Strict Audit Error] Line " + str(uln) + ": Unreachable statement after return/break/continue!"
+            sec_add_diag(uln, 1, "audit", umsg)
+            ctx.err_msg = umsg
+            return
+        sec_verify_stmt(st, env, ctx)
+        if ctx.err_msg != "":
+            return
+        sk = sec_n_kind(st)
+        if sk == AST_STMT_RETURN or sk == AST_STMT_BREAK or sk == AST_STMT_CONTINUE:
+            term = 1
+        i = i + 1
+
+fn sec_verify_stmt(stmt: AstNode, env: SecEnv, ctx: SecProgCtx):
+    global AST_STMT_ASSIGN, AST_STMT_RETURN, AST_STMT_IF, AST_STMT_WHILE, AST_STMT_FOR, AST_STMT_EXPR, AST_STMT_PRINT, AST_STMT_UNSAFE, AST_STMT_REFINE, AST_STMT_MATCH
+    global AST_EXPR_IDENT, AST_EXPR_ARRAY, AST_EXPR_CALL, AST_EXPR_LIT_STR, AST_EXPR_LIT_INT, AST_EXPR_LIT_BOOL
+    global g_sec_strict_check, g_sec_cur_ret_type
+    if stmt == 0 or ctx.err_msg != "":
+        return
+
+    sk = sec_n_kind(stmt)
+    sline = sec_n_line(stmt)
+    sl = sec_n_left(stmt)
+    sr = sec_n_right(stmt)
+    sc = sec_n_cond(stmt)
+    sthen = sec_n_then(stmt)
+    selse = sec_n_else(stmt)
+    sch = sec_n_children(stmt)
+    sargs = sec_n_args(stmt)
+
+    if sk == AST_STMT_ASSIGN:
+        if len(sl) > 0:
+            sec_eval_interval(sl[0], env, ctx, ctx.strict_proofs)
+        if ctx.err_msg != "":
+            return
+        riv = Interval(0, 0, 0)
+        if len(sr) > 0:
+            riv = sec_eval_interval(sr[0], env, ctx, ctx.strict_proofs)
+        if ctx.err_msg != "":
+            return
+        tname = sec_n_name(stmt)
+        is_plain = 0
+        if len(sl) == 0:
+            is_plain = 1
+        elif sec_n_kind(sl[0]) == AST_EXPR_IDENT:
+            is_plain = 1
+            if tname == "":
+                tname = sec_n_name(sl[0])
+        if tname != "" and is_plain == 1:
+            if len(sr) > 0 and sec_n_kind(sr[0]) == AST_EXPR_ARRAY:
+                sec_env_set_arr(env, tname, len(sec_n_children(sr[0])))
+            if riv.valid == 1:
+                sec_env_set(env, tname, riv.low, riv.high, 1)
+            else:
+                sec_env_set(env, tname, 0, 0, 0)
+
+    elif sk == AST_STMT_EXPR:
+        if len(sch) > 0:
+            sec_eval_interval(sch[0], env, ctx, ctx.strict_proofs)
+
+    elif sk == AST_STMT_PRINT:
+        ai = 0
+        while ai < len(sargs):
+            sec_eval_interval(sargs[ai], env, ctx, ctx.strict_proofs)
+            ai = ai + 1
+
+    elif sk == AST_STMT_REFINE:
+        if nth_str_eq(sec_n_val_str(stmt), "post") == 0:
+            sec_verify_contract_node(stmt, env, ctx)
+
+    elif sk == AST_STMT_RETURN:
+        if g_sec_strict_check == 1 and g_sec_cur_ret_type != "" and len(sr) > 0:
+            rk = sec_n_kind(sr[0])
+            is_int_ret = 0
+            if nth_str_eq(g_sec_cur_ret_type, "int") == 1 or nth_str_eq(g_sec_cur_ret_type, "i64") == 1 or nth_str_eq(g_sec_cur_ret_type, "u64") == 1 or nth_str_eq(g_sec_cur_ret_type, "i32") == 1 or nth_str_eq(g_sec_cur_ret_type, "u32") == 1:
+                is_int_ret = 1
+            if is_int_ret == 1 and rk == AST_EXPR_LIT_STR:
+                rmsg = "[NTH Strict Audit Error] Line " + str(sline) + ": Return type mismatch: expected '" + g_sec_cur_ret_type + "', got 'str'!"
+                sec_add_diag(sline, 1, "audit", rmsg)
+                ctx.err_msg = rmsg
+                return
+            if nth_str_eq(g_sec_cur_ret_type, "str") == 1 and (rk == AST_EXPR_LIT_INT or rk == AST_EXPR_LIT_BOOL):
+                rmsg2 = "[NTH Strict Audit Error] Line " + str(sline) + ": Return type mismatch: expected 'str', got 'int'!"
+                sec_add_diag(sline, 1, "audit", rmsg2)
+                ctx.err_msg = rmsg2
+                return
+        ret_iv = Interval(0, 0, 0)
+        if len(sr) > 0:
+            ret_iv = sec_eval_interval(sr[0], env, ctx, ctx.strict_proofs)
+        if ctx.err_msg != "":
+            return
+        if len(ctx.post_list) > 0:
+            penv = sec_env_clone(env)
+            if ret_iv.valid == 1:
+                sec_env_set(penv, "result", ret_iv.low, ret_iv.high, 1)
+                sec_env_set(penv, "res", ret_iv.low, ret_iv.high, 1)
+            else:
+                sec_env_set(penv, "result", 0, 0, 0)
+                sec_env_set(penv, "res", 0, 0, 0)
+            pi = 0
+            while pi < len(ctx.post_list):
+                sec_check_single_post(ctx.post_list[pi], penv, sline, ctx)
+                if ctx.err_msg != "":
+                    return
+                pi = pi + 1
+
+    elif sk == AST_STMT_IF:
+        if len(sc) > 0:
+            sec_eval_interval(sc[0], env, ctx, ctx.strict_proofs)
+        if ctx.err_msg != "":
+            return
+        then_env = sec_env_clone(env)
+        if len(sc) > 0:
+            sec_narrow_env_with_cond(then_env, sc[0], ctx)
+        then_empty = sec_env_is_empty(then_env)
+        if then_empty == 0:
+            sec_verify_stmt_list(sthen, then_env, ctx)
+            if ctx.err_msg != "":
+                return
+        else_env = sec_env_clone(env)
+        sec_verify_stmt_list(selse, else_env, ctx)
+        if ctx.err_msg != "":
+            return
+        if then_empty == 1:
+            merged = sec_env_clone(else_env)
+        else:
+            merged = sec_env_join(then_env, else_env)
+        env.names = merged.names
+        env.mins = merged.mins
+        env.maxs = merged.maxs
+        env.knowns = merged.knowns
+        env.arr_names = merged.arr_names
+        env.arr_lens = merged.arr_lens
+
+    elif sk == AST_STMT_WHILE or sk == AST_STMT_FOR:
+        loop_entry_env = sec_env_clone(env)
+        bi = 0
+        while bi < len(sthen):
+            bs = sthen[bi]
+            if sec_n_kind(bs) == AST_STMT_REFINE:
+                if nth_str_eq(sec_n_val_str(bs), "invariant") == 1:
+                    bs_conds = sec_n_cond(bs)
+                    if len(bs_conds) > 0:
+                        iiv = sec_eval_interval(bs_conds[0], loop_entry_env, ctx, ctx.strict_proofs)
+                        if ctx.err_msg != "":
+                            return
+                        if iiv.valid == 1 and iiv.low == 0 and iiv.high == 0:
+                            ctx.err_msg = "[NTH Formal Proof Violation] Line " + str(sec_n_line(bs)) + ": Loop invariant statically FALSE on entry!"
+                            return
+            bi = bi + 1
+        wi = 0
+        while wi < len(sthen):
+            sec_widen_loop_vars(sthen[wi], env)
+            wi = wi + 1
+        if sk == AST_STMT_FOR and len(sc) > 0:
+            it_ex = sc[0]
+            lvar = sec_n_name(stmt)
+            if sec_n_kind(it_ex) == AST_EXPR_CALL and nth_str_eq(sec_n_name(it_ex), "range") == 1 and lvar != "":
+                ra = sec_n_args(it_ex)
+                if len(ra) == 1:
+                    b_iv = sec_eval_interval(ra[0], env, ctx, 0)
+                    if b_iv.valid == 1 and b_iv.high > 0:
+                        sec_env_set(env, lvar, 0, b_iv.high - 1, 1)
+                elif len(ra) >= 2:
+                    lo_iv = sec_eval_interval(ra[0], env, ctx, 0)
+                    hi_iv = sec_eval_interval(ra[1], env, ctx, 0)
+                    if lo_iv.valid == 1 and hi_iv.valid == 1 and hi_iv.high > lo_iv.low:
+                        sec_env_set(env, lvar, lo_iv.low, hi_iv.high - 1, 1)
+        elif len(sc) > 0:
+            sec_eval_interval(sc[0], env, ctx, ctx.strict_proofs)
+        if ctx.err_msg != "":
+            return
+        sec_verify_stmt_list(sthen, env, ctx)
+
+    elif sk == AST_STMT_MATCH:
+        if len(sc) > 0:
+            sec_eval_interval(sc[0], env, ctx, ctx.strict_proofs)
+        if ctx.err_msg != "":
+            return
+        if g_sec_strict_check == 1:
+            sec_check_match_exhaustive(stmt, ctx)
+
+    elif sk == AST_STMT_UNSAFE:
+        sec_verify_stmt_list(sch, env, ctx)
+
+fn sec_verify_func(fn_node: AstNode, ctx: SecProgCtx):
+    global AST_STMT_REFINE, g_sec_cur_ret_type
+    env = sec_env_new()
+    ctx.post_list = []
+    g_sec_cur_ret_type = sec_n_tname(fn_node)
+    fconds = sec_n_cond(fn_node)
+    ki = 0
+    while ki < len(fconds):
+        ck = fconds[ki]
+        if nth_str_eq(sec_n_val_str(ck), "post") == 1:
+            ctx.post_list.append(ck)
+        else:
+            ck_c = sec_n_cond(ck)
+            if len(ck_c) > 0:
+                sec_narrow_env_with_cond(env, ck_c[0], ctx)
+        ki = ki + 1
+
+    fch = sec_n_children(fn_node)
+    bi = 0
+    while bi < len(fch):
+        bs = fch[bi]
+        if sec_n_kind(bs) == AST_STMT_REFINE:
+            if nth_str_eq(sec_n_val_str(bs), "post") == 1:
+                ctx.post_list.append(bs)
+        bi = bi + 1
+
+    sec_verify_stmt_list(fch, env, ctx)
+    g_sec_cur_ret_type = ""
+
+fn sec_register_decl_node(d: AstNode, ctx: SecProgCtx):
+    global AST_DECL_FUNC, AST_DECL_IMPL, AST_DECL_ENUM, g_sec_enum_names, g_sec_enum_vars
+    dk = sec_n_kind(d)
+    if dk == AST_DECL_FUNC:
+        ctx.fn_names.append(sec_n_name(d))
+        ctx.fn_nodes.append(d)
+    elif dk == AST_DECL_ENUM:
+        g_sec_enum_names.append(sec_n_name(d))
+        g_sec_enum_vars.append(sec_n_args(d))
+    elif dk == AST_DECL_IMPL:
+        dch = sec_n_children(d)
+        dt = sec_n_tname(d)
+        mi = 0
+        while mi < len(dch):
+            m = dch[mi]
+            if sec_n_kind(m) == AST_DECL_FUNC:
+                m_full2 = sec_impl_method_name(dt, sec_n_name(m))
+                ctx.fn_names.append(m_full2)
+                ctx.fn_nodes.append(m)
+            mi = mi + 1
+
+fn sec_verify_decl_node(d: AstNode, ctx: SecProgCtx):
+    global AST_DECL_FUNC, AST_DECL_IMPL
+    dk = sec_n_kind(d)
+    if dk == AST_DECL_FUNC:
+        sec_verify_func(d, ctx)
+    elif dk == AST_DECL_IMPL:
+        dch = sec_n_children(d)
+        mi = 0
+        while mi < len(dch):
+            m = dch[mi]
+            if sec_n_kind(m) == AST_DECL_FUNC:
+                sec_verify_func(m, ctx)
+                if ctx.err_msg != "":
+                    return
+            mi = mi + 1
+
+fn sec_verify_program(prog: AstProgram, strict_sandbox: int, strict_proofs: int): str:
+    global g_sec_bounds_check, g_sec_json_mode, g_sec_proof_bounds, g_sec_proof_divs
+    global g_sec_diag_lines, g_sec_diag_cols, g_sec_diag_cats, g_sec_diag_msgs
+    global g_sec_enum_names, g_sec_enum_vars, g_sec_cur_ret_type
+    g_sec_proof_bounds = 0
+    g_sec_proof_divs = 0
+    g_sec_diag_lines = []
+    g_sec_diag_cols = []
+    g_sec_diag_cats = []
+    g_sec_diag_msgs = []
+    g_sec_enum_names = []
+    g_sec_enum_vars = []
+    g_sec_cur_ret_type = ""
+    g_sec_bounds_check = strict_proofs
+    if g_sec_json_mode == 1:
+        g_sec_bounds_check = 1
+
+    cap_err = sec_verify_capabilities(prog, strict_sandbox)
+    if cap_err != "":
+        sec_add_diag(1, 1, "capability", cap_err)
+        return cap_err
+
+    ctx = SecProgCtx([], [], [], "", 0, strict_proofs)
+    di = 0
+    while di < len(prog.decls):
+        sec_register_decl_node(prog.decls[di], ctx)
+        di = di + 1
+
+    di = 0
+    while di < len(prog.decls):
+        sec_verify_decl_node(prog.decls[di], ctx)
+        if ctx.err_msg != "":
+            return ctx.err_msg
+        di = di + 1
+
+    top_env = sec_env_new()
+    ctx.post_list = []
+    sec_verify_stmt_list(prog.stmts, top_env, ctx)
+    if ctx.err_msg != "":
+        return ctx.err_msg
+
+    if strict_proofs == 1 and g_sec_json_mode == 0:
+        print("[SPARK-Formal] ✓ Capabilities verified, ", ctx.proven_cnt, " contracts mathematically discharged at compile time.")
+
+    return ""

@@ -42,74 +42,74 @@ packed wire struct WireMessage:
 // 2. Zero-Copy In-Memory Deserialization: Cast memory pointer directly to wire struct
 // Zero allocations, zero parsing passes, 0 nanoseconds latency.
 mk wire_cast(ptr: int): int:
-    give ptr
+    return ptr
 
 // 3. Raw Wire Byte-Level Accessors
 mk wire_read_u8(ptr: int, off: int): int:
-    give peek(ptr + off) & 0xFF
+    return peek(ptr + off) & 0xFF
 
 mk wire_read_u16(ptr: int, off: int): int:
     b0 = peek(ptr + off) & 0xFF
     b1 = peek(ptr + off + 1) & 0xFF
-    give b0 | (b1 << 8)
+    return b0 | (b1 << 8)
 
 mk wire_read_u32(ptr: int, off: int): int:
     b0 = peek(ptr + off) & 0xFF
     b1 = peek(ptr + off + 1) & 0xFF
     b2 = peek(ptr + off + 2) & 0xFF
     b3 = peek(ptr + off + 3) & 0xFF
-    give b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+    return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
 
 mk wire_read_u64(ptr: int, off: int): int:
     w0 = wire_read_u32(ptr, off)
     w1 = wire_read_u32(ptr, off + 4)
-    give w0 | (w1 << 32)
+    return w0 | (w1 << 32)
 
 mk wire_write_u8(ptr: int, off: int, v: int): int:
     poke(ptr + off, v & 0xFF)
-    give 1
+    return 1
 
 mk wire_write_u16(ptr: int, off: int, v: int): int:
     poke(ptr + off, v & 0xFF)
     poke(ptr + off + 1, (v >> 8) & 0xFF)
-    give 2
+    return 2
 
 mk wire_write_u32(ptr: int, off: int, v: int): int:
     poke(ptr + off, v & 0xFF)
     poke(ptr + off + 1, (v >> 8) & 0xFF)
     poke(ptr + off + 2, (v >> 16) & 0xFF)
     poke(ptr + off + 3, (v >> 24) & 0xFF)
-    give 4
+    return 4
 
 mk wire_write_u64(ptr: int, off: int, v: int): int:
     wire_write_u32(ptr, off, v & 0xFFFFFFFF)
     wire_write_u32(ptr, off + 4, (v >> 32) & 0xFFFFFFFF)
-    give 8
+    return 8
 
 // 4. Endian Conversion Routines
 mk wire_htons(v: int): int:
-    give ((v & 0xFF) << 8) | ((v >> 8) & 0xFF)
+    return ((v & 0xFF) << 8) | ((v >> 8) & 0xFF)
 
 mk wire_ntohs(v: int): int:
-    give wire_htons(v)
+    return wire_htons(v)
 
 mk wire_htonl(v: int): int:
     b0 = (v & 0xFF) << 24
     b1 = ((v >> 8) & 0xFF) << 16
     b2 = ((v >> 16) & 0xFF) << 8
     b3 = (v >> 24) & 0xFF
-    give b0 | b1 | b2 | b3
+    return b0 | b1 | b2 | b3
 
 mk wire_ntohl(v: int): int:
-    give wire_htonl(v)
+    return wire_htonl(v)
 
 mk wire_htonll(v: int): int:
     high_val = wire_htonl(v & 0xFFFFFFFF)
     low_val = wire_htonl((v >> 32) & 0xFFFFFFFF)
-    give (high_val << 32) | low_val
+    return (high_val << 32) | low_val
 
 mk wire_ntohll(v: int): int:
-    give wire_htonll(v)
+    return wire_htonll(v)
 
 // 5. RFC 1071 16-bit Internet Checksum Calculation
 mk wire_internet_checksum(ptr: int, length: int): int:
@@ -119,11 +119,11 @@ mk wire_internet_checksum(ptr: int, length: int): int:
         w = (peek(ptr + i) & 0xFF) | ((peek(ptr + i + 1) & 0xFF) << 8)
         sum = sum + w
         i = i + 2
-    agar i < length:
+    if i < length:
         sum = sum + (peek(ptr + i) & 0xFF)
     while sum >> 16:
         sum = (sum & 0xFFFF) + (sum >> 16)
-    give (~sum) & 0xFFFF
+    return (~sum) & 0xFFFF
 
 // 6. IPC Shared-Memory Wire Ring Buffer
 struct WireRingBuffer:
@@ -137,7 +137,7 @@ mk wire_ring_init(ring_struct_ptr: int, data_buf_ptr: int, cap: int): int:
     poke64(ring_struct_ptr + 8, 0)
     poke64(ring_struct_ptr + 16, cap)
     poke64(ring_struct_ptr + 24, data_buf_ptr)
-    give 0
+    return 0
 
 mk wire_ring_push(ring_struct_ptr: int, data_ptr: int, data_len: int): int:
     tail = peek64(ring_struct_ptr + 8)
@@ -149,20 +149,20 @@ mk wire_ring_push(ring_struct_ptr: int, data_ptr: int, data_len: int): int:
         poke(buf + slot, peek(data_ptr + i))
         i = i + 1
     poke64(ring_struct_ptr + 8, (tail + data_len) % cap)
-    give data_len
+    return data_len
 
 mk wire_ring_pop(ring_struct_ptr: int, out_ptr: int, max_len: int): int:
     head = peek64(ring_struct_ptr + 0)
     tail = peek64(ring_struct_ptr + 8)
     cap = peek64(ring_struct_ptr + 16)
     buf = peek64(ring_struct_ptr + 24)
-    agar head == tail:
-        give 0
+    if head == tail:
+        return 0
     avail = tail - head
-    agar avail < 0:
+    if avail < 0:
         avail = avail + cap
     to_read = avail
-    agar to_read > max_len:
+    if to_read > max_len:
         to_read = max_len
     i = 0
     while i < to_read:
@@ -170,4 +170,4 @@ mk wire_ring_pop(ring_struct_ptr: int, out_ptr: int, max_len: int): int:
         poke(out_ptr + i, peek(buf + slot))
         i = i + 1
     poke64(ring_struct_ptr + 0, (head + to_read) % cap)
-    give to_read
+    return to_read

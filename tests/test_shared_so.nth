@@ -4,32 +4,32 @@
 # =============================================================================
 
 fn nth_math_add(a: int, b: int): int:
-    give a + b
+    return a + b
 
 fn nth_math_mul(a: int, b: int): int:
-    give a * b
+    return a * b
 
 fn nth_math_factorial(n: int): int:
-    agar n <= 1:
-        give 1
-    give n * nth_math_factorial(n - 1)
+    if n <= 1:
+        return 1
+    return n * nth_math_factorial(n - 1)
 
-dikhao("==================================================")
-dikhao("  TEST: NTH PIC & DYNAMIC SHARED LIBRARY (.SO)")
-dikhao("==================================================")
+print("==================================================")
+print("  TEST: NTH PIC & DYNAMIC SHARED LIBRARY (.SO)")
+print("==================================================")
 
 res_add = nth_math_add(40, 2)
 assert(res_add == 42, "nth_math_add")
-dikhao("[PASS] 1. nth_math_add(40, 2) =", res_add)
+print("[PASS] 1. nth_math_add(40, 2) =", res_add)
 
 res_mul = nth_math_mul(6, 7)
 assert(res_mul == 42, "nth_math_mul")
-dikhao("[PASS] 2. nth_math_mul(6, 7) =", res_mul)
+print("[PASS] 2. nth_math_mul(6, 7) =", res_mul)
 
 res_fact = nth_math_factorial(5)
 assert(res_fact == 120, "nth_math_factorial")
-dikhao("[PASS] 3. nth_math_factorial(5) =", res_fact)
+print("[PASS] 3. nth_math_factorial(5) =", res_fact)
 
-dikhao("==================================================")
-dikhao("  PIC & SHARED LIBRARY VERIFIED! [PASS]")
-dikhao("==================================================")
+print("==================================================")
+print("  PIC & SHARED LIBRARY VERIFIED! [PASS]")
+print("==================================================")

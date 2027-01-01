@@ -1,0 +1,93 @@
+# =============================================================================
+# TEST: test_ffi_types.nth
+# FEATURE: R3 - Host C Shared-Library FFI (.so ABI) Type Marshaling
+# MILESTONE: M3
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] test_ffi_types verified
+# =============================================================================
+
+extern "tests/ffi/libc_test_lib.so":
+    fn c_add_i64(a: i64, b: i64) -> i64
+    fn c_sub_i32(a: i32, b: i32) -> i32
+    fn c_negate_i32(a: i32) -> i32
+    fn c_bitwise_ops_i64(a: i64, b: i64, c: i64) -> i64
+    fn c_mul_f64(a: f64, b: f64) -> f64
+    fn c_mul_f32(a: f32, b: f32) -> f32
+    fn c_calc_hypot(a: f64, b: f64) -> f64
+    fn c_scale_f32(a: f32, factor: f32) -> f32
+    fn c_strlen(s: str) -> i64
+    fn c_get_greeting() -> str
+    fn c_return_null() -> str
+    fn c_echo_str(s: str) -> str
+    fn c_fill_buf(ptr: ptr, count: i64, base: i64) -> void
+    fn c_sum_buf(ptr: ptr, count: i64) -> i64
+    fn c_mutate_point(pt: ptr, dx: i64, dy: i64) -> i64
+
+# 1. 64-bit Integer Arithmetic
+v_add = c_add_i64(1000, 234)
+assert(v_add == 1234, "c_add_i64 positive")
+v_add_neg = c_add_i64(-500, 200)
+assert(v_add_neg == -300, "c_add_i64 negative")
+
+# 2. 32-bit Integer Sign-Extension
+v_sub_pos = c_sub_i32(500, 100)
+assert(v_sub_pos == 400, "c_sub_i32 positive")
+v_sub_neg = c_sub_i32(100, 500)
+assert(v_sub_neg == -400, "c_sub_i32 negative sign-extended")
+v_neg = c_negate_i32(42)
+assert(v_neg == -42, "c_negate_i32 sign-extended")
+
+# 3. 64-bit Bitwise Operations
+# (12 ^ 10) | 1 = 6 | 1 = 7
+v_bits = c_bitwise_ops_i64(12, 10, 1)
+assert(v_bits == 7, "c_bitwise_ops_i64")
+
+# 4. 64-bit Floating Point Arithmetic & Math
+v_mul_f64 = c_mul_f64(3.5, 2.0)
+assert(v_mul_f64 == 7.0, "c_mul_f64")
+v_hypot = c_calc_hypot(3.0, 4.0)
+assert(v_hypot == 5.0, "c_calc_hypot")
+
+# 5. 32-bit Floating Point Widening
+v_mul_f32 = c_mul_f32(2.5, 4.0)
+assert(v_mul_f32 == 10.0, "c_mul_f32 widening")
+v_scale_f32 = c_scale_f32(1.5, 3.0)
+assert(v_scale_f32 == 4.5, "c_scale_f32 widening")
+
+# 6. Strings
+s_len = c_strlen("Hello NTH FFI")
+assert(s_len == 13, "c_strlen")
+s_len_empty = c_strlen("")
+assert(s_len_empty == 0, "c_strlen empty")
+
+greeting = c_get_greeting()
+assert(greeting == "Hello from Host C Shared Library!", "c_get_greeting")
+
+null_str = c_return_null()
+assert(null_str == "", "c_return_null converted to empty string")
+
+echoed = c_echo_str("roundtrip string")
+assert(echoed == "roundtrip string", "c_echo_str")
+
+# 7. Buffers & Pointer Manipulation
+buf = raw.alloc(80) # 10 int64 elements
+c_fill_buf(buf, 10, 100)
+buf_sum = c_sum_buf(buf, 10)
+# 100 + 110 + 120 + 130 + 140 + 150 + 160 + 170 + 180 + 190 = 1450
+assert(buf_sum == 1450, "c_sum_buf")
+raw.free(buf)
+
+# 8. Structured Pointer Mutation
+pt = raw.alloc(16) # 2 x int64
+poke64(pt, 0, 10) # pt[0] = 10
+poke64(pt, 8, 20) # pt[1] = 20
+pt_sum = c_mutate_point(pt, 5, 15)
+# pt[0] becomes 15, pt[1] becomes 35, sum = 50
+assert(pt_sum == 50, "c_mutate_point return sum")
+val0 = peek64(pt, 0)
+val1 = peek64(pt, 8)
+assert(val0 == 15, "c_mutate_point mutated pt[0]")
+assert(val1 == 35, "c_mutate_point mutated pt[1]")
+raw.free(pt)
+
+print("[PASS] test_ffi_types verified")

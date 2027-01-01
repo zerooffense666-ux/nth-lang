@@ -1,0 +1,12 @@
+# =============================================================================
+# TEST: test_ffi_panic_missing_so.nth
+# FEATURE: R3 - Host C Shared-Library FFI Static Error Handling (Missing .so)
+# MILESTONE: M3
+# EXPECT_EXIT: 1
+# EXPECT_STDERR_CONTAINS: [NTH Panic] Failed to dlopen library
+# =============================================================================
+
+extern "/nonexistent_dir/libmissing_dummy_xyz123.so":
+    fn dummy_missing_func() -> i64
+
+dummy_missing_func()

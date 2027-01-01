@@ -1,0 +1,41 @@
+# =============================================================================
+# TEST: test_prod_http.nth
+# Verifies upgraded HTTP/1.1 request parser, response builder, and libcurl client
+# against a live loopback NTH HTTP server!
+# =============================================================================
+
+import "lib/http_server.nth"
+import "lib/http_client.nth"
+
+// 1. Unit test HTTP request parser & response builder
+raw_sample = "POST /api/users?role=admin HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\r\n{\"name\":\"Zero\"}"
+req = http_parse_request(raw_sample)
+assert(req.valid == 1, "Request parse valid")
+assert(req.method == "POST", "Method == POST")
+assert(req.path == "/api/users", "Path == /api/users")
+assert(req.query == "role=admin", "Query == role=admin")
+assert(req.body == "{\"name\":\"Zero\"}", "Body parsed")
+
+// 2. Live loopback HTTP server + libcurl client worker
+fn server_worker(port: int): int:
+    srv = http_server_create(port)
+    assert(srv.is_listening == 1, "Server listening")
+    cfd = http_server_accept(srv)
+    if cfd > 0:
+        creq = http_read_request(cfd, 4096)
+        if creq.valid == 1 and creq.path == "/health":
+            http_send_json(cfd, 200, "{\"status\":\"ok\",\"engine\":\"nth\"}")
+        else:
+            http_send_text(cfd, 404, "not found")
+    http_server_close(srv)
+    return 0
+
+t_srv = spawn(server_worker, 18923)
+time.sleep_ms(120)
+
+resp = http_get("http://127.0.0.1:18923/health")
+assert(resp.ok == 1, "libcurl HTTP GET ok")
+assert(resp.status == 200, "HTTP status 200")
+assert(str.find(resp.body, "\"status\":\"ok\"") >= 0, "JSON response body matched")
+
+print("[PASS] Production HTTP/1.1 server & libcurl HTTPS/HTTP client verified")

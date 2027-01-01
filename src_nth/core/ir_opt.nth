@@ -1,30 +1,78 @@
 // =============================================================================
 // NTH SOVEREIGN MODULAR COMPILER: MULTI-PASS IR OPTIMIZER (src_nth/core/ir_opt.nth)
-// 16-Pass Fixed-Point Optimizer, SSA Mem2Reg, CSE, DCE & AVX2 Vectorizer
+// Inliner, Fixed-Point CSE+Forwarding, Copy/Const Prop, Strength Reduction,
+// Loop Invariant Hoisting (LICM), DSE, DCE & AVX2 Loop Auto-Vectorizer
 // =============================================================================
 
 import "src_nth/core/ir.nth"
+import "src_nth/core/hash_map.nth"
 
 global PGO_DATA_LOADED = 0
 global pgo_counts = []
+global pgo_profile_file = "default.nthprof"
 
-fn load_pgo_data():
-    global PGO_DATA_LOADED, pgo_counts
-    agar PGO_DATA_LOADED == 1:
-        give
-    fd = syscall(2, "profile.dat", 0, 0)
-    agar fd < 0:
-        give
+fn set_pgo_profile_file(path: str):
+    global pgo_profile_file, PGO_DATA_LOADED, pgo_counts
+    pgo_profile_file = path
+    PGO_DATA_LOADED = 0
+    pgo_counts = []
+
+fn peek_i64(buf: int, pos: int): int:
+    val = 0
+    shift = 0
+    k = 0
+    while k < 8:
+        b = peek(buf + pos + k)
+        val = val | (b << shift)
+        shift = shift + 8
+        k = k + 1
+    return val
+
+fn load_pgo_data(prof_path: str): array:
+    counts = []
+    path = prof_path
+    if path == 0:
+        path = "default.nthprof"
+    elif len(path) == 0:
+        path = "default.nthprof"
+    fd = syscall(2, path, 0, 0)
+    if fd < 0:
+        fd = syscall(2, "profile.dat", 0, 0)
+    if fd < 0:
+        return counts
     buf = raw.alloc(16384)
-    syscall(0, fd, buf, 16384)
+    nread = syscall(0, fd, buf, 16384)
     syscall(3, fd)
-    i = 0
-    jabtak i < 1024:
-        count = peek_i64(buf, i * 16 + 8)
-        pgo_counts.append(count)
-        i = i + 1
+    if nread > 8:
+        b0 = peek(buf + 0) & 255
+        b1 = peek(buf + 1) & 255
+        b2 = peek(buf + 2) & 255
+        b3 = peek(buf + 3) & 255
+
+        is_pgo1 = 0
+        if b0 == 49:
+            if b1 == 79:
+                if b2 == 71:
+                    if b3 == 80:
+                        is_pgo1 = 1
+
+        if is_pgo1 == 1:
+            cnt = (peek(buf + 4) & 255) | ((peek(buf + 5) & 255) << 8) | ((peek(buf + 6) & 255) << 16) | ((peek(buf + 7) & 255) << 24)
+            i = 0
+            while i < cnt:
+                if (8 + i * 8 + 8) <= nread:
+                    count = peek(buf + 8 + i * 8)
+                    counts.append(count)
+                i = i + 1
+        else:
+            i = 0
+            while i < 1024:
+                if (i * 8 + 8) <= nread:
+                    count = peek(buf + i * 8)
+                    counts.append(count)
+                i = i + 1
     raw.free(buf)
-    PGO_DATA_LOADED = 1
+    return counts
 
 
 struct CseExpr:
@@ -32,299 +80,1788 @@ struct CseExpr:
     dest: int
     src1: int
     src2: int
-    imm: int
+    cse_imm: int
     str_val: str
 
+fn cse_op(e: CseExpr): int:
+    return e.op
+
+fn cse_dest(e: CseExpr): int:
+    return e.dest
+
+fn cse_src1(e: CseExpr): int:
+    return e.src1
+
+fn cse_src2(e: CseExpr): int:
+    return e.src2
+
+fn cse_imm_v(e: CseExpr): int:
+    return e.cse_imm
+
+fn cse_str(e: CseExpr): str:
+    return e.str_val
+
 fn str_equals(s1: str, s2: str): int:
-    agar len(s1) != len(s2):
-        give 0
+    return hash_map_str_eq(s1, s2)
+
+fn opt_str_cat(a: str, b: str): str:
+    return a + b
+
+fn opt_str_starts_with(s: str, prefix: str): int:
+    if s == 0 or prefix == 0:
+        return 0
+    ls = len(s)
+    lp = len(prefix)
+    if lp > ls:
+        return 0
     k = 0
-    jabtak k < len(s1):
-        agar s1[k] != s2[k]:
-            give 0
+    while k < lp:
+        if s[k] != prefix[k]:
+            return 0
         k = k + 1
-    give 1
+    return 1
+
+fn opt_alloc_vreg(prog: NthIRProgram): int:
+    vr = prog.next_vreg
+    prog.next_vreg = prog.next_vreg + 1
+    return vr
+
+fn opt_new_label(prog: NthIRProgram, prefix: str): str:
+    lbl = ".L_" + prefix + "_" + str(prog.next_label_id)
+    prog.next_label_id = prog.next_label_id + 1
+    return lbl
+
+fn opt_inst_pnames(inst: NthIRInst): array:
+    return inst.param_names
+
+fn opt_inst_line(inst: NthIRInst): int:
+    return inst.line
+
+fn opt_inst_set_line(inst: NthIRInst, v: int):
+    inst.line = v
+
+fn opt_inst_comment(inst: NthIRInst): str:
+    return inst.comment
+
+fn opt_inst_set_comment(inst: NthIRInst, c: str):
+    inst.comment = c
+
+fn opt_inst_set_op(inst: NthIRInst, v: int):
+    inst.op = v
+
+fn opt_inst_set_dest(inst: NthIRInst, v: int):
+    inst.dest = v
+
+fn opt_inst_set_src1(inst: NthIRInst, v: int):
+    inst.src1 = v
+
+fn opt_inst_set_src2(inst: NthIRInst, v: int):
+    inst.src2 = v
+
+fn opt_inst_set_imm(inst: NthIRInst, v: int):
+    inst.imm = v
+
+fn opt_inst_set_label(inst: NthIRInst, s: str):
+    inst.label = s
+
+fn opt_clone_inst(inst: NthIRInst): NthIRInst:
+    nargs = []
+    ai = 0
+    acnt = len(inst.args)
+    while ai < acnt:
+        nargs.append(inst.args[ai])
+        ai = ai + 1
+    npnames = []
+    pi = 0
+    pcnt = len(inst.param_names)
+    while pi < pcnt:
+        npnames.append(inst.param_names[pi])
+        pi = pi + 1
+    return NthIRInst(inst.op, inst.dest, inst.src1, inst.src2, nargs, inst.imm, inst.label, inst.comment, npnames, inst.line)
+
+fn opt_inst_writes_dest(op: int): int:
+    global IR_ARRAY_SET, IR_VEC_STORE256, IR_STORE_VAR, IR_MEMBER_SET
+    global IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT, IR_RET, IR_PANIC
+    global IR_PRINT_STR, IR_PRINT_INT, IR_PRINT_NL, IR_PRINT_FLOAT, IR_LABEL, IR_COMMENT
+    global IR_FUNC_BEGIN, IR_FUNC_END, IR_NOP, IR_PGO_PROBE
+    global IR_STORE_MEM8, IR_STORE_MEM16, IR_STORE_MEM32, IR_STORE_MEM64
+    global IR_TRY_ENTER, IR_TRY_EXIT, IR_THROW, IR_INLINE_ASM
+    if op == IR_ARRAY_SET or op == IR_VEC_STORE256 or op == IR_STORE_VAR or op == IR_MEMBER_SET:
+        return 0
+    if op >= IR_STORE_MEM8 and op <= IR_STORE_MEM64:
+        return 0
+    if op == IR_JUMP or op == IR_JUMP_IF or op == IR_JUMP_IF_NOT or op == IR_RET or op == IR_PANIC:
+        return 0
+    if op == IR_PRINT_STR or op == IR_PRINT_INT or op == IR_PRINT_NL or op == IR_PRINT_FLOAT:
+        return 0
+    if op == IR_LABEL or op == IR_COMMENT or op == IR_FUNC_BEGIN or op == IR_FUNC_END or op == IR_NOP or op == IR_PGO_PROBE:
+        return 0
+    if op >= 108 and op <= 113:
+        return 0
+    if op == IR_TRY_ENTER or op == IR_TRY_EXIT or op == IR_THROW or op == IR_INLINE_ASM:
+        return 0
+    return 1
+
+fn opt_make_int_arr(n: int, fill: int): array:
+    arr = []
+    i = 0
+    while i < n:
+        arr.append(fill)
+        i = i + 1
+    return arr
 
 fn is_commutative(op: int): int:
     global IR_ADD, IR_MUL, IR_AND, IR_OR, IR_XOR, IR_CMP_EQ, IR_CMP_NE
-    agar op == IR_ADD or op == IR_MUL or op == IR_AND or op == IR_OR or op == IR_XOR or op == IR_CMP_EQ or op == IR_CMP_NE:
-        give 1
-    give 0
+    if op == IR_ADD or op == IR_MUL or op == IR_AND or op == IR_OR or op == IR_XOR or op == IR_CMP_EQ or op == IR_CMP_NE:
+        return 1
+    return 0
 
 fn is_pure_binary_op(op: int): int:
     global IR_ADD, IR_SUB, IR_MUL, IR_DIV, IR_MOD
     global IR_AND, IR_OR, IR_XOR, IR_SHL, IR_SHR, IR_URSHIFT
     global IR_CMP_EQ, IR_CMP_NE, IR_CMP_LT, IR_CMP_LE, IR_CMP_GT, IR_CMP_GE
-    agar op >= IR_ADD and op <= IR_MOD:
-        give 1
-    agar op >= IR_AND and op <= IR_URSHIFT:
-        give 1
-    agar op >= IR_CMP_EQ and op <= IR_CMP_GE:
-        give 1
-    give 0
+    if op >= IR_ADD and op <= IR_MOD:
+        return 1
+    if op >= IR_AND and op <= IR_URSHIFT:
+        return 1
+    if op >= IR_CMP_EQ and op <= IR_CMP_GE:
+        return 1
+    return 0
+
+fn is_safe_speculative_op(op: int): int:
+    global IR_ADD, IR_SUB, IR_MUL, IR_AND, IR_OR, IR_XOR, IR_SHL, IR_SHR, IR_URSHIFT
+    global IR_CMP_EQ, IR_CMP_NE, IR_CMP_LT, IR_CMP_LE, IR_CMP_GT, IR_CMP_GE
+    if op == IR_ADD or op == IR_SUB or op == IR_MUL:
+        return 1
+    if op >= IR_AND and op <= IR_URSHIFT:
+        return 1
+    if op >= IR_CMP_EQ and op <= IR_CMP_GE:
+        return 1
+    return 0
+
+fn opt_pow2_shift(c: int): int:
+    if c <= 1:
+        return -1
+    if (c & (c - 1)) != 0:
+        return -1
+    sh = 0
+    v = c
+    while v > 1:
+        v = v >> 1
+        sh = sh + 1
+    return sh
+
+fn opt_str_in_list(lst: array, target: str): int:
+    i = 0
+    n = len(lst)
+    while i < n:
+        if str_equals(lst[i], target) == 1:
+            return 1
+        i = i + 1
+    return 0
+
+// =============================================================================
+// PASS 0: HOT-FUNCTION INLINING (Small, non-recursive, O(N) lookup)
+// =============================================================================
+struct OptVregMap:
+    vmap_vals: array
+    vmap_epochs: array
+    vmap_epoch: int
+
+fn opt_vmap_next_epoch(m: OptVregMap):
+    m.vmap_epoch = m.vmap_epoch + 1
+
+fn opt_map_vreg(m: OptVregMap, old_v: int, prog: NthIRProgram): int:
+    if old_v < 0:
+        return -1
+    while len(m.vmap_epochs) <= old_v:
+        m.vmap_epochs.append(0)
+        m.vmap_vals.append(0)
+    if m.vmap_epochs[old_v] == m.vmap_epoch:
+        return m.vmap_vals[old_v]
+    nv = opt_alloc_vreg(prog)
+    m.vmap_epochs[old_v] = m.vmap_epoch
+    m.vmap_vals[old_v] = nv
+    return nv
+
+fn opt_find_str_idx(keys: array, target: str): int:
+    i = 0
+    n = len(keys)
+    while i < n:
+        if str_equals(keys[i], target) == 1:
+            return i
+        i = i + 1
+    return -1
+
+fn opt_pass_inline(prog: NthIRProgram): int:
+    global IR_FUNC_BEGIN, IR_FUNC_END, IR_CALL, IR_RET, IR_NOP, IR_PGO_PROBE
+    global IR_COMMENT, IR_LABEL, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT
+    global IR_LOAD_VAR, IR_STORE_VAR, IR_ADDR_OF, IR_ARRAY_SET, IR_CONST_INT, IR_MOV, IR_INLINE_ASM
+
+    fn_names = []
+    fn_starts = []
+    fn_ends = []
+    fn_params = []
+    fn_ok = []
+    fn_map = hash_map_new(1024)
+
+    // 1. Discover all functions and check inline eligibility
+    i = 0
+    while i < prog.count:
+        inst = prog.insts[i]
+        iop = ir_inst_get_op(inst)
+        if iop == IR_FUNC_BEGIN:
+            fname = ir_inst_get_label(inst)
+            start_i = i
+            end_i = -1
+            eff_len = 0
+            ok = 1
+            if fname == "" or str_equals(fname, "main") == 1:
+                ok = 0
+
+            j = i + 1
+            while j < prog.count:
+                c = prog.insts[j]
+                cop = ir_inst_get_op(c)
+                clbl = ir_inst_get_label(c)
+                if cop == IR_FUNC_END:
+                    end_i = j
+                    break
+                if cop == IR_FUNC_BEGIN or cop == IR_ADDR_OF or cop == IR_INLINE_ASM:
+                    ok = 0
+                if cop == IR_NOP and str_equals(clbl, "__nth_global__") == 1:
+                    ok = 0
+                if cop == IR_CALL and str_equals(clbl, fname) == 1:
+                    ok = 0
+                if cop != IR_NOP and cop != IR_PGO_PROBE and cop != IR_COMMENT:
+                    eff_len = eff_len + 1
+                j = j + 1
+
+            if end_i < 0 or eff_len <= 0 or eff_len > 36:
+                ok = 0
+
+            prev_idx = hash_map_get(fn_map, fname, -1)
+            if prev_idx >= 0:
+                fn_ok[prev_idx] = 0
+                ok = 0
+
+            new_fidx = len(fn_names)
+            fn_names.append(fname)
+            fn_starts.append(start_i)
+            fn_ends.append(end_i)
+            fn_params.append(opt_inst_pnames(inst))
+            fn_ok.append(ok)
+            if prev_idx < 0 and fname != "":
+                hash_map_put(fn_map, fname, new_fidx)
+
+            if end_i > i:
+                i = end_i
+        i = i + 1
+
+    eligible_cnt = 0
+    fi = 0
+    while fi < len(fn_ok):
+        if fn_ok[fi] == 1:
+            eligible_cnt = eligible_cnt + 1
+        fi = fi + 1
+    if eligible_cnt == 0:
+        return 0
+
+    // 2. Expand eligible calls
+    out_insts = []
+    init_vcap = prog.next_vreg + 64
+    vmap = OptVregMap(opt_make_int_arr(init_vcap, 0), opt_make_int_arr(init_vcap, 0), 0)
+    inlines_done = 0
+    max_inlines = 120
+    cur_fn = ""
+    uid_base = prog.next_label_id
+
+    i = 0
+    while i < prog.count:
+        inst = prog.insts[i]
+        iop = ir_inst_get_op(inst)
+        ilbl = ir_inst_get_label(inst)
+        idest = ir_inst_get_dest(inst)
+        iline = opt_inst_line(inst)
+
+        if iop == IR_FUNC_BEGIN:
+            cur_fn = ilbl
+        elif iop == IR_FUNC_END:
+            cur_fn = ""
+
+        did_inline = 0
+        if iop == IR_CALL and inlines_done < max_inlines and ilbl != "":
+            c_idx = hash_map_get(fn_map, ilbl, -1)
+            if c_idx >= 0:
+                if fn_ok[c_idx] == 1 and str_equals(cur_fn, ilbl) == 0:
+                    c_params = fn_params[c_idx]
+                    iargs = ir_inst_get_args(inst)
+                    if len(iargs) == len(c_params):
+                        did_inline = 1
+                        inlines_done = inlines_done + 1
+                        uid = uid_base
+                        uid_base = uid_base + 1
+                        prog.next_label_id = uid_base + 1
+                        inl_prefix = "__inl_" + str(uid) + "_"
+
+                        f_start = fn_starts[c_idx]
+                        f_end = fn_ends[c_idx]
+
+                        callee_locals = []
+                        pi = 0
+                        while pi < len(c_params):
+                            callee_locals.append(c_params[pi])
+                            pi = pi + 1
+
+                        lbl_keys = []
+                        lbl_vals = []
+                        ret_cnt = 0
+                        last_eff_idx = -1
+
+                        k = f_start + 1
+                        while k < f_end:
+                            ci = prog.insts[k]
+                            cop = ir_inst_get_op(ci)
+                            clbl = ir_inst_get_label(ci)
+                            if cop == IR_STORE_VAR and clbl != "":
+                                if opt_str_in_list(callee_locals, clbl) == 0:
+                                    callee_locals.append(clbl)
+                            if cop == IR_LABEL and clbl != "":
+                                lbl_keys.append(clbl)
+                                lbl_vals.append(".L_inl_" + str(uid) + "_" + str(len(lbl_keys)))
+                            if cop == IR_RET:
+                                ret_cnt = ret_cnt + 1
+                            if cop != IR_NOP and cop != IR_PGO_PROBE and cop != IR_COMMENT:
+                                last_eff_idx = k
+                            k = k + 1
+
+                        need_end_lbl = 1
+                        if ret_cnt == 1 and last_eff_idx >= 0:
+                            if ir_inst_get_op(prog.insts[last_eff_idx]) == IR_RET:
+                                need_end_lbl = 0
+
+                        end_lbl = ""
+                        if need_end_lbl == 1:
+                            end_lbl = opt_new_label(prog, "inl_end")
+                            uid_base = prog.next_label_id
+
+                        pi = 0
+                        while pi < len(c_params):
+                            pstore = ir_inst_new(IR_STORE_VAR, -1, iargs[pi], -1, 0, opt_str_cat(inl_prefix, c_params[pi]), "inl arg", iline)
+                            out_insts.append(pstore)
+                            pi = pi + 1
+
+                        opt_vmap_next_epoch(vmap)
+                        ends_with_ret = 0
+
+                        k = f_start + 1
+                        while k < f_end:
+                            ci = prog.insts[k]
+                            cop = ir_inst_get_op(ci)
+                            if cop == IR_NOP or cop == IR_PGO_PROBE or cop == IR_COMMENT:
+                                k = k + 1
+                                continue
+
+                            if cop == IR_RET:
+                                c_s1 = ir_inst_get_src1(ci)
+                                if idest >= 0:
+                                    if c_s1 >= 0:
+                                        rsrc = opt_map_vreg(vmap, c_s1, prog)
+                                        out_insts.append(ir_inst_new(IR_MOV, idest, rsrc, -1, 0, "", "inl ret", iline))
+                                    else:
+                                        out_insts.append(ir_inst_new(IR_CONST_INT, idest, -1, -1, 0, "", "inl ret0", iline))
+                                if need_end_lbl == 1 and k != last_eff_idx:
+                                    out_insts.append(ir_inst_new(IR_JUMP, -1, -1, -1, 0, end_lbl, "inl ret jmp", iline))
+                                if k == last_eff_idx:
+                                    ends_with_ret = 1
+                                k = k + 1
+                                continue
+
+                            cloned = opt_clone_inst(ci)
+                            opt_inst_set_line(cloned, iline)
+                            cd_v = ir_inst_get_dest(cloned)
+                            cs1_v = ir_inst_get_src1(cloned)
+                            cs2_v = ir_inst_get_src2(cloned)
+                            if cd_v >= 0:
+                                cd_v = opt_map_vreg(vmap, cd_v, prog)
+                                opt_inst_set_dest(cloned, cd_v)
+                            if cs1_v >= 0:
+                                opt_inst_set_src1(cloned, opt_map_vreg(vmap, cs1_v, prog))
+                            if cs2_v >= 0:
+                                opt_inst_set_src2(cloned, opt_map_vreg(vmap, cs2_v, prog))
+                            cl_args = ir_inst_get_args(cloned)
+                            ai = 0
+                            while ai < len(cl_args):
+                                if cl_args[ai] >= 0:
+                                    cl_args[ai] = opt_map_vreg(vmap, cl_args[ai], prog)
+                                ai = ai + 1
+                            if cop == IR_ARRAY_SET and cd_v >= 0:
+                                opt_inst_set_imm(cloned, cd_v)
+
+                            cl_lbl = ir_inst_get_label(cloned)
+                            if cop == IR_LABEL or cop == IR_JUMP or cop == IR_JUMP_IF or cop == IR_JUMP_IF_NOT:
+                                lidx = opt_find_str_idx(lbl_keys, cl_lbl)
+                                if lidx >= 0:
+                                    opt_inst_set_label(cloned, lbl_vals[lidx])
+                            elif cop == IR_LOAD_VAR or cop == IR_STORE_VAR:
+                                if opt_str_in_list(callee_locals, cl_lbl) == 1:
+                                    opt_inst_set_label(cloned, opt_str_cat(inl_prefix, cl_lbl))
+
+                            out_insts.append(cloned)
+                            k = k + 1
+
+                        if need_end_lbl == 1:
+                            if ends_with_ret == 0 and idest >= 0:
+                                out_insts.append(ir_inst_new(IR_CONST_INT, idest, -1, -1, 0, "", "inl void", iline))
+                            out_insts.append(ir_inst_new(IR_LABEL, -1, -1, -1, 0, end_lbl, "", iline))
+
+        if did_inline == 0:
+            out_insts.append(inst)
+        i = i + 1
+
+    if inlines_done > 0:
+        prog.insts = out_insts
+        prog.count = len(out_insts)
+
+    return inlines_done
+
+// =============================================================================
+// PASS 1: BASIC-BLOCK CSE + STORE-TO-LOAD FORWARDING (Typed CseExpr/NthIRInst)
+// =============================================================================
+fn cse_match_entry(e: CseExpr, iop: int, is1: int, is2: int, iimm: int, ilbl: str): int:
+    global IR_NEG, IR_NOT, IR_CONST_INT, IR_LOAD_VAR
+    eop = e.op
+    if eop != iop:
+        return -1
+    if is_pure_binary_op(iop) == 1:
+        if e.src1 == is1 and e.src2 == is2:
+            return e.dest
+        if is_commutative(iop) == 1 and e.src1 == is2 and e.src2 == is1:
+            return e.dest
+        return -1
+    if iop == IR_NEG or iop == IR_NOT:
+        if e.src1 == is1:
+            return e.dest
+        return -1
+    if iop == IR_CONST_INT:
+        if e.cse_imm == iimm:
+            return e.dest
+        return -1
+    if iop == IR_LOAD_VAR:
+        if str_equals(e.str_val, ilbl) == 1:
+            return e.dest
+        return -1
+    return -1
+
+fn cse_keep_after_call(e: CseExpr, call_dest: int): int:
+    global IR_LOAD_VAR
+    if e.op == IR_LOAD_VAR:
+        return 0
+    if call_dest >= 0 and (e.dest == call_dest or e.src1 == call_dest or e.src2 == call_dest):
+        return 0
+    return 1
+
+fn cse_keep_after_store(e: CseExpr, store_lbl: str): int:
+    global IR_LOAD_VAR
+    if e.op == IR_LOAD_VAR and str_equals(e.str_val, store_lbl) == 1:
+        return 0
+    return 1
+
+fn cse_keep_after_def(e: CseExpr, d: int): int:
+    if e.dest == d or e.src1 == d or e.src2 == d:
+        return 0
+    return 1
 
 fn opt_pass_cse(prog: NthIRProgram): int:
     global IR_LABEL, IR_FUNC_BEGIN, IR_FUNC_END, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT, IR_RET, IR_PANIC
-    global IR_CALL, IR_CALL_PTR, IR_SYSCALL, IR_STORE_VAR, IR_LOAD_VAR, IR_CONST_INT, IR_NEG, IR_NOT, IR_MOV
+    global IR_CALL, IR_CALL_PTR, IR_SYSCALL, IR_C_CALL, IR_TRY_ENTER, IR_TRY_EXIT, IR_THROW, IR_INLINE_ASM
+    global IR_STORE_VAR, IR_LOAD_VAR, IR_CONST_INT, IR_NEG, IR_NOT, IR_MOV
+    global IR_NOP, IR_PGO_PROBE, IR_COMMENT, IR_ARRAY_SET
     opts = 0
     cached = []
-    i = 0
-    jabtak i < prog.count:
-        inst = prog.insts[i]
+    c_valid = opt_make_int_arr(64, 0)
+    ci_init = 0
+    while ci_init < 64:
+        cached.append(CseExpr(0, -1, -1, -1, 0, ""))
+        ci_init = ci_init + 1
+    c_cnt = 0
 
-        // 1. Basic Block Boundary: reset cache
-        agar inst.op == IR_LABEL or inst.op == IR_FUNC_BEGIN or inst.op == IR_FUNC_END or inst.op == IR_JUMP or inst.op == IR_JUMP_IF or inst.op == IR_JUMP_IF_NOT or inst.op == IR_RET or inst.op == IR_PANIC:
-            cached = []
+    i = 0
+    while i < prog.count:
+        inst = prog.insts[i]
+        iop = ir_inst_get_op(inst)
+
+        if iop == IR_NOP or iop == IR_PGO_PROBE or iop == IR_COMMENT:
             i = i + 1
-            chhodo
+            continue
+
+        // 1. Basic Block Boundary: reset cache in O(1)
+        if iop == IR_LABEL or iop == IR_FUNC_BEGIN or iop == IR_FUNC_END or iop == IR_JUMP or iop == IR_JUMP_IF or iop == IR_JUMP_IF_NOT or iop == IR_RET or iop == IR_PANIC or iop == IR_TRY_ENTER or iop == IR_TRY_EXIT or iop == IR_THROW or iop == IR_INLINE_ASM or iop == IR_C_CALL:
+            c_cnt = 0
+            i = i + 1
+            continue
+
+        idest = ir_inst_get_dest(inst)
+        is1 = ir_inst_get_src1(inst)
+        is2 = ir_inst_get_src2(inst)
+        iimm = ir_inst_get_imm(inst)
+        ilbl = ir_inst_get_label(inst)
 
         // 2. Call Barrier: invalidate variable loads
-        agar inst.op == IR_CALL or inst.op == IR_CALL_PTR or inst.op == IR_SYSCALL:
-            new_c = []
+        if iop == IR_CALL or iop == IR_CALL_PTR or iop == IR_SYSCALL:
             ci = 0
-            jabtak ci < len(cached):
-                agar cached[ci].op != IR_LOAD_VAR:
-                    new_c.append(cached[ci])
+            while ci < c_cnt:
+                if c_valid[ci] == 1 and cse_keep_after_call(cached[ci], idest) == 0:
+                    c_valid[ci] = 0
                 ci = ci + 1
-            cached = new_c
             i = i + 1
-            chhodo
+            continue
 
-        // 3. Store Barrier: invalidate modified variable
-        agar inst.op == IR_STORE_VAR:
-            new_c2 = []
+        // 3. Store Barrier: invalidate modified variable & forward stored vreg
+        if iop == IR_STORE_VAR:
             ci2 = 0
-            jabtak ci2 < len(cached):
-                agar cached[ci2].op != IR_LOAD_VAR or str_equals(cached[ci2].str_val, inst.label) == 0:
-                    new_c2.append(cached[ci2])
+            while ci2 < c_cnt:
+                if c_valid[ci2] == 1 and cse_keep_after_store(cached[ci2], ilbl) == 0:
+                    c_valid[ci2] = 0
                 ci2 = ci2 + 1
-            cached = new_c2
+            if is1 >= 0 and ilbl != "":
+                if c_cnt < 64:
+                    cached[c_cnt] = CseExpr(IR_LOAD_VAR, is1, -1, -1, 0, ilbl)
+                    c_valid[c_cnt] = 1
+                    c_cnt = c_cnt + 1
+                else:
+                    ci_f = 0
+                    while ci_f < c_cnt:
+                        if c_valid[ci_f] == 0:
+                            cached[ci_f] = CseExpr(IR_LOAD_VAR, is1, -1, -1, 0, ilbl)
+                            c_valid[ci_f] = 1
+                            break
+                        ci_f = ci_f + 1
             i = i + 1
-            chhodo
+            continue
+
+        // Invalidate cached entries referencing redefined dest vreg
+        if idest >= 0 and iop != IR_ARRAY_SET:
+            cik = 0
+            while cik < c_cnt:
+                if c_valid[cik] == 1 and cse_keep_after_def(cached[cik], idest) == 0:
+                    c_valid[cik] = 0
+                cik = cik + 1
 
         // 4. Check for Common Subexpression match
         matched_dest = -1
         ci3 = 0
-        jabtak ci3 < len(cached):
-            e = cached[ci3]
-            agar e.op == inst.op:
-                // Binary ops
-                agar is_pure_binary_op(inst.op) == 1:
-                    agar e.src1 == inst.src1 and e.src2 == inst.src2:
-                        matched_dest = e.dest
-                        ruk
-                    elif is_commutative(inst.op) == 1 and e.src1 == inst.src2 and e.src2 == inst.src1:
-                        matched_dest = e.dest
-                        ruk
-                // Unary ops
-                elif inst.op == IR_NEG or inst.op == IR_NOT:
-                    agar e.src1 == inst.src1:
-                        matched_dest = e.dest
-                        ruk
-                // Integer constant
-                elif inst.op == IR_CONST_INT:
-                    agar e.imm == inst.imm:
-                        matched_dest = e.dest
-                        ruk
-                // Variable load
-                elif inst.op == IR_LOAD_VAR:
-                    agar str_equals(e.str_val, inst.label) == 1:
-                        matched_dest = e.dest
-                        ruk
+        while ci3 < c_cnt:
+            if c_valid[ci3] == 1:
+                md = cse_match_entry(cached[ci3], iop, is1, is2, iimm, ilbl)
+                if md >= 0:
+                    matched_dest = md
+                    break
             ci3 = ci3 + 1
 
-        agar matched_dest >= 0:
-            // Eliminate common subexpression
-            inst.op = IR_MOV
-            inst.src1 = matched_dest
-            inst.src2 = -1
-            inst.imm = 0
-            inst.label = ""
-            inst.comment = "CSE eliminated"
+        if matched_dest >= 0 and matched_dest != idest:
+            opt_inst_set_op(inst, IR_MOV)
+            opt_inst_set_src1(inst, matched_dest)
+            opt_inst_set_src2(inst, -1)
+            opt_inst_set_imm(inst, 0)
+            opt_inst_set_label(inst, "")
+            opt_inst_set_comment(inst, "CSE eliminated")
             opts = opts + 1
-        warna:
-            // Cache pure expression if eligible
-            agar is_pure_binary_op(inst.op) == 1 and inst.dest >= 0 and inst.src1 >= 0 and inst.src2 >= 0:
-                cached.append(CseExpr(inst.op, inst.dest, inst.src1, inst.src2, inst.imm, inst.label))
-            elif (inst.op == IR_NEG or inst.op == IR_NOT) and inst.dest >= 0 and inst.src1 >= 0:
-                cached.append(CseExpr(inst.op, inst.dest, inst.src1, inst.src2, inst.imm, inst.label))
-            elif inst.op == IR_CONST_INT and inst.dest >= 0:
-                cached.append(CseExpr(inst.op, inst.dest, inst.src1, inst.src2, inst.imm, inst.label))
-            elif inst.op == IR_LOAD_VAR and inst.dest >= 0 and inst.label != "":
-                cached.append(CseExpr(inst.op, inst.dest, inst.src1, inst.src2, inst.imm, inst.label))
+        else:
+            can_add = 0
+            if is_pure_binary_op(iop) == 1 and idest >= 0 and is1 >= 0 and is2 >= 0:
+                can_add = 1
+            elif (iop == IR_NEG or iop == IR_NOT) and idest >= 0 and is1 >= 0:
+                can_add = 1
+            elif iop == IR_CONST_INT and idest >= 0:
+                can_add = 1
+            elif iop == IR_LOAD_VAR and idest >= 0 and ilbl != "":
+                can_add = 1
+            if can_add == 1:
+                if c_cnt < 64:
+                    cached[c_cnt] = CseExpr(iop, idest, is1, is2, iimm, ilbl)
+                    c_valid[c_cnt] = 1
+                    c_cnt = c_cnt + 1
+                else:
+                    ci_f2 = 0
+                    while ci_f2 < c_cnt:
+                        if c_valid[ci_f2] == 0:
+                            cached[ci_f2] = CseExpr(iop, idest, is1, is2, iimm, ilbl)
+                            c_valid[ci_f2] = 1
+                            break
+                        ci_f2 = ci_f2 + 1
 
         i = i + 1
 
-    give opts
+    return opts
 
+// =============================================================================
+// PASS 2: COPY PROPAGATION, CONST FOLDING, ALGEBRA & STRENGTH REDUCTION
+// =============================================================================
 fn opt_pass_copy_prop_and_fold(prog: NthIRProgram): int:
-    global IR_SUB, IR_XOR, IR_CONST_INT, IR_MUL, IR_JUMP_IF, IR_JUMP, IR_JUMP_IF_NOT, IR_NOP
-    opts = 0
+    global IR_NOP, IR_LABEL, IR_COMMENT, IR_PGO_PROBE
+    global IR_CONST_INT, IR_MOV, IR_ADD, IR_SUB, IR_MUL, IR_DIV, IR_MOD, IR_NEG
+    global IR_AND, IR_OR, IR_XOR, IR_SHL, IR_SHR, IR_URSHIFT
+    global IR_CMP_EQ, IR_CMP_NE, IR_CMP_LT, IR_CMP_LE, IR_CMP_GT, IR_CMP_GE
+    global IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT, IR_RET, IR_PANIC
+    global IR_FUNC_BEGIN, IR_FUNC_END, IR_ARRAY_SET
+
+    max_vreg = prog.next_vreg + 4
+    def_cnt = opt_make_int_arr(max_vreg, 0)
+    g_is_const = opt_make_int_arr(max_vreg, 0)
+    g_const_val = opt_make_int_arr(max_vreg, 0)
+    blk_copy = opt_make_int_arr(max_vreg, -1)
+    blk_epoch = opt_make_int_arr(max_vreg, 0)
+
+    // Pass A: collect single-definition stats and global constants
     i = 0
-    jabtak i < prog.count:
+    while i < prog.count:
         inst = prog.insts[i]
+        iop = ir_inst_get_op(inst)
+        idest = ir_inst_get_dest(inst)
+        if opt_inst_writes_dest(iop) == 1 and idest >= 0 and idest < max_vreg:
+            def_cnt[idest] = def_cnt[idest] + 1
+            if iop == IR_CONST_INT and def_cnt[idest] == 1:
+                g_is_const[idest] = 1
+                g_const_val[idest] = ir_inst_get_imm(inst)
+            else:
+                g_is_const[idest] = 0
+        i = i + 1
 
-        // Pass A1: Algebraic identities
-        // x - x -> 0, x ^ x -> 0
-        agar inst.op == IR_SUB or inst.op == IR_XOR:
-            agar inst.src1 >= 0 and inst.src1 == inst.src2:
-                inst.op = IR_CONST_INT
-                inst.imm = 0
-                inst.src1 = -1
-                inst.src2 = -1
-                opts = opts + 1
+    opts = 0
+    need_rebuild = 0
+    pow2_markers = opt_make_int_arr(prog.count + 1, -1)
+    cur_blk = 1
 
-        // x * 0 -> 0, 0 * x -> 0
-        elif inst.op == IR_MUL:
-            agar inst.imm == 0 and inst.src2 < 0:
-                inst.op = IR_CONST_INT
-                inst.imm = 0
-                inst.src1 = -1
-                opts = opts + 1
+    i = 0
+    while i < prog.count:
+        inst = prog.insts[i]
+        iop = ir_inst_get_op(inst)
 
-        // Constant branch folding
-        elif inst.op == IR_JUMP_IF:
-            agar inst.src1 < 0: // Known unconditional branch
-                inst.op = IR_JUMP
+        if iop == IR_NOP or iop == IR_PGO_PROBE or iop == IR_COMMENT:
+            i = i + 1
+            continue
+
+        is_boundary = 0
+        if iop == IR_LABEL or iop == IR_FUNC_BEGIN or iop == IR_FUNC_END or iop == IR_JUMP or iop == IR_JUMP_IF or iop == IR_JUMP_IF_NOT or iop == IR_RET or iop == IR_PANIC:
+            is_boundary = 1
+
+        idest = ir_inst_get_dest(inst)
+        is1 = ir_inst_get_src1(inst)
+        is2 = ir_inst_get_src2(inst)
+
+        // Copy-propagate read operands inside basic block
+        if iop != IR_LABEL and iop != IR_FUNC_BEGIN and iop != IR_FUNC_END and iop != IR_JUMP:
+            if is1 >= 0 and is1 < max_vreg:
+                if blk_epoch[is1] == cur_blk:
+                    rep = blk_copy[is1]
+                    if rep >= 0 and rep != is1:
+                        opt_inst_set_src1(inst, rep)
+                        is1 = rep
+                        opts = opts + 1
+            if is2 >= 0 and is2 < max_vreg:
+                if blk_epoch[is2] == cur_blk:
+                    rep2 = blk_copy[is2]
+                    if rep2 >= 0 and rep2 != is2:
+                        opt_inst_set_src2(inst, rep2)
+                        is2 = rep2
+                        opts = opts + 1
+            if iop == IR_ARRAY_SET and idest >= 0 and idest < max_vreg:
+                if blk_epoch[idest] == cur_blk:
+                    rep3 = blk_copy[idest]
+                    if rep3 >= 0 and rep3 != idest:
+                        opt_inst_set_dest(inst, rep3)
+                        opt_inst_set_imm(inst, rep3)
+                        idest = rep3
+                        iargs_as = ir_inst_get_args(inst)
+                        if len(iargs_as) > 0:
+                            iargs_as[0] = rep3
+                        opts = opts + 1
+            iargs_cp = ir_inst_get_args(inst)
+            ai = 0
+            while ai < len(iargs_cp):
+                av = iargs_cp[ai]
+                if av >= 0 and av < max_vreg:
+                    if blk_epoch[av] == cur_blk:
+                        repa = blk_copy[av]
+                        if repa >= 0 and repa != av:
+                            iargs_cp[ai] = repa
+                            opts = opts + 1
+                ai = ai + 1
+
+        if is_boundary == 1:
+            // Constant conditional branch folding
+            if iop == IR_JUMP_IF:
+                if is1 < 0:
+                    opt_inst_set_op(inst, IR_JUMP)
+                    opts = opts + 1
+                elif is1 < max_vreg and g_is_const[is1] == 1:
+                    if g_const_val[is1] != 0:
+                        opt_inst_set_op(inst, IR_JUMP)
+                        opt_inst_set_src1(inst, -1)
+                    else:
+                        opt_inst_set_op(inst, IR_NOP)
+                        opt_inst_set_src1(inst, -1)
+                        opt_inst_set_label(inst, "")
+                    opts = opts + 1
+            elif iop == IR_JUMP_IF_NOT:
+                if is1 < 0:
+                    opt_inst_set_op(inst, IR_NOP)
+                    opt_inst_set_label(inst, "")
+                    opts = opts + 1
+                elif is1 < max_vreg and g_is_const[is1] == 1:
+                    if g_const_val[is1] == 0:
+                        opt_inst_set_op(inst, IR_JUMP)
+                        opt_inst_set_src1(inst, -1)
+                    else:
+                        opt_inst_set_op(inst, IR_NOP)
+                        opt_inst_set_src1(inst, -1)
+                        opt_inst_set_label(inst, "")
+                    opts = opts + 1
+
+            cur_blk = cur_blk + 1
+            i = i + 1
+            continue
+
+        // Constant materialization through IR_MOV
+        if iop == IR_MOV and idest >= 0 and is1 >= 0 and is1 < max_vreg:
+            if g_is_const[is1] == 1:
+                c_val = g_const_val[is1]
+                opt_inst_set_op(inst, IR_CONST_INT)
+                opt_inst_set_imm(inst, c_val)
+                opt_inst_set_src1(inst, -1)
+                opt_inst_set_src2(inst, -1)
+                if idest < max_vreg and def_cnt[idest] == 1:
+                    g_is_const[idest] = 1
+                    g_const_val[idest] = c_val
                 opts = opts + 1
-        elif inst.op == IR_JUMP_IF_NOT:
-            agar inst.src1 < 0:
-                inst.op = IR_NOP
+            elif idest < max_vreg and def_cnt[idest] == 1 and def_cnt[is1] == 1:
+                root = is1
+                if blk_epoch[root] == cur_blk and blk_copy[root] >= 0:
+                    root = blk_copy[root]
+                blk_epoch[idest] = cur_blk
+                blk_copy[idest] = root
+
+        // Unary IR_NEG folding
+        elif iop == IR_NEG and is1 >= 0 and is1 < max_vreg and g_is_const[is1] == 1:
+            c_val = 0 - g_const_val[is1]
+            opt_inst_set_op(inst, IR_CONST_INT)
+            opt_inst_set_imm(inst, c_val)
+            opt_inst_set_src1(inst, -1)
+            opt_inst_set_src2(inst, -1)
+            if idest >= 0 and idest < max_vreg and def_cnt[idest] == 1:
+                g_is_const[idest] = 1
+                g_const_val[idest] = c_val
+            opts = opts + 1
+
+        // Binary constant folding, algebraic identities, and strength reduction
+        elif is_pure_binary_op(iop) == 1 and is1 >= 0 and is2 >= 0 and is1 < max_vreg and is2 < max_vreg:
+            c1_ok = g_is_const[is1]
+            c2_ok = g_is_const[is2]
+            c1 = g_const_val[is1]
+            c2 = g_const_val[is2]
+
+            folded = 0
+            f_val = 0
+
+            if c1_ok == 1 and c2_ok == 1:
+                imax = 9223372036854775807
+                imin_s = -9223372036854775807
+                if iop == IR_ADD:
+                    ovf_a = 0
+                    if c1 > 0:
+                        if c2 > imax - c1:
+                            ovf_a = 1
+                    if c1 < 0:
+                        if c2 < imin_s - c1:
+                            ovf_a = 1
+                    if ovf_a == 0:
+                        f_val = c1 + c2
+                        folded = 1
+                elif iop == IR_SUB:
+                    ovf_s = 0
+                    if c2 < 0:
+                        if c2 <= imin_s:
+                            ovf_s = 1
+                        elif c1 > imax + c2:
+                            ovf_s = 1
+                    if c2 > 0:
+                        if c1 < imin_s + c2:
+                            ovf_s = 1
+                    if ovf_s == 0:
+                        f_val = c1 - c2
+                        folded = 1
+                elif iop == IR_MUL:
+                    if c1 == 0 or c2 == 0:
+                        f_val = 0
+                        folded = 1
+                    elif c1 > imin_s and c2 > imin_s:
+                        ac1 = c1
+                        if ac1 < 0:
+                            ac1 = 0 - ac1
+                        ac2 = c2
+                        if ac2 < 0:
+                            ac2 = 0 - ac2
+                        if ac2 > 0:
+                            if ac1 <= imax / ac2:
+                                f_val = c1 * c2
+                                folded = 1
+                elif iop == IR_DIV and c2 != 0 and (c2 != -1 or c1 > -9223372036854775800):
+                    f_val = c1 / c2
+                    folded = 1
+                elif iop == IR_MOD and c2 != 0 and (c2 != -1 or c1 > -9223372036854775800):
+                    f_val = c1 % c2
+                    folded = 1
+                elif iop == IR_AND:
+                    f_val = c1 & c2
+                    folded = 1
+                elif iop == IR_OR:
+                    f_val = c1 | c2
+                    folded = 1
+                elif iop == IR_XOR:
+                    f_val = c1 ^ c2
+                    folded = 1
+                elif iop == IR_SHL and c2 >= 0 and c2 < 64:
+                    f_val = c1 << c2
+                    folded = 1
+                elif iop == IR_SHR and c2 >= 0 and c2 < 64:
+                    f_val = c1 >> c2
+                    folded = 1
+                elif iop == IR_URSHIFT and c2 == 0:
+                    f_val = c1
+                    folded = 1
+                elif iop == IR_CMP_EQ:
+                    if c1 == c2:
+                        f_val = 1
+                    folded = 1
+                elif iop == IR_CMP_NE:
+                    if c1 != c2:
+                        f_val = 1
+                    folded = 1
+                elif iop == IR_CMP_LT:
+                    if c1 < c2:
+                        f_val = 1
+                    folded = 1
+                elif iop == IR_CMP_LE:
+                    if c1 <= c2:
+                        f_val = 1
+                    folded = 1
+                elif iop == IR_CMP_GT:
+                    if c1 > c2:
+                        f_val = 1
+                    folded = 1
+                elif iop == IR_CMP_GE:
+                    if c1 >= c2:
+                        f_val = 1
+                    folded = 1
+
+            if folded == 1:
+                opt_inst_set_op(inst, IR_CONST_INT)
+                opt_inst_set_imm(inst, f_val)
+                opt_inst_set_src1(inst, -1)
+                opt_inst_set_src2(inst, -1)
+                if idest >= 0 and idest < max_vreg and def_cnt[idest] == 1:
+                    g_is_const[idest] = 1
+                    g_const_val[idest] = f_val
                 opts = opts + 1
+            else:
+                did_alg = 0
+                new_op = iop
+                if (iop == IR_SUB or iop == IR_XOR) and is1 == is2:
+                    opt_inst_set_op(inst, IR_CONST_INT)
+                    opt_inst_set_imm(inst, 0)
+                    opt_inst_set_src1(inst, -1)
+                    opt_inst_set_src2(inst, -1)
+                    new_op = IR_CONST_INT
+                    if idest >= 0 and idest < max_vreg and def_cnt[idest] == 1:
+                        g_is_const[idest] = 1
+                        g_const_val[idest] = 0
+                    did_alg = 1
+                elif (iop == IR_AND or iop == IR_OR) and is1 == is2:
+                    opt_inst_set_op(inst, IR_MOV)
+                    opt_inst_set_src2(inst, -1)
+                    new_op = IR_MOV
+                    did_alg = 1
+                elif iop == IR_ADD:
+                    if c2_ok == 1 and c2 == 0:
+                        opt_inst_set_op(inst, IR_MOV)
+                        opt_inst_set_src2(inst, -1)
+                        new_op = IR_MOV
+                        did_alg = 1
+                    elif c1_ok == 1 and c1 == 0:
+                        opt_inst_set_op(inst, IR_MOV)
+                        opt_inst_set_src1(inst, is2)
+                        opt_inst_set_src2(inst, -1)
+                        is1 = is2
+                        new_op = IR_MOV
+                        did_alg = 1
+                elif iop == IR_SUB and c2_ok == 1 and c2 == 0:
+                    opt_inst_set_op(inst, IR_MOV)
+                    opt_inst_set_src2(inst, -1)
+                    new_op = IR_MOV
+                    did_alg = 1
+                elif iop == IR_OR or iop == IR_XOR:
+                    if c2_ok == 1 and c2 == 0:
+                        opt_inst_set_op(inst, IR_MOV)
+                        opt_inst_set_src2(inst, -1)
+                        new_op = IR_MOV
+                        did_alg = 1
+                    elif c1_ok == 1 and c1 == 0:
+                        opt_inst_set_op(inst, IR_MOV)
+                        opt_inst_set_src1(inst, is2)
+                        opt_inst_set_src2(inst, -1)
+                        is1 = is2
+                        new_op = IR_MOV
+                        did_alg = 1
+                elif iop == IR_AND:
+                    if (c2_ok == 1 and c2 == 0) or (c1_ok == 1 and c1 == 0):
+                        opt_inst_set_op(inst, IR_CONST_INT)
+                        opt_inst_set_imm(inst, 0)
+                        opt_inst_set_src1(inst, -1)
+                        opt_inst_set_src2(inst, -1)
+                        new_op = IR_CONST_INT
+                        if idest >= 0 and idest < max_vreg and def_cnt[idest] == 1:
+                            g_is_const[idest] = 1
+                            g_const_val[idest] = 0
+                        did_alg = 1
+                elif iop == IR_DIV and c2_ok == 1 and c2 == 1:
+                    opt_inst_set_op(inst, IR_MOV)
+                    opt_inst_set_src2(inst, -1)
+                    new_op = IR_MOV
+                    did_alg = 1
+                elif (iop == IR_SHL or iop == IR_SHR or iop == IR_URSHIFT) and c2_ok == 1 and c2 == 0:
+                    opt_inst_set_op(inst, IR_MOV)
+                    opt_inst_set_src2(inst, -1)
+                    new_op = IR_MOV
+                    did_alg = 1
+                elif iop == IR_MUL:
+                    if (c2_ok == 1 and c2 == 0) or (c1_ok == 1 and c1 == 0):
+                        opt_inst_set_op(inst, IR_CONST_INT)
+                        opt_inst_set_imm(inst, 0)
+                        opt_inst_set_src1(inst, -1)
+                        opt_inst_set_src2(inst, -1)
+                        new_op = IR_CONST_INT
+                        if idest >= 0 and idest < max_vreg and def_cnt[idest] == 1:
+                            g_is_const[idest] = 1
+                            g_const_val[idest] = 0
+                        did_alg = 1
+                    elif c2_ok == 1 and c2 == 1:
+                        opt_inst_set_op(inst, IR_MOV)
+                        opt_inst_set_src2(inst, -1)
+                        new_op = IR_MOV
+                        did_alg = 1
+                    elif c1_ok == 1 and c1 == 1:
+                        opt_inst_set_op(inst, IR_MOV)
+                        opt_inst_set_src1(inst, is2)
+                        opt_inst_set_src2(inst, -1)
+                        is1 = is2
+                        new_op = IR_MOV
+                        did_alg = 1
+                    elif c2_ok == 1 and c2 == 2:
+                        opt_inst_set_op(inst, IR_ADD)
+                        opt_inst_set_src2(inst, is1)
+                        did_alg = 1
+                    elif c1_ok == 1 and c1 == 2:
+                        opt_inst_set_op(inst, IR_ADD)
+                        opt_inst_set_src1(inst, is2)
+                        did_alg = 1
+                    elif c2_ok == 1 and opt_pow2_shift(c2) >= 2:
+                        pow2_markers[i] = opt_pow2_shift(c2)
+                        need_rebuild = 1
+                        did_alg = 1
+                    elif c1_ok == 1 and opt_pow2_shift(c1) >= 2:
+                        opt_inst_set_src1(inst, is2)
+                        pow2_markers[i] = opt_pow2_shift(c1)
+                        need_rebuild = 1
+                        did_alg = 1
+
+                if did_alg == 1:
+                    opts = opts + 1
+                    if new_op == IR_MOV and idest >= 0 and is1 >= 0 and idest < max_vreg and is1 < max_vreg and def_cnt[idest] == 1 and def_cnt[is1] == 1:
+                        root2 = is1
+                        if blk_epoch[root2] == cur_blk and blk_copy[root2] >= 0:
+                            root2 = blk_copy[root2]
+                        blk_epoch[idest] = cur_blk
+                        blk_copy[idest] = root2
 
         i = i + 1
-    give opts
 
+    if need_rebuild == 1:
+        rebuilt = []
+        i = 0
+        while i < prog.count:
+            inst = prog.insts[i]
+            sh = pow2_markers[i]
+            if sh >= 2 and ir_inst_get_op(inst) == IR_MUL:
+                kv = opt_alloc_vreg(prog)
+                il = opt_inst_line(inst)
+                rebuilt.append(ir_inst_new(IR_CONST_INT, kv, -1, -1, sh, "", "pow2 shift", il))
+                rebuilt.append(ir_inst_new(IR_SHL, ir_inst_get_dest(inst), ir_inst_get_src1(inst), kv, 0, "", "strength red", il))
+            else:
+                rebuilt.append(inst)
+            i = i + 1
+        prog.insts = rebuilt
+        prog.count = len(rebuilt)
+
+    return opts
+
+// =============================================================================
+// PASS 3: LOOP-INVARIANT CODE MOTION / LOOP STRENGTH REDUCTION (O(N))
+// =============================================================================
+fn opt_pass_loop_strength_reduce(prog: NthIRProgram): int:
+    global IR_LABEL, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT, IR_FUNC_BEGIN, IR_FUNC_END
+    global IR_NOP, IR_PGO_PROBE, IR_COMMENT, IR_CONST_INT, IR_CONST_STR, IR_NEG, IR_NOT
+    global IR_LOAD_VAR, IR_STORE_VAR, IR_CALL, IR_CALL_PTR, IR_SYSCALL, IR_ARRAY_SET
+
+    n = prog.count
+    if n < 4:
+        return 0
+
+    max_vreg = prog.next_vreg + 4
+    def_cnt = opt_make_int_arr(max_vreg, 0)
+    def_idx = opt_make_int_arr(max_vreg, -1)
+    fn_end_of = opt_make_int_arr(n, n - 1)
+
+    cur_f_beg = -1
+    i = 0
+    while i < n:
+        inst = prog.insts[i]
+        iop = ir_inst_get_op(inst)
+        idest = ir_inst_get_dest(inst)
+        if opt_inst_writes_dest(iop) == 1 and idest >= 0 and idest < max_vreg:
+            def_cnt[idest] = def_cnt[idest] + 1
+            def_idx[idest] = i
+        if iop == IR_FUNC_BEGIN:
+            cur_f_beg = i
+        elif iop == IR_FUNC_END and cur_f_beg >= 0:
+            fi = cur_f_beg
+            while fi <= i:
+                fn_end_of[fi] = i
+                fi = fi + 1
+            cur_f_beg = -1
+        i = i + 1
+
+    hoisted_flag = opt_make_int_arr(n, 0)
+    insert_at = opt_make_int_arr(n, 0)
+    insert_list = []
+
+    total_hoisted = 0
+    back_idx = 0
+    while back_idx < n:
+        binst = prog.insts[back_idx]
+        bop = ir_inst_get_op(binst)
+        blbl = ir_inst_get_label(binst)
+        if bop == IR_JUMP and blbl != "":
+            hdr_lbl = blbl
+            hdr_idx = -1
+            fn_start = 0
+            fn_end = fn_end_of[back_idx]
+            k = back_idx - 1
+            while k >= 0:
+                ck = prog.insts[k]
+                cop = ir_inst_get_op(ck)
+                if cop == IR_FUNC_BEGIN or cop == IR_FUNC_END:
+                    fn_start = k + 1
+                    break
+                if hdr_idx < 0 and cop == IR_LABEL and str_equals(ir_inst_get_label(ck), hdr_lbl) == 1:
+                    hdr_idx = k
+                k = k - 1
+
+            if hdr_idx >= 0 and hoisted_flag[hdr_idx] == 0:
+                int_lbls = [hdr_lbl]
+                k = hdr_idx + 1
+                while k < back_idx:
+                    ck = prog.insts[k]
+                    cklbl = ir_inst_get_label(ck)
+                    if ir_inst_get_op(ck) == IR_LABEL and cklbl != "":
+                        int_lbls.append(cklbl)
+                    k = k + 1
+
+                ext_entry = 0
+                j = fn_start
+                while j <= fn_end:
+                    if j < hdr_idx or j > back_idx:
+                        cj = prog.insts[j]
+                        cjop = ir_inst_get_op(cj)
+                        if cjop == IR_JUMP or cjop == IR_JUMP_IF or cjop == IR_JUMP_IF_NOT:
+                            if opt_str_in_list(int_lbls, ir_inst_get_label(cj)) == 1:
+                                ext_entry = 1
+                                break
+                    j = j + 1
+
+                if ext_entry == 0:
+                    stored_in_loop = []
+                    fn_globals = []
+                    loop_has_call = 0
+                    k = hdr_idx
+                    while k <= back_idx:
+                        ck = prog.insts[k]
+                        ckop = ir_inst_get_op(ck)
+                        cklbl = ir_inst_get_label(ck)
+                        if ckop == IR_STORE_VAR and cklbl != "":
+                            if opt_str_in_list(stored_in_loop, cklbl) == 0:
+                                stored_in_loop.append(cklbl)
+                        elif ckop == IR_CALL or ckop == IR_CALL_PTR or ckop == IR_SYSCALL:
+                            loop_has_call = 1
+                        k = k + 1
+
+                    init_before_hdr = []
+                    if fn_start > 0:
+                        fbegin = prog.insts[fn_start - 1]
+                        fb_pnames = opt_inst_pnames(fbegin)
+                        pi = 0
+                        while pi < len(fb_pnames):
+                            init_before_hdr.append(fb_pnames[pi])
+                            pi = pi + 1
+                    k = fn_start
+                    while k < hdr_idx:
+                        ck = prog.insts[k]
+                        ckop = ir_inst_get_op(ck)
+                        cklbl = ir_inst_get_label(ck)
+                        if ckop == IR_STORE_VAR and cklbl != "":
+                            if opt_str_in_list(init_before_hdr, cklbl) == 0:
+                                init_before_hdr.append(cklbl)
+                        elif ckop == IR_NOP and str_equals(cklbl, "__nth_global__") == 1:
+                            ck_pnames = opt_inst_pnames(ck)
+                            gi = 0
+                            while gi < len(ck_pnames):
+                                if opt_str_in_list(fn_globals, ck_pnames[gi]) == 0:
+                                    fn_globals.append(ck_pnames[gi])
+                                gi = gi + 1
+                        k = k + 1
+
+                    inv_vregs = []
+                    hoisted_in_loop = 0
+                    saw_branch = 0
+
+                    k = hdr_idx + 1
+                    while k < back_idx and hoisted_in_loop < 12:
+                        ck = prog.insts[k]
+                        ckop = ir_inst_get_op(ck)
+                        ckd = ir_inst_get_dest(ck)
+                        cks1 = ir_inst_get_src1(ck)
+                        cks2 = ir_inst_get_src2(ck)
+                        cklbl = ir_inst_get_label(ck)
+                        if ckop == IR_LABEL or ckop == IR_JUMP or ckop == IR_JUMP_IF or ckop == IR_JUMP_IF_NOT:
+                            saw_branch = 1
+
+                        can_hoist = 0
+                        if hoisted_flag[k] == 0 and ckd >= 0 and ckd < max_vreg and def_cnt[ckd] == 1:
+                            if ckop == IR_CONST_INT or ckop == IR_CONST_STR:
+                                can_hoist = 1
+                            elif is_safe_speculative_op(ckop) == 1:
+                                s1_ok = 0
+                                s2_ok = 0
+                                if cks1 < 0:
+                                    s1_ok = 1
+                                elif cks1 < max_vreg and def_cnt[cks1] == 1:
+                                    if def_idx[cks1] >= 0 and def_idx[cks1] < hdr_idx:
+                                        s1_ok = 1
+                                    else:
+                                        hi = 0
+                                        while hi < len(inv_vregs):
+                                            if inv_vregs[hi] == cks1:
+                                                s1_ok = 1
+                                                break
+                                            hi = hi + 1
+                                if cks2 < 0:
+                                    s2_ok = 1
+                                elif cks2 < max_vreg and def_cnt[cks2] == 1:
+                                    if def_idx[cks2] >= 0 and def_idx[cks2] < hdr_idx:
+                                        s2_ok = 1
+                                    else:
+                                        hi2 = 0
+                                        while hi2 < len(inv_vregs):
+                                            if inv_vregs[hi2] == cks2:
+                                                s2_ok = 1
+                                                break
+                                            hi2 = hi2 + 1
+                                if s1_ok == 1 and s2_ok == 1:
+                                    can_hoist = 1
+                            elif ckop == IR_NEG and cks1 >= 0 and cks1 < max_vreg and def_cnt[cks1] == 1:
+                                if def_idx[cks1] >= 0 and def_idx[cks1] < hdr_idx:
+                                    can_hoist = 1
+                                else:
+                                    hi3 = 0
+                                    while hi3 < len(inv_vregs):
+                                        if inv_vregs[hi3] == cks1:
+                                            can_hoist = 1
+                                            break
+                                        hi3 = hi3 + 1
+                            elif ckop == IR_LOAD_VAR and saw_branch == 0 and cklbl != "":
+                                if fn_start > 0 and opt_str_in_list(stored_in_loop, cklbl) == 0 and opt_str_in_list(init_before_hdr, cklbl) == 1:
+                                    if loop_has_call == 0 or opt_str_in_list(fn_globals, cklbl) == 0:
+                                        can_hoist = 1
+
+                        if can_hoist == 1:
+                            hoisted_flag[k] = 1
+                            if insert_at[hdr_idx] == 0:
+                                insert_list.append([])
+                                insert_at[hdr_idx] = len(insert_list)
+                            ins_slot = insert_at[hdr_idx] - 1
+                            ins_arr = insert_list[ins_slot]
+                            ins_arr.append(opt_clone_inst(ck))
+                            insert_list[ins_slot] = ins_arr
+                            inv_vregs.append(ckd)
+                            hoisted_in_loop = hoisted_in_loop + 1
+                            total_hoisted = total_hoisted + 1
+                        k = k + 1
+
+        back_idx = back_idx + 1
+
+    if total_hoisted > 0:
+        out_insts = []
+        i = 0
+        while i < n:
+            if insert_at[i] > 0:
+                hl = insert_list[insert_at[i] - 1]
+                hi = 0
+                while hi < len(hl):
+                    out_insts.append(hl[hi])
+                    hi = hi + 1
+            if hoisted_flag[i] == 0:
+                out_insts.append(prog.insts[i])
+            i = i + 1
+        prog.insts = out_insts
+        prog.count = len(out_insts)
+
+    return total_hoisted
+
+// =============================================================================
+// PASS 4: DEAD STORE ELIMINATION (for inlined local vars) & DCE
+// =============================================================================
 fn opt_pass_dce(prog: NthIRProgram): int:
-    global IR_CONST_INT, IR_CONST_STR, IR_MOV, IR_ADD, IR_URSHIFT, IR_NOP
+    global IR_CONST_INT, IR_CONST_STR, IR_MOV, IR_ADD, IR_CMP_GE, IR_NOP
+    global IR_CALL, IR_CALL_PTR, IR_SYSCALL, IR_ARRAY_NEW, IR_STRUCT_NEW, IR_ARRAY_SET
+    global IR_GUI_ALLOC, IR_GUI_PIXEL, IR_GUI_RECT, IR_GUI_SAVE_PPM
+    global IR_LOAD_VAR, IR_STORE_VAR, IR_ADDR_OF, IR_FUNC_BEGIN, IR_FUNC_END
+
     opts = 0
-    // Collect use counts across virtual registers
-    max_vreg = prog.next_vreg + 1
-    use_cnt = []
-    vi = 0
-    jabtak vi < max_vreg:
-        use_cnt.append(0)
-        vi = vi + 1
+    max_vreg = prog.next_vreg + 4
+    use_cnt = opt_make_int_arr(max_vreg, 0)
 
     i = 0
-    jabtak i < prog.count:
+    while i < prog.count:
         inst = prog.insts[i]
-        agar inst.src1 >= 0 and inst.src1 < max_vreg:
-            use_cnt[inst.src1] = use_cnt[inst.src1] + 1
-        agar inst.src2 >= 0 and inst.src2 < max_vreg:
-            use_cnt[inst.src2] = use_cnt[inst.src2] + 1
+        iop = ir_inst_get_op(inst)
+        if iop == IR_NOP:
+            i = i + 1
+            continue
+        is1 = ir_inst_get_src1(inst)
+        is2 = ir_inst_get_src2(inst)
+        idest = ir_inst_get_dest(inst)
+        if is1 >= 0 and is1 < max_vreg:
+            use_cnt[is1] = use_cnt[is1] + 1
+        if is2 >= 0 and is2 < max_vreg:
+            use_cnt[is2] = use_cnt[is2] + 1
+        if iop == IR_ARRAY_SET and idest >= 0 and idest < max_vreg:
+            use_cnt[idest] = use_cnt[idest] + 1
+        iargs_d = ir_inst_get_args(inst)
+        a_len = len(iargs_d)
+        ai = 0
+        while ai < a_len:
+            arg_v = iargs_d[ai]
+            if arg_v >= 0 and arg_v < max_vreg:
+                use_cnt[arg_v] = use_cnt[arg_v] + 1
+            ai = ai + 1
         i = i + 1
 
     // Purge pure instructions whose destination has 0 uses
     j = 0
-    jabtak j < prog.count:
+    while j < prog.count:
         inst = prog.insts[j]
-        agar inst.dest >= 0 and inst.dest < max_vreg:
-            agar use_cnt[inst.dest] == 0:
-                // Check if pure value-producing instruction
-                agar inst.op == IR_CONST_INT or inst.op == IR_CONST_STR or inst.op == IR_MOV or (inst.op >= IR_ADD and inst.op <= IR_URSHIFT):
-                    inst.op = IR_NOP
-                    inst.dest = -1
-                    inst.src1 = -1
-                    inst.src2 = -1
+        iop = ir_inst_get_op(inst)
+        idest = ir_inst_get_dest(inst)
+        if opt_inst_writes_dest(iop) == 1 and idest >= 0 and idest < max_vreg:
+            if use_cnt[idest] == 0:
+                if iop == IR_CONST_INT or iop == IR_CONST_STR or iop == IR_MOV or (iop >= IR_ADD and iop <= IR_CMP_GE):
+                    opt_inst_set_op(inst, IR_NOP)
+                    opt_inst_set_dest(inst, -1)
+                    opt_inst_set_src1(inst, -1)
+                    opt_inst_set_src2(inst, -1)
                     opts = opts + 1
         j = j + 1
 
-    give opts
+    // Per-function Dead Store Elimination for dead __inl_* temporary variables
+    i = 0
+    while i < prog.count:
+        inst = prog.insts[i]
+        if ir_inst_get_op(inst) == IR_FUNC_BEGIN:
+            end_f = i + 1
+            read_inl_vars = []
+            while end_f < prog.count:
+                cf = prog.insts[end_f]
+                cfop = ir_inst_get_op(cf)
+                cflbl = ir_inst_get_label(cf)
+                if cfop == IR_FUNC_END:
+                    break
+                if (cfop == IR_LOAD_VAR or cfop == IR_ADDR_OF) and opt_str_starts_with(cflbl, "__inl_") == 1:
+                    if opt_str_in_list(read_inl_vars, cflbl) == 0:
+                        read_inl_vars.append(cflbl)
+                end_f = end_f + 1
+
+            k = i + 1
+            while k < end_f:
+                ck = prog.insts[k]
+                ckop = ir_inst_get_op(ck)
+                cklbl = ir_inst_get_label(ck)
+                if ckop == IR_STORE_VAR and opt_str_starts_with(cklbl, "__inl_") == 1:
+                    if opt_str_in_list(read_inl_vars, cklbl) == 0:
+                        opt_inst_set_op(ck, IR_NOP)
+                        opt_inst_set_src1(ck, -1)
+                        opt_inst_set_label(ck, "")
+                        opts = opts + 1
+                k = k + 1
+            i = end_f
+        i = i + 1
+
+    return opts
 
 fn opt_pass_redundant_moves_and_jumps(prog: NthIRProgram): int:
-    global IR_MOV, IR_NOP, IR_JUMP, IR_LABEL
+    global IR_MOV, IR_NOP, IR_JUMP, IR_LABEL, IR_PGO_PROBE, IR_COMMENT
     opts = 0
     i = 0
-    jabtak i < prog.count:
+    while i < prog.count:
         inst = prog.insts[i]
+        iop = ir_inst_get_op(inst)
 
-        // Self-move: mov %vX, %vX -> NOP
-        agar inst.op == IR_MOV and inst.dest == inst.src1:
-            inst.op = IR_NOP
-            inst.dest = -1
-            inst.src1 = -1
+        if iop == IR_MOV and ir_inst_get_dest(inst) == ir_inst_get_src1(inst):
+            opt_inst_set_op(inst, IR_NOP)
+            opt_inst_set_dest(inst, -1)
+            opt_inst_set_src1(inst, -1)
             opts = opts + 1
-
-        // Unconditional jump to immediately next label -> NOP
-        elif inst.op == IR_JUMP and i + 1 < prog.count:
-            next_inst = prog.insts[i + 1]
-            agar next_inst.op == IR_LABEL and inst.label == next_inst.label:
-                inst.op = IR_NOP
-                inst.label = ""
+        elif iop == IR_JUMP:
+            ilbl = ir_inst_get_label(inst)
+            ni = i + 1
+            found_lbl = 0
+            while ni < prog.count:
+                ninst = prog.insts[ni]
+                nop = ir_inst_get_op(ninst)
+                if nop == IR_NOP or nop == IR_COMMENT:
+                    ni = ni + 1
+                    continue
+                if nop == IR_LABEL and str_equals(ilbl, ir_inst_get_label(ninst)) == 1:
+                    found_lbl = 1
+                break
+            if found_lbl == 1:
+                opt_inst_set_op(inst, IR_NOP)
+                opt_inst_set_label(inst, "")
                 opts = opts + 1
 
         i = i + 1
-    give opts
+    return opts
 
-fn opt_pass_pgo(prog: NthIRProgram): int:
-    global IR_PGO_PROBE, PGO_DATA_LOADED, pgo_counts
-    load_pgo_data()
-    agar PGO_DATA_LOADED == 0:
-        give 0
+// =============================================================================
+// PASS 5: AVX2 LOOP AUTO-VECTORIZER (__nth_rt_vec_map_i64 / __nth_rt_vec_sum_i64)
+// =============================================================================
+fn opt_resolve_src(prog: NthIRProgram, def_idx: array, v: int): int:
+    global IR_MOV
+    steps = 0
+    cur = v
+    while cur >= 0 and cur < len(def_idx) and steps < 8:
+        di = def_idx[cur]
+        if di < 0:
+            return cur
+        inst = prog.insts[di]
+        is1 = ir_inst_get_src1(inst)
+        if ir_inst_get_op(inst) == IR_MOV and is1 >= 0:
+            cur = is1
+            steps = steps + 1
+        else:
+            return cur
+    return cur
+
+fn opt_map_vec_op(op: int): int:
+    global IR_ADD, IR_SUB, IR_AND, IR_OR, IR_XOR
+    if op == IR_ADD:
+        return 0
+    if op == IR_SUB:
+        return 1
+    if op == IR_AND:
+        return 2
+    if op == IR_OR:
+        return 3
+    if op == IR_XOR:
+        return 4
+    return -1
+
+fn opt_pass_auto_vectorize(prog: NthIRProgram): int:
+    global IR_LABEL, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT, IR_FUNC_BEGIN, IR_FUNC_END
+    global IR_NOP, IR_PGO_PROBE, IR_COMMENT, IR_CONST_INT, IR_MOV, IR_ADD
+    global IR_CMP_LT, IR_LOAD_VAR, IR_STORE_VAR, IR_ARRAY_GET, IR_ARRAY_SET, IR_CALL
+    global IR_CALL_PTR, IR_SYSCALL, IR_RET, IR_PANIC, IR_MEMBER_SET
+
+    n = prog.count
+    if n < 8:
+        return 0
+
+    max_vreg = prog.next_vreg + 4
+    def_cnt = opt_make_int_arr(max_vreg, 0)
+    def_idx = opt_make_int_arr(max_vreg, -1)
+    i = 0
+    while i < n:
+        inst = prog.insts[i]
+        iop = ir_inst_get_op(inst)
+        idest = ir_inst_get_dest(inst)
+        if opt_inst_writes_dest(iop) == 1 and idest >= 0 and idest < max_vreg:
+            def_cnt[idest] = def_cnt[idest] + 1
+            def_idx[idest] = i
+        i = i + 1
+
+    insert_at = opt_make_int_arr(n, 0)
+    insert_list = []
+
+    vec_count = 0
+    back_idx = 0
+    while back_idx < n:
+        binst = prog.insts[back_idx]
+        bop = ir_inst_get_op(binst)
+        blbl = ir_inst_get_label(binst)
+        if bop == IR_JUMP and opt_str_starts_with(blbl, ".L_while_top_") == 1:
+            hdr_lbl = blbl
+            hdr_idx = -1
+            fn_start = 0
+            k = back_idx - 1
+            while k >= 0:
+                ck = prog.insts[k]
+                ckop = ir_inst_get_op(ck)
+                if ckop == IR_FUNC_BEGIN or ckop == IR_FUNC_END:
+                    fn_start = k + 1
+                    break
+                if ckop == IR_LABEL and str_equals(ir_inst_get_label(ck), hdr_lbl) == 1:
+                    hdr_idx = k
+                    break
+                k = k - 1
+
+            if hdr_idx >= 0 and str_equals(opt_inst_comment(prog.insts[hdr_idx]), "__vec_done__") == 0:
+                straight = 1
+                jifnot_idx = -1
+                jifnot_cnt = 0
+                aset_idx = -1
+                aset_cnt = 0
+                aget_cnt = 0
+                store_idxs = []
+
+                k = hdr_idx + 1
+                while k < back_idx:
+                    ck = prog.insts[k]
+                    ckop = ir_inst_get_op(ck)
+                    if ckop == IR_LABEL or ckop == IR_JUMP or ckop == IR_JUMP_IF or ckop == IR_CALL or ckop == IR_CALL_PTR or ckop == IR_SYSCALL or ckop == IR_RET or ckop == IR_PANIC or ckop == IR_MEMBER_SET:
+                        straight = 0
+                        break
+                    if ckop == IR_JUMP_IF_NOT:
+                        jifnot_idx = k
+                        jifnot_cnt = jifnot_cnt + 1
+                    elif ckop == IR_ARRAY_SET:
+                        aset_idx = k
+                        aset_cnt = aset_cnt + 1
+                    elif ckop == IR_ARRAY_GET:
+                        aget_cnt = aget_cnt + 1
+                    elif ckop == IR_STORE_VAR:
+                        store_idxs.append(k)
+                    k = k + 1
+
+                if straight == 1 and jifnot_cnt == 1 and jifnot_idx > hdr_idx:
+                    jinst = prog.insts[jifnot_idx]
+                    cmp_v = opt_resolve_src(prog, def_idx, ir_inst_get_src1(jinst))
+                    if cmp_v >= 0 and cmp_v < max_vreg and def_cnt[cmp_v] == 1 and def_idx[cmp_v] > hdr_idx:
+                        cmp_inst = prog.insts[def_idx[cmp_v]]
+                        cmp_s1 = ir_inst_get_src1(cmp_inst)
+                        cmp_s2 = ir_inst_get_src2(cmp_inst)
+                        if ir_inst_get_op(cmp_inst) == IR_CMP_LT and cmp_s1 >= 0 and cmp_s2 >= 0:
+                            iv_src = opt_resolve_src(prog, def_idx, cmp_s1)
+                            bn_src = opt_resolve_src(prog, def_idx, cmp_s2)
+                            if iv_src >= 0 and iv_src < max_vreg and def_cnt[iv_src] == 1 and def_idx[iv_src] >= fn_start:
+                                iv_def = prog.insts[def_idx[iv_src]]
+                                var_i = ir_inst_get_label(iv_def)
+                                if ir_inst_get_op(iv_def) == IR_LOAD_VAR and var_i != "":
+                                    bound_var = ""
+                                    bound_inv_v = -1
+                                    bound_ok = 0
+                                    if bn_src >= 0 and bn_src < max_vreg and def_cnt[bn_src] == 1:
+                                        bdi = def_idx[bn_src]
+                                        if bdi >= 0 and bdi < hdr_idx and bdi >= fn_start:
+                                            bound_inv_v = bn_src
+                                            bound_ok = 1
+                                        elif bdi > hdr_idx and bdi < jifnot_idx:
+                                            bdef = prog.insts[bdi]
+                                            bd_lbl = ir_inst_get_label(bdef)
+                                            if ir_inst_get_op(bdef) == IR_LOAD_VAR and bd_lbl != "" and str_equals(bd_lbl, var_i) == 0:
+                                                bound_var = bd_lbl
+                                                bound_ok = 1
+
+                                    i_store_pos = -1
+                                    si = 0
+                                    while si < len(store_idxs):
+                                        sk = store_idxs[si]
+                                        sinst = prog.insts[sk]
+                                        if str_equals(ir_inst_get_label(sinst), var_i) == 1:
+                                            if i_store_pos >= 0:
+                                                i_store_pos = -2
+                                                break
+                                            i_store_pos = sk
+                                        si = si + 1
+
+                                    inc_ok = 0
+                                    if i_store_pos > jifnot_idx and bound_ok == 1:
+                                        inc_v = opt_resolve_src(prog, def_idx, ir_inst_get_src1(prog.insts[i_store_pos]))
+                                        if inc_v >= 0 and inc_v < max_vreg and def_cnt[inc_v] == 1 and def_idx[inc_v] > jifnot_idx:
+                                            inc_inst = prog.insts[def_idx[inc_v]]
+                                            in_s1 = ir_inst_get_src1(inc_inst)
+                                            in_s2 = ir_inst_get_src2(inc_inst)
+                                            if ir_inst_get_op(inc_inst) == IR_ADD and in_s1 >= 0 and in_s2 >= 0:
+                                                is1 = opt_resolve_src(prog, def_idx, in_s1)
+                                                is2 = opt_resolve_src(prog, def_idx, in_s2)
+                                                if is1 >= 0 and is2 >= 0 and def_cnt[is1] == 1 and def_cnt[is2] == 1:
+                                                    d1 = prog.insts[def_idx[is1]]
+                                                    d2 = prog.insts[def_idx[is2]]
+                                                    if ir_inst_get_op(d1) == IR_LOAD_VAR and str_equals(ir_inst_get_label(d1), var_i) == 1 and ir_inst_get_op(d2) == IR_CONST_INT and ir_inst_get_imm(d2) == 1:
+                                                        inc_ok = 1
+                                                    elif ir_inst_get_op(d2) == IR_LOAD_VAR and str_equals(ir_inst_get_label(d2), var_i) == 1 and ir_inst_get_op(d1) == IR_CONST_INT and ir_inst_get_imm(d1) == 1:
+                                                        inc_ok = 1
+
+                                    if inc_ok == 1 and bound_var != "":
+                                        si = 0
+                                        while si < len(store_idxs):
+                                            if str_equals(ir_inst_get_label(prog.insts[store_idxs[si]]), bound_var) == 1:
+                                                inc_ok = 0
+                                            si = si + 1
+
+                                    // PATTERN 1: c[i] = a[i] op b[i]
+                                    if inc_ok == 1 and aset_cnt == 1 and aget_cnt == 2 and len(store_idxs) == 1:
+                                        aset = prog.insts[aset_idx]
+                                        vc_v = opt_resolve_src(prog, def_idx, ir_inst_get_src1(aset))
+                                        ic_v = opt_resolve_src(prog, def_idx, ir_inst_get_src2(aset))
+                                        val_v = opt_resolve_src(prog, def_idx, ir_inst_get_dest(aset))
+                                        if vc_v >= 0 and ic_v >= 0 and val_v >= 0 and def_cnt[vc_v] == 1 and def_cnt[ic_v] == 1 and def_cnt[val_v] == 1:
+                                            cd = prog.insts[def_idx[vc_v]]
+                                            cid = prog.insts[def_idx[ic_v]]
+                                            vd = prog.insts[def_idx[val_v]]
+                                            cd_lbl = ir_inst_get_label(cd)
+                                            cid_lbl = ir_inst_get_label(cid)
+                                            vec_op = opt_map_vec_op(ir_inst_get_op(vd))
+                                            if vec_op >= 0 and ir_inst_get_op(cd) == IR_LOAD_VAR and ir_inst_get_op(cid) == IR_LOAD_VAR and str_equals(cid_lbl, var_i) == 1 and str_equals(cd_lbl, var_i) == 0:
+                                                va_g = opt_resolve_src(prog, def_idx, ir_inst_get_src1(vd))
+                                                vb_g = opt_resolve_src(prog, def_idx, ir_inst_get_src2(vd))
+                                                if va_g >= 0 and vb_g >= 0 and def_cnt[va_g] == 1 and def_cnt[vb_g] == 1:
+                                                    ag = prog.insts[def_idx[va_g]]
+                                                    bg = prog.insts[def_idx[vb_g]]
+                                                    if ir_inst_get_op(ag) == IR_ARRAY_GET and ir_inst_get_op(bg) == IR_ARRAY_GET:
+                                                        pa = opt_resolve_src(prog, def_idx, ir_inst_get_src1(ag))
+                                                        ia = opt_resolve_src(prog, def_idx, ir_inst_get_src2(ag))
+                                                        pb = opt_resolve_src(prog, def_idx, ir_inst_get_src1(bg))
+                                                        ib = opt_resolve_src(prog, def_idx, ir_inst_get_src2(bg))
+                                                        if pa >= 0 and ia >= 0 and pb >= 0 and ib >= 0 and def_cnt[pa] == 1 and def_cnt[ia] == 1 and def_cnt[pb] == 1 and def_cnt[ib] == 1:
+                                                            pad = prog.insts[def_idx[pa]]
+                                                            iad = prog.insts[def_idx[ia]]
+                                                            pbd = prog.insts[def_idx[pb]]
+                                                            ibd = prog.insts[def_idx[ib]]
+                                                            pad_lbl = ir_inst_get_label(pad)
+                                                            iad_lbl = ir_inst_get_label(iad)
+                                                            pbd_lbl = ir_inst_get_label(pbd)
+                                                            ibd_lbl = ir_inst_get_label(ibd)
+                                                            if ir_inst_get_op(pad) == IR_LOAD_VAR and ir_inst_get_op(pbd) == IR_LOAD_VAR and ir_inst_get_op(iad) == IR_LOAD_VAR and ir_inst_get_op(ibd) == IR_LOAD_VAR:
+                                                                if str_equals(iad_lbl, var_i) == 1 and str_equals(ibd_lbl, var_i) == 1 and str_equals(pad_lbl, var_i) == 0 and str_equals(pbd_lbl, var_i) == 0:
+                                                                    opt_inst_set_comment(prog.insts[hdr_idx], "__vec_done__")
+                                                                    al = opt_inst_line(aset)
+                                                                    r_c = opt_alloc_vreg(prog)
+                                                                    r_a = opt_alloc_vreg(prog)
+                                                                    r_b = opt_alloc_vreg(prog)
+                                                                    r_i = opt_alloc_vreg(prog)
+                                                                    r_op = opt_alloc_vreg(prog)
+                                                                    r_new_i = opt_alloc_vreg(prog)
+                                                                    r_n = bound_inv_v
+                                                                    pre = []
+                                                                    pre.append(ir_inst_new(IR_LOAD_VAR, r_c, -1, -1, 0, cd_lbl, "vec c", al))
+                                                                    pre.append(ir_inst_new(IR_LOAD_VAR, r_a, -1, -1, 0, pad_lbl, "vec a", al))
+                                                                    pre.append(ir_inst_new(IR_LOAD_VAR, r_b, -1, -1, 0, pbd_lbl, "vec b", al))
+                                                                    pre.append(ir_inst_new(IR_LOAD_VAR, r_i, -1, -1, 0, var_i, "vec i", al))
+                                                                    if r_n < 0:
+                                                                        r_n = opt_alloc_vreg(prog)
+                                                                        pre.append(ir_inst_new(IR_LOAD_VAR, r_n, -1, -1, 0, bound_var, "vec n", al))
+                                                                    pre.append(ir_inst_new(IR_CONST_INT, r_op, -1, -1, vec_op, "", "vec op", al))
+                                                                    call_inst = NthIRInst(IR_CALL, r_new_i, -1, -1, [r_c, r_a, r_b, r_i, r_n, r_op], 0, "__nth_rt_vec_map_i64", "AVX2 auto-vec", [], al)
+                                                                    pre.append(call_inst)
+                                                                    pre.append(ir_inst_new(IR_STORE_VAR, -1, r_new_i, -1, 0, var_i, "vec i'", al))
+                                                                    insert_list.append(pre)
+                                                                    insert_at[hdr_idx] = len(insert_list)
+                                                                    vec_count = vec_count + 1
+
+                                    // PATTERN 2: s = s + a[i] (or a[i] + s)
+                                    elif inc_ok == 1 and aset_cnt == 0 and aget_cnt == 1 and len(store_idxs) == 2:
+                                        s_store_pos = store_idxs[0]
+                                        if s_store_pos == i_store_pos:
+                                            s_store_pos = store_idxs[1]
+                                        sinst = prog.insts[s_store_pos]
+                                        var_s = ir_inst_get_label(sinst)
+                                        if var_s != "" and str_equals(var_s, var_i) == 0 and str_equals(var_s, bound_var) == 0:
+                                            sv_v = opt_resolve_src(prog, def_idx, ir_inst_get_src1(sinst))
+                                            if sv_v >= 0 and def_cnt[sv_v] == 1 and def_idx[sv_v] > jifnot_idx:
+                                                sadd = prog.insts[def_idx[sv_v]]
+                                                sa_s1 = ir_inst_get_src1(sadd)
+                                                sa_s2 = ir_inst_get_src2(sadd)
+                                                if ir_inst_get_op(sadd) == IR_ADD and sa_s1 >= 0 and sa_s2 >= 0:
+                                                    op1 = opt_resolve_src(prog, def_idx, sa_s1)
+                                                    op2 = opt_resolve_src(prog, def_idx, sa_s2)
+                                                    if op1 >= 0 and op2 >= 0 and def_cnt[op1] == 1 and def_cnt[op2] == 1:
+                                                        d_s = prog.insts[def_idx[op1]]
+                                                        d_g = prog.insts[def_idx[op2]]
+                                                        if ir_inst_get_op(d_s) != IR_LOAD_VAR or str_equals(ir_inst_get_label(d_s), var_s) == 0:
+                                                            d_s = prog.insts[def_idx[op2]]
+                                                            d_g = prog.insts[def_idx[op1]]
+                                                        if ir_inst_get_op(d_s) == IR_LOAD_VAR and str_equals(ir_inst_get_label(d_s), var_s) == 1 and ir_inst_get_op(d_g) == IR_ARRAY_GET:
+                                                            pa = opt_resolve_src(prog, def_idx, ir_inst_get_src1(d_g))
+                                                            ia = opt_resolve_src(prog, def_idx, ir_inst_get_src2(d_g))
+                                                            if pa >= 0 and ia >= 0 and def_cnt[pa] == 1 and def_cnt[ia] == 1:
+                                                                pad = prog.insts[def_idx[pa]]
+                                                                iad = prog.insts[def_idx[ia]]
+                                                                pad_lbl = ir_inst_get_label(pad)
+                                                                iad_lbl = ir_inst_get_label(iad)
+                                                                if ir_inst_get_op(pad) == IR_LOAD_VAR and ir_inst_get_op(iad) == IR_LOAD_VAR and str_equals(iad_lbl, var_i) == 1 and str_equals(pad_lbl, var_i) == 0 and str_equals(pad_lbl, var_s) == 0:
+                                                                    opt_inst_set_comment(prog.insts[hdr_idx], "__vec_done__")
+                                                                    sl = opt_inst_line(sinst)
+                                                                    r_a = opt_alloc_vreg(prog)
+                                                                    r_i = opt_alloc_vreg(prog)
+                                                                    r_s = opt_alloc_vreg(prog)
+                                                                    r_new_i = opt_alloc_vreg(prog)
+                                                                    r_delta = opt_alloc_vreg(prog)
+                                                                    r_s2 = opt_alloc_vreg(prog)
+                                                                    r_n = bound_inv_v
+                                                                    pre = []
+                                                                    pre.append(ir_inst_new(IR_LOAD_VAR, r_a, -1, -1, 0, pad_lbl, "vec a", sl))
+                                                                    pre.append(ir_inst_new(IR_LOAD_VAR, r_i, -1, -1, 0, var_i, "vec i", sl))
+                                                                    pre.append(ir_inst_new(IR_LOAD_VAR, r_s, -1, -1, 0, var_s, "vec s", sl))
+                                                                    if r_n < 0:
+                                                                        r_n = opt_alloc_vreg(prog)
+                                                                        pre.append(ir_inst_new(IR_LOAD_VAR, r_n, -1, -1, 0, bound_var, "vec n", sl))
+                                                                    call_rng = NthIRInst(IR_CALL, r_new_i, -1, -1, [r_a, r_i, r_n], 0, "__nth_rt_vec_range", "AVX2 range", [], sl)
+                                                                    pre.append(call_rng)
+                                                                    call_sum = NthIRInst(IR_CALL, r_delta, -1, -1, [r_a, r_i, r_new_i], 0, "__nth_rt_vec_sum_i64", "AVX2 sum", [], sl)
+                                                                    pre.append(call_sum)
+                                                                    pre.append(ir_inst_new(IR_ADD, r_s2, r_s, r_delta, 0, "", "vec acc", sl))
+                                                                    pre.append(ir_inst_new(IR_STORE_VAR, -1, r_s2, -1, 0, var_s, "vec s'", sl))
+                                                                    pre.append(ir_inst_new(IR_STORE_VAR, -1, r_new_i, -1, 0, var_i, "vec i'", sl))
+                                                                    insert_list.append(pre)
+                                                                    insert_at[hdr_idx] = len(insert_list)
+                                                                    vec_count = vec_count + 1
+
+        back_idx = back_idx + 1
+
+    if vec_count > 0:
+        out_insts = []
+        i = 0
+        while i < n:
+            if insert_at[i] > 0:
+                hl = insert_list[insert_at[i] - 1]
+                hi = 0
+                while hi < len(hl):
+                    out_insts.append(hl[hi])
+                    hi = hi + 1
+            out_insts.append(prog.insts[i])
+            i = i + 1
+        prog.insts = out_insts
+        prog.count = len(out_insts)
+
+    return vec_count
+
+fn opt_pass_pgo_file(prog: NthIRProgram, prof_path: str): int:
+    ir_pgo_probe = 92
+    ir_nop = 0
+    pgo_counts = load_pgo_data(prof_path)
+    if len(pgo_counts) == 0:
+        return 0
     opts = 0
     i = 0
-    jabtak i < prog.count:
+    while i < prog.count:
         inst = prog.insts[i]
-        agar inst.op == IR_PGO_PROBE:
-            probe_id = inst.imm
-            agar probe_id < len(pgo_counts):
+        if ir_inst_get_op(inst) == ir_pgo_probe:
+            probe_id = ir_inst_get_imm(inst)
+            if probe_id < len(pgo_counts):
                 count = pgo_counts[probe_id]
-                agar count == 0:
-                    inst.op = IR_NOP
+                if count == 0:
+                    opt_inst_set_op(inst, ir_nop)
                     opts = opts + 1
         i = i + 1
-    give opts
+    return opts
+
+fn opt_pass_pgo(prog: NthIRProgram): int:
+    return opt_pass_pgo_file(prog, "default.nthprof")
 
 fn opt_pass_unreachable_code(prog: NthIRProgram): int:
     global IR_LABEL, IR_FUNC_BEGIN, IR_FUNC_END, IR_NOP, IR_JUMP, IR_RET, IR_PANIC
     opts = 0
     i = 0
     dead = 0
-    jabtak i < prog.count:
+    while i < prog.count:
         inst = prog.insts[i]
-        agar inst.op == IR_LABEL or inst.op == IR_FUNC_BEGIN or inst.op == IR_FUNC_END:
+        iop = ir_inst_get_op(inst)
+        ilbl = ir_inst_get_label(inst)
+        if iop == IR_LABEL or iop == IR_FUNC_BEGIN or iop == IR_FUNC_END:
             dead = 0
-        elif dead == 1:
-            inst.op = IR_NOP
+        elif dead == 1 and str_equals(ilbl, "__nth_global__") == 0:
+            opt_inst_set_op(inst, IR_NOP)
             opts = opts + 1
-        elif inst.op == IR_JUMP or inst.op == IR_RET or inst.op == IR_PANIC:
+        elif iop == IR_JUMP or iop == IR_RET or iop == IR_PANIC:
             dead = 1
         i = i + 1
-    give opts
+    return opts
 
 fn opt_compact_program(prog: NthIRProgram):
     global IR_NOP
     compacted = []
     i = 0
-    jabtak i < prog.count:
+    while i < prog.count:
         inst = prog.insts[i]
-        agar inst.op != IR_NOP:
+        if ir_inst_get_op(inst) != IR_NOP or str_equals(ir_inst_get_label(inst), "__nth_global__") == 1:
             compacted.append(inst)
         i = i + 1
     prog.insts = compacted
     prog.count = len(compacted)
 
-fn nth_ir_optimize(prog: NthIRProgram): int:
+fn nth_ir_optimize_level(prog: NthIRProgram, opt_level: int): int:
+    if opt_level <= 0:
+        return 0
     total_opts = 0
-    pass_num = 0
 
-    // Fixed-point loop up to 16 iterations
-    jabtak pass_num < 16:
+    // Phase 1: Hot-Function Inlining at -O2+ (up to 2 nested rounds)
+    if opt_level >= 2:
+        inl1 = opt_pass_inline(prog)
+        total_opts = total_opts + inl1
+        if inl1 > 0:
+            inl2 = opt_pass_inline(prog)
+            total_opts = total_opts + inl2
+
+    // Phase 2: Fixed-Point Scalar, LICM, Strength Reduction & DCE Loop
+    pass_num = 0
+    max_passes = 8
+    if opt_level >= 2:
+        max_passes = 16
+
+    while pass_num < max_passes:
         pass_opts = 0
         pass_opts = pass_opts + opt_pass_cse(prog)
         pass_opts = pass_opts + opt_pass_copy_prop_and_fold(prog)
+        if opt_level >= 2:
+            pass_opts = pass_opts + opt_pass_loop_strength_reduce(prog)
         pass_opts = pass_opts + opt_pass_dce(prog)
         pass_opts = pass_opts + opt_pass_redundant_moves_and_jumps(prog)
         pass_opts = pass_opts + opt_pass_unreachable_code(prog)
-        pass_opts = pass_opts + opt_pass_pgo(prog)
-
+        if opt_level >= 2:
+            pass_opts = pass_opts + opt_pass_pgo(prog)
 
         total_opts = total_opts + pass_opts
-        agar pass_opts == 0:
-            ruk // Fixed point reached
+        if pass_opts == 0:
+            break
 
         pass_num = pass_num + 1
 
+    // Phase 3: AVX2 Auto-Vectorization of contiguous array loops at -O2+
+    if opt_level >= 2:
+        v_opts = opt_pass_auto_vectorize(prog)
+        total_opts = total_opts + v_opts
+
     opt_compact_program(prog)
-    give total_opts
+    return total_opts
+
+fn nth_ir_optimize(prog: NthIRProgram): int:
+    return nth_ir_optimize_level(prog, 2)

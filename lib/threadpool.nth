@@ -16,49 +16,49 @@ struct ThreadPool:
 
 fn pool_new(num_workers: int): ThreadPool:
     t = []
-    give ThreadPool(t, num_workers, 0)
+    return ThreadPool(t, num_workers, 0)
 
 fn pool_submit(pool: ThreadPool, task_id: int, arg: int): int:
     ts = pool.tasks
     task = Task(task_id, arg, 0)
     ts.append(task)
-    give len(ts)
+    return len(ts)
 
 fn pool_run_next(pool: ThreadPool, worker_id: int): int:
     ts = pool.tasks
     total = len(ts)
     i = 0
-    jabtak i < total:
+    while i < total:
         t = ts[i]
-        agar t.status == 0:
+        if t.status == 0:
             t.status = 1
             pool.completed_count = pool.completed_count + 1
-            give t.id
+            return t.id
         i = i + 1
-    give -1 // No pending task
+    return -1 // No pending task
 
 fn pool_drain(pool: ThreadPool): int:
     processed = 0
     w = 0
-    jabtak w < pool.num_workers:
+    while w < pool.num_workers:
         task_id = pool_run_next(pool, w)
-        jabtak task_id != -1:
+        while task_id != -1:
             processed = processed + 1
             task_id = pool_run_next(pool, w)
         w = w + 1
-    give processed
+    return processed
 
 fn pool_completed(pool: ThreadPool): int:
-    give pool.completed_count
+    return pool.completed_count
 
 fn pool_pending(pool: ThreadPool): int:
     ts = pool.tasks
     total = len(ts)
     pending = 0
     i = 0
-    jabtak i < total:
+    while i < total:
         t = ts[i]
-        agar t.status == 0:
+        if t.status == 0:
             pending = pending + 1
         i = i + 1
-    give pending
+    return pending

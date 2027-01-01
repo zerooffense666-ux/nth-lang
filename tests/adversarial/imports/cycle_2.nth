@@ -1,6 +1,6 @@
 import "tests/adversarial/imports/cycle_3.nth"
 
 fn get_c2(): int:
-    give 2
+    return 2
 
-dikhao("cycle_2 done")
+print("cycle_2 done")

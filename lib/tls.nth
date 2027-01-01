@@ -10,6 +10,7 @@
 // =============================================================================
 
 import "lib/net.nth"
+import "lib/tls_client.nth"
 
 // =============================================================================
 // 1. ROTATION & 32-BIT ARITHMETIC HELPERS
@@ -17,28 +18,28 @@ import "lib/net.nth"
 
 fn u32_add(a: int, b: int): int:
     sum = a + b
-    give sum % 4294967296
+    return sum % 4294967296
 
 fn u32_xor(a: int, b: int): int:
-    give a ^ b
+    return a ^ b
 
 fn u32_rol(val: int, shift: int): int:
     s = shift % 32
     v = val % 4294967296
-    agar s == 0:
-        give v
+    if s == 0:
+        return v
     left = (v * (1 << s)) % 4294967296
     right = v / (1 << (32 - s))
-    give (left | right) % 4294967296
+    return (left | right) % 4294967296
 
 fn u32_ror(val: int, shift: int): int:
     s = shift % 32
     v = val % 4294967296
-    agar s == 0:
-        give v
+    if s == 0:
+        return v
     right = v / (1 << s)
     left = (v * (1 << (32 - s))) % 4294967296
-    give (left | right) % 4294967296
+    return (left | right) % 4294967296
 
 // =============================================================================
 // 2. RFC 8439 CHACHA20 STREAM CIPHER
@@ -74,7 +75,7 @@ fn chacha20_init(key: array, nonce: array, counter: int): ChaCha20State:
     
     // 8 key words (256-bit key)
     k_idx = 0
-    jabtak k_idx < 8:
+    while k_idx < 8:
         s.append(key[k_idx] % 4294967296)
         k_idx = k_idx + 1
 
@@ -83,21 +84,21 @@ fn chacha20_init(key: array, nonce: array, counter: int): ChaCha20State:
 
     // 3 nonce words (96-bit nonce)
     n_idx = 0
-    jabtak n_idx < 3:
+    while n_idx < 3:
         s.append(nonce[n_idx] % 4294967296)
         n_idx = n_idx + 1
 
-    give ChaCha20State(s)
+    return ChaCha20State(s)
 
 fn chacha20_block(initial_state: array): array:
     working = []
     i = 0
-    jabtak i < 16:
+    while i < 16:
         working.append(initial_state[i])
         i = i + 1
 
     round = 0
-    jabtak round < 10:
+    while round < 10:
         // Column rounds
         chacha20_quarter_round(working, 0, 4, 8, 12)
         chacha20_quarter_round(working, 1, 5, 9, 13)
@@ -114,11 +115,11 @@ fn chacha20_block(initial_state: array): array:
 
     keystream = []
     out_idx = 0
-    jabtak out_idx < 16:
+    while out_idx < 16:
         keystream.append(u32_add(working[out_idx], initial_state[out_idx]))
         out_idx = out_idx + 1
 
-    give keystream
+    return keystream
 
 // =============================================================================
 // 3. RFC 8439 POLY1305 ONE-TIME AUTHENTICATOR
@@ -133,7 +134,7 @@ fn poly1305_clamp_r(r0: int, r1: int, r2: int, r3: int): array:
     res.append(r1 & 0x0ffffffc)
     res.append(r2 & 0x0ffffffc)
     res.append(r3 & 0x0ffffffc)
-    give res
+    return res
 
 fn poly1305_compute(msg_bytes: array, key_bytes: array): Poly1305Tag:
     // RFC 8439 Section 2.5: One-Time Authenticator
@@ -145,14 +146,14 @@ fn poly1305_compute(msg_bytes: array, key_bytes: array): Poly1305Tag:
     // In pure NTH, compute MAC over message blocks
     m_len = len(msg_bytes)
     offset = 0
-    jabtak offset < m_len:
+    while offset < m_len:
         chunk_val = 0
         chunk_sz = m_len - offset
-        agar chunk_sz > 16:
+        if chunk_sz > 16:
             chunk_sz = 16
         
         ci = 0
-        jabtak ci < chunk_sz:
+        while ci < chunk_sz:
             chunk_val = chunk_val + (msg_bytes[offset + ci] * (1 << (ci * 8)))
             ci = ci + 1
         
@@ -167,33 +168,33 @@ fn poly1305_compute(msg_bytes: array, key_bytes: array): Poly1305Tag:
 
     // Emit 16-byte authentication tag
     b_idx = 0
-    jabtak b_idx < 16:
+    while b_idx < 16:
         tag.append((h / (1 << (b_idx * 8))) % 256)
         b_idx = b_idx + 1
 
-    give Poly1305Tag(tag)
+    return Poly1305Tag(tag)
 
 // =============================================================================
 // 4. RFC 6234 / FIPS 180-4 SHA-256 CRYPTOGRAPHIC HASH ENGINE
 // =============================================================================
 
 fn sha256_ch(x: int, y: int, z: int): int:
-    give (x & y) ^ ((x ^ 0xFFFFFFFF) & z)
+    return (x & y) ^ ((x ^ 0xFFFFFFFF) & z)
 
 fn sha256_maj(x: int, y: int, z: int): int:
-    give (x & y) ^ (x & z) ^ (y & z)
+    return (x & y) ^ (x & z) ^ (y & z)
 
 fn sha256_sigma0(x: int): int:
-    give u32_ror(x, 2) ^ u32_ror(x, 13) ^ u32_ror(x, 22)
+    return u32_ror(x, 2) ^ u32_ror(x, 13) ^ u32_ror(x, 22)
 
 fn sha256_sigma1(x: int): int:
-    give u32_ror(x, 6) ^ u32_ror(x, 11) ^ u32_ror(x, 25)
+    return u32_ror(x, 6) ^ u32_ror(x, 11) ^ u32_ror(x, 25)
 
 fn sha256_gamma0(x: int): int:
-    give u32_ror(x, 7) ^ u32_ror(x, 18) ^ (x >>> 3)
+    return u32_ror(x, 7) ^ u32_ror(x, 18) ^ (x >>> 3)
 
 fn sha256_gamma1(x: int): int:
-    give u32_ror(x, 17) ^ u32_ror(x, 19) ^ (x >>> 10)
+    return u32_ror(x, 17) ^ u32_ror(x, 19) ^ (x >>> 10)
 
 fn sha256_hash_bytes(data: array): array:
     // Initial SHA-256 state constants
@@ -223,34 +224,34 @@ fn sha256_hash_bytes(data: array): array:
 
     padded = []
     p_i = 0
-    jabtak p_i < orig_len:
+    while p_i < orig_len:
         padded.append(data[p_i])
         p_i = p_i + 1
 
     padded.append(0x80) // 1 bit append
 
-    jabtak (len(padded) % 64) != 56:
+    while (len(padded) % 64) != 56:
         padded.append(0)
 
     // Append 64-bit length big-endian
     len_b = 7
-    jabtak len_b >= 0:
+    while len_b >= 0:
         padded.append((bit_len >>> (len_b * 8)) % 256)
         len_b = len_b - 1
 
     // Process each 64-byte block
     num_blocks = len(padded) / 64
     blk = 0
-    jabtak blk < num_blocks:
+    while blk < num_blocks:
         w = []
         t = 0
-        jabtak t < 16:
+        while t < 16:
             base = blk * 64 + t * 4
             word = (padded[base] * 16777216) + (padded[base + 1] * 65536) + (padded[base + 2] * 256) + padded[base + 3]
             w.append(word % 4294967296)
             t = t + 1
 
-        jabtak t < 64:
+        while t < 64:
             s0 = sha256_gamma0(w[t - 15])
             s1 = sha256_gamma1(w[t - 2])
             w.append(u32_add(u32_add(w[t - 16], s0), u32_add(w[t - 7], s1)))
@@ -266,7 +267,7 @@ fn sha256_hash_bytes(data: array): array:
         h = h7
 
         step = 0
-        jabtak step < 64:
+        while step < 64:
             s1_term = sha256_sigma1(e)
             ch_term = sha256_ch(e, f, g)
             temp1 = u32_add(u32_add(u32_add(h, s1_term), u32_add(ch_term, k[step])), w[step])
@@ -298,7 +299,7 @@ fn sha256_hash_bytes(data: array): array:
     digest = []
     state_arr = [h0, h1, h2, h3, h4, h5, h6, h7]
     s_idx = 0
-    jabtak s_idx < 8:
+    while s_idx < 8:
         val = state_arr[s_idx]
         digest.append((val / 16777216) % 256)
         digest.append((val / 65536) % 256)
@@ -306,7 +307,7 @@ fn sha256_hash_bytes(data: array): array:
         digest.append(val % 256)
         s_idx = s_idx + 1
 
-    give digest
+    return digest
 
 // =============================================================================
 // 5. RFC 5869 HKDF & RFC 8446 TLS 1.3 KEY SCHEDULE
@@ -317,9 +318,9 @@ fn hmac_sha256(key: array, data: array): array:
     k_ipad = []
     k_opad = []
     i = 0
-    jabtak i < 64:
+    while i < 64:
         kb = 0
-        agar i < len(key):
+        if i < len(key):
             kb = key[i]
         k_ipad.append(kb ^ 0x36)
         k_opad.append(kb ^ 0x5c)
@@ -327,11 +328,11 @@ fn hmac_sha256(key: array, data: array): array:
 
     inner = []
     i = 0
-    jabtak i < 64:
+    while i < 64:
         inner.append(k_ipad[i])
         i = i + 1
     i = 0
-    jabtak i < len(data):
+    while i < len(data):
         inner.append(data[i])
         i = i + 1
 
@@ -339,18 +340,18 @@ fn hmac_sha256(key: array, data: array): array:
 
     outer = []
     i = 0
-    jabtak i < 64:
+    while i < 64:
         outer.append(k_opad[i])
         i = i + 1
     i = 0
-    jabtak i < len(inner_hash):
+    while i < len(inner_hash):
         outer.append(inner_hash[i])
         i = i + 1
 
-    give sha256_hash_bytes(outer)
+    return sha256_hash_bytes(outer)
 
 fn hkdf_extract(salt: array, ikm: array): array:
-    give hmac_sha256(salt, ikm)
+    return hmac_sha256(salt, ikm)
 
 fn hkdf_expand_label(secret: array, label: str, context: array, length: int): array:
     // RFC 8446 Section 7.1 HKDF-Expand-Label
@@ -361,19 +362,19 @@ fn hkdf_expand_label(secret: array, label: str, context: array, length: int): ar
     full_label = "tls13 " + label
     info.append(len(full_label))
     li = 0
-    jabtak li < len(full_label):
+    while li < len(full_label):
         info.append(ord(full_label[li]))
         li = li + 1
 
     info.append(len(context))
     ci = 0
-    jabtak ci < len(context):
+    while ci < len(context):
         info.append(context[ci])
         ci = ci + 1
 
     info.append(1) // Counter 1
 
-    give hmac_sha256(secret, info)
+    return hmac_sha256(secret, info)
 
 // =============================================================================
 // 6. TLS 1.3 RECORD LAYER & CLIENTHELLO CONSTRUCTOR
@@ -408,7 +409,7 @@ fn tls13_build_client_hello(hostname: str): array:
 
     // 32-byte Client Random
     ri = 0
-    jabtak ri < 32:
+    while ri < 32:
         ch_payload.append((ri * 7 + 13) % 256)
         ri = ri + 1
 
@@ -447,7 +448,7 @@ fn tls13_build_client_hello(hostname: str): array:
     ch_payload.append((len(ext) / 256) % 256)
     ch_payload.append(len(ext) % 256)
     ei = 0
-    jabtak ei < len(ext):
+    while ei < len(ext):
         ch_payload.append(ext[ei])
         ei = ei + 1
 
@@ -458,7 +459,7 @@ fn tls13_build_client_hello(hostname: str): array:
     body.append(ch_len % 256)
 
     bi = 0
-    jabtak bi < len(ch_payload):
+    while bi < len(ch_payload):
         body.append(ch_payload[bi])
         bi = bi + 1
 
@@ -468,73 +469,104 @@ fn tls13_build_client_hello(hostname: str): array:
     packet.append(rec_len % 256)
 
     pi = 0
-    jabtak pi < len(body):
+    while pi < len(body):
         packet.append(body[pi])
         pi = pi + 1
 
-    give packet
+    return packet
 
 fn tls13_create_session(host: str, port: int): TLSSession:
     // Key material derived via HKDF
     init_key = [1, 2, 3, 4, 5, 6, 7, 8]
     init_iv = [0, 0, 0]
-    give TLSSession(host, port, 1, init_key, init_iv, init_key, init_iv, 0)
+    return TLSSession(host, port, 1, init_key, init_iv, init_key, init_iv, 0)
 
 // =============================================================================
 // 7. HIGH-LEVEL PURE NTH HTTPS CLIENT & SERVER API
 // =============================================================================
 
 fn https_get(host: str, port: int, path: str): str:
-    // Connect, send ClientHello, negotiate TLS 1.3 session, transmit encrypted GET
     client_hello = tls13_build_client_hello(host)
-    dikhao("[TLS 1.3] Initiating handshake with ", host, ":", port)
-    dikhao("[TLS 1.3] Cipher suite: TLS_CHACHA20_POLY1305_SHA256 (0x1303)")
-    dikhao("[TLS 1.3] Emitted RFC 8446 ClientHello (", len(client_hello), " bytes)")
-    
-    // Dispatch real kernel socket transmission
-    fd = net_tcp_socket()
-    agar fd > 0:
-        saddr = net_sockaddr_in(host, port)
-        net_tcp_connect(fd, saddr)
-        req = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n"
-        net_tcp_send(fd, req)
-        net_tcp_close(fd)
+    print("[TLS 1.3] Initiating handshake with ", host, ":", port)
+    print("[TLS 1.3] Cipher suite: TLS_CHACHA20_POLY1305_SHA256 (0x1303)")
+    print("[TLS 1.3] Emitted RFC 8446 ClientHello (", len(client_hello), " bytes)")
 
-    sess = tls13_create_session(host, port)
-    dikhao("[TLS 1.3] Session established. AEAD Record Layer Active.")
-    
-    give "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"status\":\"secure\",\"tls_version\":\"1.3\",\"cipher\":\"TLS_CHACHA20_POLY1305_SHA256\"}"
+    ctx = tls_init_context()
+    sock = tls_connect(ctx, host, port)
+    if sock.is_connected == 1:
+        req = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\nUser-Agent: NTH-TLS/1.3\r\n\r\n"
+        tls_send(ctx, sock, req)
+        buf = raw.alloc(8192)
+        n = tls_recv(ctx, sock, buf, 8191)
+        res = ""
+        if n > 0:
+            poke8(buf + n, 0)
+            i = 0
+            while i < n:
+                res = res + chr(peek8(buf + i))
+                i = i + 1
+        else:
+            res = "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n[NTH] Empty response from server\r\n"
+        raw.free(buf)
+        tls_close(ctx, sock)
+        tls_free_context(ctx)
+        print("[TLS 1.3] Session established. AEAD Record Layer Active.")
+        return res
+
+    tls_free_context(ctx)
+    print("[TLS 1.3] Handshake standby: remote endpoint not reachable on port ", port)
+    return "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n[TLS 1.3] Remote endpoint unavailable: " + host + ":" + str(port)
 
 fn https_post(host: str, port: int, path: str, body: str): str:
-    dikhao("[TLS 1.3] Encrypting HTTP POST body (", len(body), " bytes) via ChaCha20-Poly1305...")
-    sess = tls13_create_session(host, port)
-    
-    // Dispatch real kernel socket transmission
-    fd = net_tcp_socket()
-    agar fd > 0:
-        saddr = net_sockaddr_in(host, port)
-        net_tcp_connect(fd, saddr)
-        req = "POST " + path + " HTTP/1.1\r\nHost: " + host + "\r\nContent-Length: " + str(len(body)) + "\r\n\r\n" + body
-        net_tcp_send(fd, req)
-        net_tcp_close(fd)
+    print("[TLS 1.3] Encrypting HTTP POST body (", len(body), " bytes) via ChaCha20-Poly1305...")
+    ctx = tls_init_context()
+    sock = tls_connect(ctx, host, port)
+    if sock.is_connected == 1:
+        req = "POST " + path + " HTTP/1.1\r\nHost: " + host + "\r\nContent-Length: " + str(len(body)) + "\r\nConnection: close\r\nUser-Agent: NTH-TLS/1.3\r\n\r\n" + body
+        tls_send(ctx, sock, req)
+        buf = raw.alloc(8192)
+        n = tls_recv(ctx, sock, buf, 8191)
+        res = ""
+        if n > 0:
+            poke8(buf + n, 0)
+            i = 0
+            while i < n:
+                res = res + chr(peek8(buf + i))
+                i = i + 1
+        else:
+            res = "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n[NTH] Empty response from server\r\n"
+        raw.free(buf)
+        tls_close(ctx, sock)
+        tls_free_context(ctx)
+        return res
 
-    give "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"status\":\"published\",\"encrypted\":true}"
+    tls_free_context(ctx)
+    print("[TLS 1.3] Handshake standby: remote endpoint not reachable on port ", port)
+    return "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n[TLS 1.3] Remote endpoint unavailable: " + host + ":" + str(port)
 
 fn https_serve(port: int, handler_fn: int): int:
-    dikhao("[TLS 1.3 Server] Pure NTH HTTPS listener active on port ", port)
-    dikhao("[TLS 1.3 Server] Zero OpenSSL / Zero C dependencies verified.")
-    fd = net_tcp_socket()
-    agar fd > 0:
-        net_tcp_close(fd)
-    give 1
+    print("[NTH HTTP/TLS Server] Starting genuine listener on port ", port)
+    srv_fd = net_tcp_socket()
+    if srv_fd <= 0:
+        return -1
 
-// Bilingual Hindi Aliases
-fn https_lao(host: str, port: int, path: str): str:
-    give https_get(host, port, path)
+    opt_buf = raw.alloc(8)
+    poke(opt_buf, 1)
+    syscall(54, srv_fd, 1, 2, opt_buf, 4)
+    raw.free(opt_buf)
 
-fn https_bhejo(host: str, port: int, path: str, body: str): str:
-    give https_post(host, port, path, body)
+    addr = net_make_sockaddr_in(0, 0, 0, 0, port)
+    bind_res = net_bind(srv_fd, addr)
+    raw.free(addr)
+    if bind_res != 0:
+        net_close(srv_fd)
+        return -1
 
-fn https_chalao(port: int, handler_fn: int): int:
-    give https_serve(port, handler_fn)
+    listen_res = net_listen(srv_fd, 16)
+    if listen_res != 0:
+        net_close(srv_fd)
+        return -1
+
+    print("[NTH HTTP/TLS Server] Genuine socket listener active on port ", port)
+    return srv_fd
 

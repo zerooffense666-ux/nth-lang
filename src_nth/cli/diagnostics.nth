@@ -4,38 +4,38 @@
 // =============================================================================
 
 fn to_lower_byte(b: int): int:
-    agar b >= 65 and b <= 90:
-        give b + 32
-    give b
+    if b >= 65 and b <= 90:
+        return b + 32
+    return b
 
 fn nth_levenshtein(s1: str, s2: str): int:
     l1 = len(s1)
     l2 = len(s2)
-    agar l1 > 32 or l2 > 32:
-        give 99
-    agar l1 == 0:
-        give l2
-    agar l2 == 0:
-        give l1
+    if l1 > 32 or l2 > 32:
+        return 99
+    if l1 == 0:
+        return l2
+    if l2 == 0:
+        return l1
 
     // 1D row buffer for DP (size 34)
     row = []
     i = 0
-    jabtak i <= l2:
+    while i <= l2:
         row.append(i)
         i = i + 1
 
     i1 = 0
-    jabtak i1 < l1:
+    while i1 < l1:
         c1 = to_lower_byte(s1[i1])
         new_row = []
         new_row.append(i1 + 1)
 
         i2 = 0
-        jabtak i2 < l2:
+        while i2 < l2:
             c2 = to_lower_byte(s2[i2])
             cost = 0
-            agar c1 != c2:
+            if c1 != c2:
                 cost = 1
 
             // min(deletion, insertion, substitution)
@@ -44,9 +44,9 @@ fn nth_levenshtein(s1: str, s2: str): int:
             sub_cost = row[i2] + cost
 
             min_val = del_cost
-            agar ins_cost < min_val:
+            if ins_cost < min_val:
                 min_val = ins_cost
-            agar sub_cost < min_val:
+            if sub_cost < min_val:
                 min_val = sub_cost
 
             new_row.append(min_val)
@@ -55,90 +55,89 @@ fn nth_levenshtein(s1: str, s2: str): int:
         row = new_row
         i1 = i1 + 1
 
-    give row[l2]
+    return row[l2]
 
 fn nth_suggest_candidate(word: str, custom_cands: array): str:
-    agar len(word) < 2:
-        give ""
+    if len(word) < 2:
+        return ""
 
     best_dist = 3
     best_match = ""
 
     // 1. Built-in primitives and keywords
     cands = [
-        "banao", "mk", "fn", "agar", "if", "warna", "else", "jabtak", "while",
-        "for", "har", "give", "de", "return", "ruk", "break", "chhodo", "continue",
-        "struct", "dhancha", "enum", "soochi", "match", "milao", "case", "stithi",
-        "defer", "baad_me", "try", "koshish", "catch", "pakdo", "print", "dikhao",
-        "bolo", "syscall", "peek", "poke", "raw", "arena", "net", "file", "os",
+        "fn", "mk", "def", "if", "elif", "else", "while", "for", "give",
+        "return", "break", "continue", "struct", "enum", "match", "case",
+        "defer", "try", "catch", "print", "input", "ask", "import", "unsafe",
+        "syscall", "peek", "poke", "raw", "arena", "net", "file", "os",
         "crypto", "json", "math", "time", "ffi", "simd", "mmap", "Some", "None",
         "Ok", "Err", "len", "assert"
     ]
 
     ci = 0
-    jabtak ci < len(cands):
+    while ci < len(cands):
         cand = cands[ci]
         dist = nth_levenshtein(word, cand)
-        agar dist < best_dist:
+        if dist < best_dist:
             best_dist = dist
             best_match = cand
         ci = ci + 1
 
     // 2. Custom user candidates
     ui = 0
-    jabtak ui < len(custom_cands):
+    while ui < len(custom_cands):
         user_cand = custom_cands[ui]
         dist = nth_levenshtein(word, user_cand)
-        agar dist < best_dist:
+        if dist < best_dist:
             best_dist = dist
             best_match = user_cand
         ui = ui + 1
 
-    give best_match
+    return best_match
 
 fn print_diagnostic(file_path: str, line: int, col: int, msg: str, line_text: str, tok_len: int, suggestion: str, compact: int):
-    agar compact == 1:
-        agar suggestion != "":
-            dikhao(file_path, ":", line, ":", col, ": error: ", msg, " [quick-fix: replace with '", suggestion, "']")
-        warna:
-            dikhao(file_path, ":", line, ":", col, ": error: ", msg)
-        give
+    if compact == 1:
+        if suggestion != "":
+            print(file_path, ":", line, ":", col, ": error: ", msg, " [quick-fix: replace with '", suggestion, "']")
+        else:
+            print(file_path, ":", line, ":", col, ": error: ", msg)
+        return
 
     // Rust-grade ANSI visual mode
     // Red: \033[1;31m, Blue: \033[1;34m, Green: \033[1;32m, Reset: \033[0m
-    dikhao("\033[1;31merror: \033[1;37m", msg, "\033[0m")
-    dikhao("  \033[1;34m--> \033[0m", file_path, ":", line, ":", col)
-    dikhao("   \033[1;34m|\033[0m")
+    print("\033[1;31merror: \033[1;37m", msg, "\033[0m")
+    print("  \033[1;34m--> \033[0m", file_path, ":", line, ":", col)
+    print("   \033[1;34m|\033[0m")
 
     line_str = "" + line
     pad = 3 - len(line_str)
     prefix = ""
     pi = 0
-    jabtak pi < pad:
+    while pi < pad:
         prefix = prefix + " "
         pi = pi + 1
 
-    dikhao(prefix, line_str, " \033[1;34m| \033[0m", line_text)
+    print(prefix, line_str, " \033[1;34m| \033[0m", line_text)
 
     // Caret underline
     carets = ""
     sp_i = 1
-    jabtak sp_i < col:
+    while sp_i < col:
         carets = carets + " "
         sp_i = sp_i + 1
 
-    agar tok_len <= 0:
+    if tok_len <= 0:
         tok_len = 1
 
     ck_i = 0
     caret_str = ""
-    jabtak ck_i < tok_len:
+    while ck_i < tok_len:
         caret_str = caret_str + "^"
         ck_i = ck_i + 1
 
-    dikhao("   \033[1;34m| \033[0m", carets, "\033[1;31m", caret_str, " ", msg, "\033[0m")
+    print("   \033[1;34m| \033[0m", carets, "\033[1;31m", caret_str, " ", msg, "\033[0m")
 
-    agar suggestion != "":
-        dikhao("   \033[1;34m= \033[1;36mhelp: \033[0mdid you mean '\033[1;32m", suggestion, "\033[0m'?")
+    if suggestion != "":
+        print("   \033[1;34m= \033[1;36mhelp: \033[0mdid you mean '\033[1;32m", suggestion, "\033[0m'?")
 
-    dikhao("   \033[1;34m|\033[0m")
+    print("   \033[1;34m|\033[0m")

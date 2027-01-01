@@ -1,0 +1,56 @@
+// =============================================================================
+// ADVERSARIAL STRESS TEST: stress_unreachable.nth
+// VERIFY: Invalid hosts, unreachable ports, non-crashing clean error returns,
+//         and safe handling of unopened/unconnected sockets and contexts.
+// =============================================================================
+
+import "lib/tls_client.nth"
+
+ctx = tls_init_context()
+assert(ctx.ctx != 0, "Valid OpenSSL SSL_CTX created")
+
+// 1. Connection refused (port 59999 not open)
+sock_refused = tls_connect(ctx, "127.0.0.1", 59999)
+assert(sock_refused.is_connected == 0, "Refused connection handled cleanly")
+assert(sock_refused.fd == -1, "Socket fd is -1 on refusal")
+
+// 2. Send on unconnected socket
+s_rc = tls_send(ctx, sock_refused, "test")
+assert(s_rc == -1, "Send on unconnected returns -1")
+
+// 3. Recv on unconnected socket
+buf = raw.alloc(64)
+r_rc = tls_recv(ctx, sock_refused, buf, 64)
+assert(r_rc == -1, "Recv on unconnected returns -1")
+
+// 4. Close on unconnected socket
+c_rc = tls_close(ctx, sock_refused)
+assert(c_rc == 1, "Close on unconnected returns 1 safely")
+
+// 5. Invalid IP strings
+sock_bad_ip1 = tls_connect(ctx, "not_an_ip", 19443)
+assert(sock_bad_ip1.is_connected == 0, "Non-IP host handled cleanly")
+
+sock_bad_ip2 = tls_connect(ctx, "", 19443)
+assert(sock_bad_ip2.is_connected == 0, "Empty host handled cleanly")
+
+sock_bad_ip3 = tls_connect(ctx, "256.1.1.1", 19443)
+assert(sock_bad_ip3.is_connected == 0, "Out-of-range IP handled cleanly")
+
+// 6. TLSClient high-level API on failed connection
+client = tls_client_new()
+cli_rc = tls_client_connect(client, "127.0.0.1", 59999)
+assert(cli_rc == -1, "Client connect to refused port returns -1")
+assert(client.is_open == 0, "Client remains closed")
+
+assert(tls_client_send(client, "test") == -1, "Client send when closed returns -1")
+assert(tls_client_recv(client, buf, 64) == -1, "Client recv when closed returns -1")
+assert(tls_client_close(client) == 1, "Client close when closed returns 1")
+assert(tls_client_free(client) == 1, "Client free when closed returns 1")
+
+// 7. Double free context
+tls_free_context(ctx)
+tls_free_context(ctx)
+
+raw.free(buf)
+print("[PASS] stress_unreachable verified")

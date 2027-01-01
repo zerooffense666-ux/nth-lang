@@ -67,11 +67,11 @@ with open(main_file, "w") as f:
     f.write("""
 import "packages/http-router/lib.nth"
 
-dikhao("Running Cloud App:")
+print("Running Cloud App:")
 v = http_router_version()
-dikhao("  Cloud Dependency Version: ", v)
+print("  Cloud Dependency Version: ", v)
 http_router_init()
-dikhao("  ✓ Integration execution succeeded!")
+print("  ✓ Integration execution succeeded!")
 """)
 
 code, out, err = run_cmd(f"{NTH_BIN} main.nth -run", cwd=TEST_WORKSPACE)

@@ -3,14 +3,14 @@
 // =============================================================================
 
 fn add_numbers(): int:
-    give 42
+    return 42
 
 fn mul_numbers(): int:
-    give 100
+    return 100
 
-dikhao("=== NTH NODE.JS N-API NATIVE C ADDON TEST ===")
-dikhao("[1] Function add_numbers: ", add_numbers())
-dikhao("[2] Function mul_numbers: ", mul_numbers())
+print("=== NTH NODE.JS N-API NATIVE C ADDON TEST ===")
+print("[1] Function add_numbers: ", add_numbers())
+print("[2] Function mul_numbers: ", mul_numbers())
 assert(add_numbers() == 42, "add_numbers() == 42")
 assert(mul_numbers() == 100, "mul_numbers() == 100")
-dikhao("\n[SUCCESS] Node.js N-API Polyglot Exporter 100% Verified!")
+print("\n[SUCCESS] Node.js N-API Polyglot Exporter 100% Verified!")

@@ -1,0 +1,183 @@
+// =============================================================================
+// NTH STRESS TEST: ADVANCED LANGUAGE & PARSER FEATURES
+// Tests: Generics, Traits & Inheritance, Pattern Matching, Try/Catch, Lambdas
+// =============================================================================
+
+struct Container<T>:
+    val: T
+
+struct Pair<A, B>:
+    first: A
+    second: B
+
+struct Widget:
+    id: int
+    payload: int
+
+trait Serializable:
+    fn serialize(self): int
+
+trait Entity(Serializable):
+    fn get_id(self): int
+
+impl Serializable for Widget:
+    fn serialize(self): int:
+        return self.payload * 2
+
+impl Entity for Widget:
+    fn get_id(self): int:
+        return self.id
+
+impl Widget:
+    fn compute_total(self, bonus: int): int:
+        return self.payload + bonus
+
+fn compute_sum<T>(a: T, b: T): T:
+    return a + b
+
+fn classify_code(code: int): int:
+    res = 0
+    match code:
+        case 100, 101, 102:
+            res = 1
+        case 200, 201:
+            res = 2
+        case 404:
+            res = 4
+        case 500, 502, 503:
+            res = 5
+        default:
+            res = 99
+    return res
+
+fn nested_matcher(a: int, b: int): int:
+    ans = 0
+    match a:
+        case 1:
+            match b:
+                case 10:
+                    ans = 110
+                case 20:
+                    ans = 120
+                default:
+                    ans = 100
+        case 2:
+            match b:
+                case 10:
+                    ans = 210
+                default:
+                    ans = 200
+        default:
+            ans = 999
+    return ans
+
+fn test_error_flow(x: int): int:
+    val = x
+    try:
+        val = val + 10
+    catch err:
+        val = val - 1
+    return val
+
+fn test_closure(): int:
+    f = lambda (x, y): x + y
+    res = f(10, 20)
+    return res
+
+fn main(): int:
+    print("[STRESS TEST] Starting Advanced Parser Features Stress Suite...")
+
+    // 1. Generics & Monomorphization
+    c = Container<int>(42)
+    if c.val != 42:
+        print("FAIL: Container<int>.val != 42, got: ", c.val)
+        return 1
+
+    p = Pair<int, int>(10, 20)
+    if p.first != 10 or p.second != 20:
+        print("FAIL: Pair<int, int> mismatch")
+        return 2
+
+    s = compute_sum<int>(100, 250)
+    if s != 350:
+        print("FAIL: compute_sum<int> != 350, got: ", s)
+        return 3
+
+    // 2. Traits, Inherent Impls, and Inheritance
+    w = Widget(7, 50)
+    s_val = w.serialize()
+    if s_val != 100:
+        print("FAIL: Widget.serialize != 100, got: ", s_val)
+        return 4
+
+    wid = w.get_id()
+    if wid != 7:
+        print("FAIL: Widget.get_id != 7, got: ", wid)
+        return 5
+
+    tot = w.compute_total(25)
+    if tot != 75:
+        print("FAIL: Widget.compute_total != 75, got: ", tot)
+        return 6
+
+    // 3. Pattern Matching
+    if classify_code(101) != 1:
+        print("FAIL: classify_code(101) != 1")
+        return 7
+    if classify_code(200) != 2:
+        print("FAIL: classify_code(200) != 2")
+        return 8
+    if classify_code(404) != 4:
+        print("FAIL: classify_code(404) != 4")
+        return 9
+    if classify_code(503) != 5:
+        print("FAIL: classify_code(503) != 5")
+        return 10
+    if classify_code(999) != 99:
+        print("FAIL: classify_code(999) != 99")
+        return 11
+
+    // Nested Pattern Matching
+    if nested_matcher(1, 10) != 110:
+        print("FAIL: nested_matcher(1, 10)")
+        return 12
+    if nested_matcher(1, 20) != 120:
+        print("FAIL: nested_matcher(1, 20)")
+        return 13
+    if nested_matcher(1, 99) != 100:
+        print("FAIL: nested_matcher(1, 99)")
+        return 14
+    if nested_matcher(2, 10) != 210:
+        print("FAIL: nested_matcher(2, 10)")
+        return 15
+    if nested_matcher(2, 50) != 200:
+        print("FAIL: nested_matcher(2, 50)")
+        return 16
+    if nested_matcher(3, 10) != 999:
+        print("FAIL: nested_matcher(3, 10)")
+        return 17
+
+    // 4. Try/Catch Blocks
+    ef = test_error_flow(5)
+    if ef != 15:
+        print("FAIL: test_error_flow != 15, got: ", ef)
+        return 18
+
+    // 5. Closures
+    cl = test_closure()
+    if cl != 30:
+        print("FAIL: test_closure != 30, got: ", cl)
+        return 19
+
+    // 6. Real-World Stress Loop (10,000 iterations)
+    iter = 0
+    accum = 0
+    while iter < 10000:
+        accum = accum + classify_code(iter % 600)
+        accum = accum + nested_matcher((iter % 3) + 1, (iter % 30))
+        iter = iter + 1
+
+    print("[STRESS TEST PASS] 10000/10000 iterations completed successfully! Accum=", accum)
+    return 0
+
+main()

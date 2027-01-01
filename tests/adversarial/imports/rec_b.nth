@@ -1,7 +1,7 @@
 import "tests/adversarial/imports/rec_a.nth"
 
 fn get_b(): int:
-    give 20
+    return 20
 
 a_val = get_a()
-dikhao("rec_b running with a_val = ", a_val)
+print("rec_b running with a_val = ", a_val)

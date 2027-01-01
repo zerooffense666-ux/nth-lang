@@ -1,75 +1,75 @@
 // =============================================================================
 // NTH GARBAGE COLLECTOR TEST SUITE (Conservative Mark-Sweep + Cycle Collection)
 // =============================================================================
-dikhao("=== [NTH GC TEST] Conservative Mark-Sweep & Cycle Collection ===")
+print("=== [NTH GC TEST] Conservative Mark-Sweep & Cycle Collection ===")
 
 // Test 1: Helper function allocates garbage + circular reference cycle (A <-> B)
-banao spawn_cycle_garbage():
+fn spawn_cycle_garbage():
     node_a = gc.alloc(64)
     node_b = gc.alloc(64)
     poke64(node_a, node_b)
     poke64(node_b, node_a)
-    give 1
+    return 1
 
 // Global root graph: global_root -> leaf
 global_root = gc.alloc(64)
-banao attach_leaf(root_ptr):
+fn attach_leaf(root_ptr):
     leaf = gc.alloc(128)
     poke64(leaf, 999999)
     poke64(root_ptr, leaf)
-    give 1
+    return 1
 
 attach_leaf(global_root)
 
 // Create 5 cycles of unreachable heap garbage inside inner calls
 i = 0
-jabtak i < 5:
+while i < 5:
     spawn_cycle_garbage()
     i = i + 1
 
 cnt_before = gc.count()
 bytes_before = gc.bytes()
-dikhao("Live blocks before collect (Expected >= 12):")
-dikhao(cnt_before)
+print("Live blocks before collect (Expected >= 12):")
+print(cnt_before)
 
 freed = gc.collect()
 cnt_after = gc.count()
 bytes_after = gc.bytes()
 
-dikhao("Freed bytes from unreachable cycles:")
-dikhao(freed)
-dikhao("Remaining live root + leaf blocks (Expected 2):")
-dikhao(cnt_after)
+print("Freed bytes from unreachable cycles:")
+print(freed)
+print("Remaining live root + leaf blocks (Expected 2):")
+print(cnt_after)
 
 // Verify reachable graph survived GC untouched
 leaf_ptr = peek64(global_root)
 leaf_val = peek64(leaf_ptr)
-agar leaf_val != 999999:
-    dikhao("FAIL: GC corrupted live reachable object!")
+if leaf_val != 999999:
+    print("FAIL: GC corrupted live reachable object!")
     exit(1)
 
-agar cnt_after != 2 or freed < 640:
-    dikhao("FAIL: GC failed to collect unreachable cycle garbage!")
+if cnt_after != 2 or freed < 640:
+    print("FAIL: GC failed to collect unreachable cycle garbage!")
     exit(1)
 
 // Test 2: Automatic GC threshold trigger
 gc.threshold(256)
-banao make_temp():
+fn make_temp():
     t = gc.alloc(256)
     poke64(t, 42)
-    give 0
+    return 0
 
 j = 0
-jabtak j < 6:
+while j < 6:
     make_temp()
     j = j + 1
 
 // Threshold should have kept live count low!
 auto_cnt = gc.count()
-dikhao("Auto-threshold live block count:")
-dikhao(auto_cnt)
-agar auto_cnt > 4:
-    dikhao("FAIL: Auto-GC threshold did not trigger cleanup!")
+print("Auto-threshold live block count:")
+print(auto_cnt)
+if auto_cnt > 4:
+    print("FAIL: Auto-GC threshold did not trigger cleanup!")
     exit(1)
 
-dikhao("=== ALL MARK-SWEEP GC & CYCLE COLLECTION TESTS PASS ===")
+print("=== ALL MARK-SWEEP GC & CYCLE COLLECTION TESTS PASS ===")

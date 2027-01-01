@@ -1,0 +1,72 @@
+name: NTH Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (without leading v)'
+        required: false
+        default: '5.0.0-beta'
+
+permissions:
+  contents: write
+
+jobs:
+  package-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies and QEMU emulators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc python3 nodejs gdb binutils libsqlite3-0 libcurl4 qemu-system-x86 qemu-user-static
+
+      - name: Build host compiler (zero warnings)
+        run: make seed CFLAGS="-O2 -Wall -Wextra -Werror"
+
+      - name: Verify pure-NTH self-hosting bootstrap
+        run: make sovereign
+
+      - name: Build and verify modular pure-NTH compiler & 5-generation self-hosting
+        run: make verify-singularity
+
+      - name: Run full Stage-0 verification, live QEMU boot, ABI soak, Cross-OS & adversarial suites
+        run: |
+          make verify-all
+          python3 tests/test_cross_os_matrix.py
+          python3 tests/adversarial/adversarial_challenge_m_core.py
+          python3 tests/adversarial/adversarial_challenge_m3_ffi.py
+          python3 tests/test_challenger_m1.py
+
+      - name: Build release archive and checksum
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            REL_VER="${{ github.event.inputs.version }}"
+          elif [[ "${GITHUB_REF_NAME}" == v* ]]; then
+            REL_VER="${GITHUB_REF_NAME#v}"
+          else
+            REL_VER="5.0.0-beta"
+          fi
+          echo "REL_VER=${REL_VER}" >> "$GITHUB_ENV"
+          make dist VERSION="${REL_VER}"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nth-${{ env.REL_VER }}-linux-x86_64
+          path: |
+            dist/nth-*.tar.gz
+            dist/nth-*.tar.gz.sha256
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/nth-${{ env.REL_VER }}-linux-x86_64.tar.gz
+            dist/nth-${{ env.REL_VER }}-linux-x86_64.tar.gz.sha256
+          generate_release_notes: true

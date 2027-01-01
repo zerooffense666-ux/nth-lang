@@ -1,176 +1,1361 @@
 // =============================================================================
 // NTH SOVEREIGN COMPILER: STANDALONE BINARY CRAFTERS (src_nth/backends/formats/binary_crafter.nth)
-// ELF64 (Linux), PE32+ (Windows), Mach-O (macOS/Darwin) & WebAssembly Binary Synthesizers
+// ELF64 (Linux x86_64/ARM64), PE32+ (Windows), Mach-O (macOS x86_64/ARM64) & WebAssembly 1.0
 // =============================================================================
 
+import "src_nth/core/ir.nth"
+
+// -----------------------------------------------------------------------------
+// 1. Linux x86-64 Standalone ELF64 Crafter (EM_X86_64 = 62)
+// -----------------------------------------------------------------------------
 fn craft_elf64_binary(code_bytes: array, out_path: str): int:
-    // ELF64 Header (64 bytes)
     c_len = len(code_bytes)
-    total_sz = 64 + 56 + c_len
+    total_sz = 64 + 112 + c_len
+    sz0 = total_sz & 0xFF
+    sz1 = (total_sz >> 8) & 0xFF
+    sz2 = (total_sz >> 16) & 0xFF
+    sz3 = (total_sz >> 24) & 0xFF
 
-    eh = [
-        0x7F, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        2, 0, 62, 0, 1, 0, 0, 0,          // ET_EXEC, EM_X86_64 (62)
-        0x78, 0x00, 0x40, 0, 0, 0, 0, 0,  // Entry point: 0x400078
-        0x40, 0, 0, 0, 0, 0, 0, 0,        // Phdr offset: 64
-        0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0,
-        64, 0, 56, 0, 1, 0, 0, 0, 0, 0, 0, 0
-    ]
+    eh = []
+    while len(eh) < 64:
+        eh.append(0)
+    eh[0] = 0x7F
+    eh[1] = 69
+    eh[2] = 76
+    eh[3] = 70
+    eh[4] = 2
+    eh[5] = 1
+    eh[6] = 1
+    eh[16] = 2
+    eh[18] = 62  // EM_X86_64
+    eh[20] = 1
+    eh[24] = 0xB0
+    eh[26] = 0x40
+    eh[32] = 64
+    eh[52] = 64
+    eh[54] = 56
+    eh[56] = 2
 
-    ph = [
-        1, 0, 0, 0, 5, 0, 0, 0,           // PT_LOAD, r-x
-        0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0x40, 0, 0, 0, 0, 0,        // vaddr 0x400000
-        0, 0, 0x40, 0, 0, 0, 0, 0,
-        total_sz & 0xFF, (total_sz >> 8) & 0xFF, 0, 0, 0, 0, 0, 0,
-        total_sz & 0xFF, (total_sz >> 8) & 0xFF, 0, 0, 0, 0, 0, 0,
-        0, 16, 0, 0, 0, 0, 0, 0
-    ]
+    ph_load = []
+    while len(ph_load) < 56:
+        ph_load.append(0)
+    ph_load[0] = 1
+    ph_load[4] = 5
+    ph_load[18] = 0x40
+    ph_load[26] = 0x40
+    ph_load[32] = sz0
+    ph_load[33] = sz1
+    ph_load[34] = sz2
+    ph_load[35] = sz3
+    ph_load[40] = sz0
+    ph_load[41] = sz1
+    ph_load[42] = sz2
+    ph_load[43] = sz3
+    ph_load[49] = 16
+
+    ph_stack = []
+    while len(ph_stack) < 56:
+        ph_stack.append(0)
+    ph_stack[0] = 0x51
+    ph_stack[1] = 0xE5
+    ph_stack[2] = 0x74
+    ph_stack[3] = 0x64
+    ph_stack[4] = 6
+    ph_stack[48] = 16
 
     out_bytes = []
     i = 0
-    jabtak i < 64:
+    while i < 64:
         out_bytes.append(eh[i])
         i = i + 1
     j = 0
-    jabtak j < 56:
-        out_bytes.append(ph[j])
+    while j < 56:
+        out_bytes.append(ph_load[j])
         j = j + 1
+    s = 0
+    while s < 56:
+        out_bytes.append(ph_stack[s])
+        s = s + 1
     k = 0
-    jabtak k < c_len:
+    while k < c_len:
         out_bytes.append(code_bytes[k])
         k = k + 1
 
     file.write_bytes(out_path, out_bytes)
-    give 0
+    syscall(90, out_path, 493) // sys_chmod(out_path, 0755)
+    return 0
 
-fn craft_wasm_module(out_path: str): int:
-    // WebAssembly Binary Magic "\0asm" and version 1
-    wasm_bytes = [
-        0x00, 0x61, 0x73, 0x6D, // "\0asm"
-        0x01, 0x00, 0x00, 0x00  // Version 1
-    ]
+fn elf_append_u16(arr: array, val: int): array:
+    arr.append(val & 0xFF)
+    arr.append((val >> 8) & 0xFF)
+    return arr
 
-    // Type section (id 1, len 7: 1 func type () -> i32)
-    wasm_bytes.append(1)
-    wasm_bytes.append(7)
-    wasm_bytes.append(1)
-    wasm_bytes.append(0x60)
-    wasm_bytes.append(0)
-    wasm_bytes.append(1)
-    wasm_bytes.append(0x7F) // i32
+fn elf_append_u32(arr: array, val: int): array:
+    arr.append(val & 0xFF)
+    arr.append((val >> 8) & 0xFF)
+    arr.append((val >> 16) & 0xFF)
+    arr.append((val >> 24) & 0xFF)
+    return arr
 
-    // Function section (id 3, len 2: 1 func of type 0)
-    wasm_bytes.append(3)
-    wasm_bytes.append(2)
-    wasm_bytes.append(1)
-    wasm_bytes.append(0)
+fn elf_append_u64(arr: array, val: int): array:
+    arr.append(val & 0xFF)
+    arr.append((val >> 8) & 0xFF)
+    arr.append((val >> 16) & 0xFF)
+    arr.append((val >> 24) & 0xFF)
+    arr.append((val >> 32) & 0xFF)
+    arr.append((val >> 40) & 0xFF)
+    arr.append((val >> 48) & 0xFF)
+    arr.append((val >> 56) & 0xFF)
+    return arr
 
-    // Export section (id 7, len 8: export "main" as func 0)
-    wasm_bytes.append(7)
-    wasm_bytes.append(8)
-    wasm_bytes.append(1)
-    wasm_bytes.append(4) // string len "main"
-    wasm_bytes.append(0x6D)
-    wasm_bytes.append(0x61)
-    wasm_bytes.append(0x69)
-    wasm_bytes.append(0x6E)
-    wasm_bytes.append(0) // export kind: func
-    wasm_bytes.append(0) // func index 0
+fn elf_emit_shdr_full(arr: array, name: int, typ: int, flags: int, addr: int, offset: int, size: int, link: int, info: int, align: int, entsize: int): array:
+    arr = elf_append_u32(arr, name)
+    arr = elf_append_u32(arr, typ)
+    arr = elf_append_u64(arr, flags)
+    arr = elf_append_u64(arr, addr)
+    arr = elf_append_u64(arr, offset)
+    arr = elf_append_u64(arr, size)
+    arr = elf_append_u32(arr, link)
+    arr = elf_append_u32(arr, info)
+    arr = elf_append_u64(arr, align)
+    arr = elf_append_u64(arr, entsize)
+    return arr
 
-    // Code section (id 10, len 6: 1 func body returning 42)
-    wasm_bytes.append(10)
-    wasm_bytes.append(6)
-    wasm_bytes.append(1) // 1 function body
-    wasm_bytes.append(4) // body size: 4 bytes
-    wasm_bytes.append(0) // 0 locals
-    wasm_bytes.append(0x41) // i32.const
-    wasm_bytes.append(42)   // value: 42
-    wasm_bytes.append(0x0B) // end opcode
+fn elf_emit_shdr_simple(arr: array, name: int, typ: int, flags: int, offset: int, size: int): array:
+    addr = 0
+    align = 1
+    if typ == 1 and flags == 6:
+        addr = 0x4000B0
+        align = 16
+    return elf_emit_shdr_full(arr, name, typ, flags, addr, offset, size, 0, 0, align, 0)
 
-    file.write_bytes(out_path, wasm_bytes)
-    give 0
+fn craft_elf64_binary_with_dwarf(code_bytes: array, dwarf_info: array, dwarf_abbrev: array, dwarf_line: array, dwarf_str: array, out_path: str): int:
+    c_len = len(code_bytes)
+    total_code_sz = 64 + 112 + c_len
+    sz0 = total_code_sz & 0xFF
+    sz1 = (total_code_sz >> 8) & 0xFF
+    sz2 = (total_code_sz >> 16) & 0xFF
+    sz3 = (total_code_sz >> 24) & 0xFF
 
-fn craft_pe32plus_binary(out_path: str): int:
-    // Windows PE32+ (Subsystem 3: Console)
-    pe_bytes = []
-    pe_bytes.append(0x4D)
-    pe_bytes.append(0x5A) // MZ
-    jabtak len(pe_bytes) < 60:
-        pe_bytes.append(0)
-    pe_bytes.append(0x40)
-    pe_bytes.append(0)
-    pe_bytes.append(0)
-    pe_bytes.append(0)
+    // 1. Build .strtab, .symtab, and .shstrtab
+    // .strtab: "\0_start\0main\0"
+    strtab = [0, 95, 115, 116, 97, 114, 116, 0, 109, 97, 105, 110, 0]
 
-    // PE signature
-    pe_bytes.append(0x50)
-    pe_bytes.append(0x45)
-    pe_bytes.append(0)
-    pe_bytes.append(0)
+    // .symtab: 3 x 24-byte Elf64_Sym entries (UNDEF, _start, main)
+    symtab = []
+    si = 0
+    while si < 24:
+        symtab.append(0)
+        si = si + 1
+    // _start (name=1, STB_GLOBAL|STT_FUNC=0x12, shndx=1, value=0x4000B0, size=c_len)
+    symtab = elf_append_u32(symtab, 1)
+    symtab.append(0x12)
+    symtab.append(0)
+    symtab = elf_append_u16(symtab, 1)
+    symtab = elf_append_u64(symtab, 0x4000B0)
+    symtab = elf_append_u64(symtab, c_len)
+    // main (name=8, STB_GLOBAL|STT_FUNC=0x12, shndx=1, value=0x4000B0, size=c_len)
+    symtab = elf_append_u32(symtab, 8)
+    symtab.append(0x12)
+    symtab.append(0)
+    symtab = elf_append_u16(symtab, 1)
+    symtab = elf_append_u64(symtab, 0x4000B0)
+    symtab = elf_append_u64(symtab, c_len)
 
-    // COFF Header
-    pe_bytes.append(0x64)
-    pe_bytes.append(0x86) // AMD64
-    pe_bytes.append(1)
-    pe_bytes.append(0)    // 1 section (.text)
-    jabtak len(pe_bytes) < 120:
-        pe_bytes.append(0)
+    // .shstrtab: "\0.text\0.debug_line\0.debug_info\0.debug_abbrev\0.debug_str\0.symtab\0.strtab\0.shstrtab\0"
+    shstrtab = [0, 46, 116, 101, 120, 116, 0, 46, 100, 101, 98, 117, 103, 95, 108, 105, 110, 101, 0, 46, 100, 101, 98, 117, 103, 95, 105, 110, 102, 111, 0, 46, 100, 101, 98, 117, 103, 95, 97, 98, 98, 114, 101, 118, 0, 46, 100, 101, 98, 117, 103, 95, 115, 116, 114, 0, 46, 115, 121, 109, 116, 97, 98, 0, 46, 115, 116, 114, 116, 97, 98, 0, 46, 115, 104, 115, 116, 114, 116, 97, 98, 0]
 
-    // Optional Header Magic: PE32+ (0x020B)
-    pe_bytes.append(0x0B)
-    pe_bytes.append(0x02)
-    jabtak len(pe_bytes) < 188:
-        pe_bytes.append(0)
-    // Subsystem: 3 (IMAGE_SUBSYSTEM_WINDOWS_CUI)
-    pe_bytes.append(3)
-    pe_bytes.append(0)
+    cur_off = 176 + c_len
+    pad1 = (8 - (cur_off % 8)) % 8
+    cur_off = cur_off + pad1
 
-    // Pad to 512 bytes
-    jabtak len(pe_bytes) < 512:
-        pe_bytes.append(0)
+    line_off = cur_off
+    cur_off = cur_off + len(dwarf_line)
+    pad2 = (8 - (cur_off % 8)) % 8
+    cur_off = cur_off + pad2
 
-    // Text section: mov $42, %eax; ret
-    pe_bytes.append(0xB8)
-    pe_bytes.append(42)
-    pe_bytes.append(0)
-    pe_bytes.append(0)
-    pe_bytes.append(0)
-    pe_bytes.append(0xC3)
+    info_off = cur_off
+    cur_off = cur_off + len(dwarf_info)
+    pad3 = (8 - (cur_off % 8)) % 8
+    cur_off = cur_off + pad3
 
-    jabtak len(pe_bytes) < 1024:
-        pe_bytes.append(0)
+    abbrev_off = cur_off
+    cur_off = cur_off + len(dwarf_abbrev)
+    pad4 = (8 - (cur_off % 8)) % 8
+    cur_off = cur_off + pad4
 
-    file.write_bytes(out_path, pe_bytes)
-    give 0
+    str_off = cur_off
+    cur_off = cur_off + len(dwarf_str)
+    pad5 = (8 - (cur_off % 8)) % 8
+    cur_off = cur_off + pad5
+
+    symtab_off = cur_off
+    cur_off = cur_off + len(symtab)
+    pad_sym = (8 - (cur_off % 8)) % 8
+    cur_off = cur_off + pad_sym
+
+    strtab_off = cur_off
+    cur_off = cur_off + len(strtab)
+    pad_str = (8 - (cur_off % 8)) % 8
+    cur_off = cur_off + pad_str
+
+    shstrtab_off = cur_off
+    cur_off = cur_off + len(shstrtab)
+    pad6 = (8 - (cur_off % 8)) % 8
+    cur_off = cur_off + pad6
+
+    shdr_off = cur_off
+
+    // 2. ELF64 Header (64 bytes)
+    eh = []
+    while len(eh) < 64:
+        eh.append(0)
+    eh[0] = 0x7F
+    eh[1] = 69
+    eh[2] = 76
+    eh[3] = 70
+    eh[4] = 2    // ELFCLASS64
+    eh[5] = 1    // ELFDATA2LSB
+    eh[6] = 1    // EV_CURRENT
+    eh[16] = 2   // ET_EXEC
+    eh[18] = 62  // EM_X86_64
+    eh[20] = 1   // EV_CURRENT
+    eh[24] = 0xB0 // e_entry = 0x4000B0
+    eh[26] = 0x40
+    eh[32] = 64  // e_phoff = 64
+    eh[40] = shdr_off & 0xFF
+    eh[41] = (shdr_off >> 8) & 0xFF
+    eh[42] = (shdr_off >> 16) & 0xFF
+    eh[43] = (shdr_off >> 24) & 0xFF
+    eh[44] = (shdr_off >> 32) & 0xFF
+    eh[45] = (shdr_off >> 40) & 0xFF
+    eh[46] = (shdr_off >> 48) & 0xFF
+    eh[47] = (shdr_off >> 56) & 0xFF
+    eh[52] = 64  // e_ehsize = 64
+    eh[54] = 56  // e_phentsize = 56
+    eh[56] = 2   // e_phnum = 2 (PT_LOAD and PT_GNU_STACK)
+    eh[58] = 64  // e_shentsize = 64
+    eh[60] = 9   // e_shnum = 9 sections
+    eh[62] = 8   // e_shstrndx = 8 (.shstrtab)
+
+    // 3. Program Headers
+    // PHDR 0: PT_LOAD (56 bytes)
+    ph_load = []
+    while len(ph_load) < 56:
+        ph_load.append(0)
+    ph_load[0] = 1  // PT_LOAD
+    ph_load[4] = 5  // PF_R | PF_X
+    ph_load[18] = 0x40 // 0x400000
+    ph_load[26] = 0x40
+    ph_load[32] = sz0
+    ph_load[33] = sz1
+    ph_load[34] = sz2
+    ph_load[35] = sz3
+    ph_load[40] = sz0
+    ph_load[41] = sz1
+    ph_load[42] = sz2
+    ph_load[43] = sz3
+    ph_load[49] = 16 // align 0x1000
+
+    // PHDR 1: PT_GNU_STACK (56 bytes)
+    ph_stack = []
+    while len(ph_stack) < 56:
+        ph_stack.append(0)
+    ph_stack[0] = 0x51
+    ph_stack[1] = 0xE5
+    ph_stack[2] = 0x74
+    ph_stack[3] = 0x64
+    ph_stack[4] = 6  // PF_R | PF_W
+    ph_stack[48] = 16 // align 16
+
+    // 4. Section Headers (9 * 64 = 576 bytes)
+    shdrs = []
+    // Shdr 0: NULL
+    shdrs = elf_emit_shdr_simple(shdrs, 0, 0, 0, 0, 0)
+    // Shdr 1: .text (sh_name = 1)
+    shdrs = elf_emit_shdr_simple(shdrs, 1, 1, 6, 176, c_len)
+    // Shdr 2: .debug_line (sh_name = 7)
+    shdrs = elf_emit_shdr_simple(shdrs, 7, 1, 0, line_off, len(dwarf_line))
+    // Shdr 3: .debug_info (sh_name = 19)
+    shdrs = elf_emit_shdr_simple(shdrs, 19, 1, 0, info_off, len(dwarf_info))
+    // Shdr 4: .debug_abbrev (sh_name = 31)
+    shdrs = elf_emit_shdr_simple(shdrs, 31, 1, 0, abbrev_off, len(dwarf_abbrev))
+    // Shdr 5: .debug_str (sh_name = 45)
+    shdrs = elf_emit_shdr_simple(shdrs, 45, 1, 0, str_off, len(dwarf_str))
+    // Shdr 6: .symtab (sh_name = 56, SHT_SYMTAB=2, link=7, info=1, align=8, entsize=24)
+    shdrs = elf_emit_shdr_full(shdrs, 56, 2, 0, 0, symtab_off, len(symtab), 7, 1, 8, 24)
+    // Shdr 7: .strtab (sh_name = 64, SHT_STRTAB=3)
+    shdrs = elf_emit_shdr_simple(shdrs, 64, 3, 0, strtab_off, len(strtab))
+    // Shdr 8: .shstrtab (sh_name = 72, SHT_STRTAB=3)
+    shdrs = elf_emit_shdr_simple(shdrs, 72, 3, 0, shstrtab_off, len(shstrtab))
+
+    // 5. Serialize All File Bytes
+    out_bytes = []
+    i = 0
+    while i < 64:
+        out_bytes.append(eh[i])
+        i = i + 1
+    j = 0
+    while j < 56:
+        out_bytes.append(ph_load[j])
+        j = j + 1
+    s = 0
+    while s < 56:
+        out_bytes.append(ph_stack[s])
+        s = s + 1
+    k = 0
+    while k < c_len:
+        out_bytes.append(code_bytes[k])
+        k = k + 1
+
+    p = 0
+    while p < pad1:
+        out_bytes.append(0)
+        p = p + 1
+    p = 0
+    while p < len(dwarf_line):
+        out_bytes.append(dwarf_line[p])
+        p = p + 1
+
+    p = 0
+    while p < pad2:
+        out_bytes.append(0)
+        p = p + 1
+    p = 0
+    while p < len(dwarf_info):
+        out_bytes.append(dwarf_info[p])
+        p = p + 1
+
+    p = 0
+    while p < pad3:
+        out_bytes.append(0)
+        p = p + 1
+    p = 0
+    while p < len(dwarf_abbrev):
+        out_bytes.append(dwarf_abbrev[p])
+        p = p + 1
+
+    p = 0
+    while p < pad4:
+        out_bytes.append(0)
+        p = p + 1
+    p = 0
+    while p < len(dwarf_str):
+        out_bytes.append(dwarf_str[p])
+        p = p + 1
+
+    p = 0
+    while p < pad5:
+        out_bytes.append(0)
+        p = p + 1
+    p = 0
+    while p < len(symtab):
+        out_bytes.append(symtab[p])
+        p = p + 1
+
+    p = 0
+    while p < pad_sym:
+        out_bytes.append(0)
+        p = p + 1
+    p = 0
+    while p < len(strtab):
+        out_bytes.append(strtab[p])
+        p = p + 1
+
+    p = 0
+    while p < pad_str:
+        out_bytes.append(0)
+        p = p + 1
+    p = 0
+    while p < len(shstrtab):
+        out_bytes.append(shstrtab[p])
+        p = p + 1
+
+    p = 0
+    while p < pad6:
+        out_bytes.append(0)
+        p = p + 1
+    p = 0
+    while p < len(shdrs):
+        out_bytes.append(shdrs[p])
+        p = p + 1
+
+    file.write_bytes(out_path, out_bytes)
+    syscall(90, out_path, 493) // sys_chmod(out_path, 0755)
+    return 0
+
+// -----------------------------------------------------------------------------
+// 2. Linux ARM64 (AArch64) Standalone ELF64 Crafter (EM_AARCH64 = 183)
+// -----------------------------------------------------------------------------
+fn craft_arm64_elf_binary(code_bytes: array, out_path: str): int:
+    c_len = len(code_bytes)
+    total_sz = 64 + 112 + c_len
+    sz0 = total_sz & 0xFF
+    sz1 = (total_sz >> 8) & 0xFF
+    sz2 = (total_sz >> 16) & 0xFF
+    sz3 = (total_sz >> 24) & 0xFF
+
+    eh = []
+    while len(eh) < 64:
+        eh.append(0)
+    eh[0] = 0x7F
+    eh[1] = 69
+    eh[2] = 76
+    eh[3] = 70
+    eh[4] = 2
+    eh[5] = 1
+    eh[6] = 1
+    eh[16] = 2
+    eh[18] = 183 // EM_AARCH64
+    eh[20] = 1
+    eh[24] = 0xB0
+    eh[26] = 0x40
+    eh[32] = 64
+    eh[52] = 64
+    eh[54] = 56
+    eh[56] = 2
+
+    ph_load = []
+    while len(ph_load) < 56:
+        ph_load.append(0)
+    ph_load[0] = 1
+    ph_load[4] = 5
+    ph_load[18] = 0x40
+    ph_load[26] = 0x40
+    ph_load[32] = sz0
+    ph_load[33] = sz1
+    ph_load[34] = sz2
+    ph_load[35] = sz3
+    ph_load[40] = sz0
+    ph_load[41] = sz1
+    ph_load[42] = sz2
+    ph_load[43] = sz3
+    ph_load[49] = 16
+
+    ph_stack = []
+    while len(ph_stack) < 56:
+        ph_stack.append(0)
+    ph_stack[0] = 0x51
+    ph_stack[1] = 0xE5
+    ph_stack[2] = 0x74
+    ph_stack[3] = 0x64
+    ph_stack[4] = 6
+    ph_stack[48] = 16
+
+    out_bytes = []
+    i = 0
+    while i < 64:
+        out_bytes.append(eh[i])
+        i = i + 1
+    j = 0
+    while j < 56:
+        out_bytes.append(ph_load[j])
+        j = j + 1
+    s = 0
+    while s < 56:
+        out_bytes.append(ph_stack[s])
+        s = s + 1
+    k = 0
+    while k < c_len:
+        out_bytes.append(code_bytes[k])
+        k = k + 1
+
+    file.write_bytes(out_path, out_bytes)
+    syscall(90, out_path, 493) // sys_chmod(out_path, 0755)
+    return 0
+
+// -----------------------------------------------------------------------------
+// 3. Apple macOS 64-bit Mach-O Crafter (x86_64 and ARM64 / Apple Silicon)
+// -----------------------------------------------------------------------------
+fn craft_macho_binary_full(code_bytes: array, is_arm64: int, out_path: str): int:
+    hdr = []
+    while len(hdr) < 432:
+        hdr.append(0)
+
+    // mach_header_64 (32 bytes)
+    hdr[0] = 0xCF
+    hdr[1] = 0xFA
+    hdr[2] = 0xED
+    hdr[3] = 0xFE // MH_MAGIC_64
+
+    if is_arm64 == 1:
+        hdr[4] = 0x0C
+        hdr[5] = 0x00
+        hdr[6] = 0x00
+        hdr[7] = 0x01 // CPU_TYPE_ARM64 (0x0100000C)
+        hdr[8] = 0
+        hdr[9] = 0
+        hdr[10] = 0
+        hdr[11] = 0 // CPU_SUBTYPE_ARM64_ALL
+    else:
+        hdr[4] = 0x07
+        hdr[5] = 0x00
+        hdr[6] = 0x00
+        hdr[7] = 0x01 // CPU_TYPE_X86_64 (0x01000007)
+        hdr[8] = 3
+        hdr[9] = 0
+        hdr[10] = 0
+        hdr[11] = 0 // CPU_SUBTYPE_X86_64_ALL
+
+    hdr[12] = 2    // MH_EXECUTE
+    hdr[16] = 4    // ncmds: 4
+    hdr[20] = 0x90 // sizeofcmds: 400 (0x190)
+    hdr[21] = 0x01
+    hdr[24] = 0x85 // flags: 0x00200085 (MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE)
+    hdr[25] = 0x00
+    hdr[26] = 0x20
+
+    // Load command 0: LC_SEGMENT_64 (__PAGEZERO, 72 bytes at offset 32)
+    hdr[32] = 0x19 // LC_SEGMENT_64
+    hdr[36] = 72   // cmdsize
+    hdr[40] = 95   // _
+    hdr[41] = 95   // _
+    hdr[42] = 80   // P
+    hdr[43] = 65   // A
+    hdr[44] = 71   // G
+    hdr[45] = 69   // E
+    hdr[46] = 90   // Z
+    hdr[47] = 69   // E
+    hdr[48] = 82   // R
+    hdr[49] = 79   // O
+    hdr[68] = 0x01 // vmsize = 4GB (0x100000000)
+
+    // Load command 1: LC_SEGMENT_64 (__TEXT, 152 bytes at offset 104)
+    hdr[104] = 0x19
+    hdr[108] = 152
+    hdr[112] = 95  // _
+    hdr[113] = 95  // _
+    hdr[114] = 84  // T
+    hdr[115] = 69  // E
+    hdr[116] = 88  // X
+    hdr[117] = 84  // T
+    hdr[132] = 0x01 // vmaddr: 0x100000000
+    hdr[140] = 0x00
+    hdr[141] = 0x40 // vmsize: 16KB (0x4000)
+    hdr[156] = 7    // maxprot: rwx (7)
+    hdr[160] = 5    // initprot: r-x (5)
+    hdr[164] = 1    // nsects: 1
+
+    // Section 0: __text at offset 184 (80 bytes)
+    hdr[184] = 95
+    hdr[185] = 95
+    hdr[186] = 116 // t
+    hdr[187] = 101 // e
+    hdr[188] = 120 // x
+    hdr[189] = 116 // t
+    hdr[200] = 95
+    hdr[201] = 95
+    hdr[202] = 84  // T
+    hdr[203] = 69  // E
+    hdr[204] = 88  // X
+    hdr[205] = 84  // T
+    hdr[216] = 0xB0 // addr: 0x1000001B0 (432)
+    hdr[217] = 0x01
+    hdr[220] = 0x01
+    c_sz = len(code_bytes)
+    hdr[224] = c_sz & 0xFF
+    hdr[225] = (c_sz >> 8) & 0xFF
+    hdr[232] = 0xB0 // offset: 432
+    hdr[233] = 0x01
+    hdr[240] = 4    // align: 4
+    hdr[248] = 0x00 // flags: 0x80000400
+    hdr[249] = 0x04
+    hdr[250] = 0x00
+    hdr[251] = 0x80
+
+    // Load command 2: LC_SEGMENT_64 (__DATA, 152 bytes at offset 256)
+    hdr[256] = 0x19
+    hdr[260] = 152
+    hdr[264] = 95
+    hdr[265] = 95
+    hdr[266] = 68 // D
+    hdr[267] = 65 // A
+    hdr[268] = 84 // T
+    hdr[269] = 65 // A
+    hdr[284] = 0x04 // vmaddr: 0x100004000
+    hdr[285] = 0x00
+    hdr[288] = 0x01
+    hdr[292] = 0x00
+    hdr[293] = 0x40 // vmsize: 0x4000
+    hdr[308] = 7    // maxprot
+    hdr[312] = 3    // initprot: rw- (3)
+
+    // Load command 3: LC_MAIN (24 bytes at offset 408)
+    hdr[408] = 0x28 // 0x80000028
+    hdr[409] = 0x00
+    hdr[410] = 0x00
+    hdr[411] = 0x80
+    hdr[412] = 24   // cmdsize
+    hdr[416] = 0xB0 // entryoff: 432
+    hdr[417] = 0x01
+
+    out_bytes = []
+    i = 0
+    while i < 432:
+        out_bytes.append(hdr[i])
+        i = i + 1
+
+    k = 0
+    while k < c_sz:
+        out_bytes.append(code_bytes[k])
+        k = k + 1
+
+    file.write_bytes(out_path, out_bytes)
+    syscall(90, out_path, 493) // sys_chmod(out_path, 0755)
+    return 0
+
+fn craft_macho_binary_code(code_bytes: array, out_path: str): int:
+    return craft_macho_binary_full(code_bytes, 0, out_path)
 
 fn craft_macho_binary(out_path: str): int:
-    // 64-bit Mach-O Header (MH_MAGIC_64: 0xFEEDFACF)
-    macho = [
-        0xCF, 0xFA, 0xED, 0xFE, // MH_MAGIC_64
-        0x07, 0x00, 0x00, 0x01, // CPU_TYPE_X86_64
-        0x03, 0x00, 0x00, 0x00, // CPU_SUBTYPE_ALL
-        0x02, 0x00, 0x00, 0x00, // MH_EXECUTE
-        0x01, 0x00, 0x00, 0x00, // ncmds: 1
-        0x48, 0x00, 0x00, 0x00, // sizeofcmds: 72
-        0x00, 0x00, 0x00, 0x00, // flags
-        0x00, 0x00, 0x00, 0x00  // reserved
-    ]
-    // Pad to 512 bytes
-    jabtak len(macho) < 512:
-        macho.append(0)
+    return craft_macho_binary_full([], 0, out_path)
 
-    // Entrypoint: mov $42, %eax; ret
-    macho.append(0xB8)
-    macho.append(42)
-    macho.append(0)
-    macho.append(0)
-    macho.append(0)
-    macho.append(0xC3)
+// -----------------------------------------------------------------------------
+// 4. Windows PE32+ (Console Subsystem AMD64) Crafter
+// -----------------------------------------------------------------------------
+fn pe_set_u16(buf: array, off: int, val: int):
+    buf[off] = val & 0xFF
+    buf[off + 1] = (val >> 8) & 0xFF
 
-    jabtak len(macho) < 1024:
-        macho.append(0)
+fn pe_set_u32(buf: array, off: int, val: int):
+    buf[off] = val & 0xFF
+    buf[off + 1] = (val >> 8) & 0xFF
+    buf[off + 2] = (val >> 16) & 0xFF
+    buf[off + 3] = (val >> 24) & 0xFF
 
-    file.write_bytes(out_path, macho)
-    give 0
+fn pe_set_u64(buf: array, off: int, val: int):
+    pe_set_u32(buf, off, val & 0xFFFFFFFF)
+    pe_set_u32(buf, off + 4, (val >> 32) & 0xFFFFFFFF)
+
+fn pe_set_str(buf: array, off: int, s: str):
+    i = 0
+    n = len(s)
+    while i < n:
+        buf[off + i] = s[i] & 255
+        i = i + 1
+
+fn craft_pe32plus_binary_text(code_bytes: array, text_vsz: int, out_path: str): int:
+    c_len = len(code_bytes)
+    text_code = []
+    if c_len > 0:
+        ki = 0
+        while ki < c_len:
+            text_code.append(code_bytes[ki])
+            ki = ki + 1
+    else:
+        text_code = [0xB8, 42, 0, 0, 0, 0xC3]
+    c_len = len(text_code)
+    t_vsz = c_len
+    if text_vsz > 0 and text_vsz < c_len:
+        t_vsz = text_vsz
+
+    code_raw_sz = ((c_len + 511) / 512) * 512
+    if code_raw_sz < 512:
+        code_raw_sz = 512
+    text_pages = (c_len + 4095) / 4096
+    if text_pages < 1:
+        text_pages = 1
+    rdata_rva = 0x1000 + text_pages * 4096
+    rdata_raw_sz = 512
+    data_rva = rdata_rva + 4096
+    data_raw_sz = 512
+    image_sz = data_rva + 4096
+
+    // Build .rdata (512 bytes): IAT@0x00, ILT@0x80, ImportDesc@0x100, DLL@"KERNEL32.dll"@0x130, HintNames@0x140
+    rdata_buf = []
+    ri = 0
+    while ri < 512:
+        rdata_buf.append(0)
+        ri = ri + 1
+    fnames = ["ExitProcess", "GetStdHandle", "WriteFile", "VirtualAlloc", "VirtualFree", "Sleep", "GetTickCount64"]
+    hn_cur = 0x140
+    fi = 0
+    while fi < len(fnames):
+        fnm = fnames[fi]
+        pe_set_u64(rdata_buf, fi * 8, rdata_rva + hn_cur)
+        pe_set_u64(rdata_buf, 0x80 + fi * 8, rdata_rva + hn_cur)
+        pe_set_u16(rdata_buf, hn_cur, 0)
+        hn_cur = hn_cur + 2
+        pe_set_str(rdata_buf, hn_cur, fnm)
+        hn_cur = hn_cur + len(fnm) + 1
+        if (hn_cur & 1) != 0:
+            hn_cur = hn_cur + 1
+        fi = fi + 1
+    pe_set_u32(rdata_buf, 0x100, rdata_rva + 0x80)
+    pe_set_u32(rdata_buf, 0x10C, rdata_rva + 0x130)
+    pe_set_u32(rdata_buf, 0x110, rdata_rva)
+    pe_set_str(rdata_buf, 0x130, "KERNEL32.dll")
+
+    // Build 1024-byte PE32+ Header
+    hdr = []
+    hi = 0
+    while hi < 1024:
+        hdr.append(0)
+        hi = hi + 1
+    hdr[0] = 0x4D
+    hdr[1] = 0x5A
+    po = 0x40
+    hdr[0x3C] = po
+    hdr[po] = 0x50
+    hdr[po + 1] = 0x45
+
+    // COFF Header @ po + 4
+    pe_set_u16(hdr, po + 4, 0x8664)
+    pe_set_u16(hdr, po + 6, 3)
+    pe_set_u16(hdr, po + 20, 240)
+    pe_set_u16(hdr, po + 22, 0x0222)
+
+    // Optional Header @ po + 24
+    opt = po + 24
+    pe_set_u16(hdr, opt, 0x020B)
+    hdr[opt + 2] = 1
+    pe_set_u32(hdr, opt + 4, code_raw_sz)
+    pe_set_u32(hdr, opt + 8, rdata_raw_sz + data_raw_sz)
+    pe_set_u32(hdr, opt + 16, 0x1000)       // AddressOfEntryPoint
+    pe_set_u32(hdr, opt + 20, 0x1000)       // BaseOfCode
+    pe_set_u64(hdr, opt + 24, 0x140000000)  // ImageBase
+    pe_set_u32(hdr, opt + 32, 0x1000)       // SectionAlignment
+    pe_set_u32(hdr, opt + 36, 0x200)        // FileAlignment
+    pe_set_u16(hdr, opt + 40, 6)            // MajorOSVersion
+    pe_set_u16(hdr, opt + 48, 6)            // MajorSubsystemVersion
+    pe_set_u32(hdr, opt + 56, image_sz)
+    pe_set_u32(hdr, opt + 60, 0x400)        // SizeOfHeaders
+    pe_set_u16(hdr, opt + 68, 3)            // Windows CUI
+    pe_set_u16(hdr, opt + 70, 0x8160)       // DllCharacteristics
+    pe_set_u64(hdr, opt + 72, 0x100000)
+    pe_set_u64(hdr, opt + 80, 0x1000)
+    pe_set_u64(hdr, opt + 88, 0x100000)
+    pe_set_u64(hdr, opt + 96, 0x1000)
+    pe_set_u32(hdr, opt + 108, 16)
+
+    // Data Directories: Import @ opt + 120, IAT @ opt + 208
+    pe_set_u32(hdr, opt + 120, rdata_rva + 0x100)
+    pe_set_u32(hdr, opt + 124, 40)
+    pe_set_u32(hdr, opt + 208, rdata_rva)
+    pe_set_u32(hdr, opt + 212, 64)
+
+    // Section Headers @ opt + 240
+    sec = opt + 240
+    pe_set_str(hdr, sec, ".text")
+    pe_set_u32(hdr, sec + 8, t_vsz)
+    pe_set_u32(hdr, sec + 12, 0x1000)
+    pe_set_u32(hdr, sec + 16, code_raw_sz)
+    pe_set_u32(hdr, sec + 20, 0x400)
+    pe_set_u32(hdr, sec + 36, 0x60000020)
+
+    s2 = sec + 40
+    pe_set_str(hdr, s2, ".rdata")
+    pe_set_u32(hdr, s2 + 8, hn_cur)
+    pe_set_u32(hdr, s2 + 12, rdata_rva)
+    pe_set_u32(hdr, s2 + 16, rdata_raw_sz)
+    pe_set_u32(hdr, s2 + 20, 0x400 + code_raw_sz)
+    pe_set_u32(hdr, s2 + 36, 0xC0000040)
+
+    s3 = sec + 80
+    pe_set_str(hdr, s3, ".data")
+    pe_set_u32(hdr, s3 + 8, 64)
+    pe_set_u32(hdr, s3 + 12, data_rva)
+    pe_set_u32(hdr, s3 + 16, data_raw_sz)
+    pe_set_u32(hdr, s3 + 20, 0x400 + code_raw_sz + rdata_raw_sz)
+    pe_set_u32(hdr, s3 + 36, 0xC0000040)
+
+    pe_bytes = []
+    pi = 0
+    while pi < 1024:
+        pe_bytes.append(hdr[pi])
+        pi = pi + 1
+    pi = 0
+    while pi < c_len:
+        pe_bytes.append(text_code[pi])
+        pi = pi + 1
+    while pi < code_raw_sz:
+        pe_bytes.append(0)
+        pi = pi + 1
+    pi = 0
+    while pi < rdata_raw_sz:
+        pe_bytes.append(rdata_buf[pi])
+        pi = pi + 1
+    pi = 0
+    while pi < data_raw_sz:
+        pe_bytes.append(0)
+        pi = pi + 1
+
+    file.write_bytes(out_path, pe_bytes)
+    syscall(90, out_path, 493)
+    return 0
+
+fn craft_pe32plus_binary_code(code_bytes: array, out_path: str): int:
+    return craft_pe32plus_binary_text(code_bytes, len(code_bytes), out_path)
+
+fn craft_pe32plus_binary(out_path: str): int:
+    return craft_pe32plus_binary_code([], out_path)
+
+// -----------------------------------------------------------------------------
+// 5. WebAssembly 1.0 Real Binary Crafter (LEB128, Types, Memory, Exports, Code)
+// -----------------------------------------------------------------------------
+fn wasm_write_u32_leb(buf: array, val: int): array:
+    cur_v = val
+    while cur_v >= 128:
+        b = (cur_v & 127) | 128
+        buf.append(b)
+        cur_v = cur_v >> 7
+    buf.append(cur_v & 127)
+    return buf
+
+fn wasm_write_i32_leb(buf: array, val: int): array:
+    more = 1
+    cur_v = val
+    while more == 1:
+        byte_val = cur_v & 127
+        cur_v = cur_v >> 7
+        sign_bit = (byte_val >> 6) & 1
+        if (cur_v == 0 and sign_bit == 0) or (cur_v == -1 and sign_bit == 1):
+            more = 0
+        else:
+            byte_val = byte_val | 128
+        buf.append(byte_val)
+    return buf
+
+fn craft_wasm_binary(ir_prog: NthIRProgram, out_path: str): int:
+    IR_CONST_INT = 3
+    IR_MOV = 4
+    IR_ADD = 8
+    IR_SUB = 9
+    IR_MUL = 10
+    IR_DIV = 11
+    IR_MOD = 12
+    IR_AND = 14
+    IR_OR = 15
+    IR_XOR = 16
+    IR_SHL = 17
+    IR_SHR = 18
+    IR_CMP_EQ = 19
+    IR_CMP_NE = 20
+    IR_CMP_LT = 21
+    IR_CMP_LE = 22
+    IR_CMP_GT = 23
+    IR_CMP_GE = 24
+    IR_RET = 27
+
+    wb = [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00] // Magic & version 1
+
+    // Section 1: Type Section
+    // Type 0: () -> i32 (0x60, 0, 1, 0x7F)
+    type_sec = [1, 0x60, 0, 1, 0x7F]
+    wb.append(1)
+    wb = wasm_write_u32_leb(wb, len(type_sec))
+    ti = 0
+    while ti < len(type_sec):
+        wb.append(type_sec[ti])
+        ti = ti + 1
+
+    // Section 3: Function Section
+    func_sec = [1, 0] // 1 function of type 0
+    wb.append(3)
+    wb = wasm_write_u32_leb(wb, len(func_sec))
+    fi = 0
+    while fi < len(func_sec):
+        wb.append(func_sec[fi])
+        fi = fi + 1
+
+    // Section 5: Memory Section
+    mem_sec = [1, 0, 1] // 1 memory, initial 1 page (64KB)
+    wb.append(5)
+    wb = wasm_write_u32_leb(wb, len(mem_sec))
+    mi = 0
+    while mi < len(mem_sec):
+        wb.append(mem_sec[mi])
+        mi = mi + 1
+
+    // Section 7: Export Section
+    // Export 0: "memory" (kind 2, idx 0)
+    // Export 1: "main" (kind 0, func 0)
+    // Export 2: "run" (kind 0, func 0)
+    exp_sec = []
+    exp_sec.append(3)
+    exp_sec.append(6)
+    exp_sec.append(109)
+    exp_sec.append(101)
+    exp_sec.append(109)
+    exp_sec.append(111)
+    exp_sec.append(114)
+    exp_sec.append(121)
+    exp_sec.append(2)
+    exp_sec.append(0)
+    exp_sec.append(4)
+    exp_sec.append(109)
+    exp_sec.append(97)
+    exp_sec.append(105)
+    exp_sec.append(110)
+    exp_sec.append(0)
+    exp_sec.append(0)
+    exp_sec.append(3)
+    exp_sec.append(114)
+    exp_sec.append(117)
+    exp_sec.append(110)
+    exp_sec.append(0)
+    exp_sec.append(0)
+    wb.append(7)
+    wb = wasm_write_u32_leb(wb, len(exp_sec))
+    ei = 0
+    while ei < len(exp_sec):
+        wb.append(exp_sec[ei])
+        ei = ei + 1
+
+    // Section 10: Code Section
+    body = []
+    n_locals = 64
+    if ir_prog != 0 and ir_prog.next_vreg + 8 > n_locals:
+        n_locals = ir_prog.next_vreg + 8
+    // Local declarations: 1 group of n_locals i32 locals
+    body.append(1)  // 1 local group
+    body = wasm_write_u32_leb(body, n_locals)
+    body.append(0x7F) // i32 type
+
+    last_vreg = -1
+    has_ret = 0
+
+    if ir_prog != 0:
+        inst_cnt = ir_prog.count
+        ii = 0
+        while ii < inst_cnt:
+            inst = ir_prog.insts[ii]
+            op = ir_inst_get_op(inst)
+            dest = ir_inst_get_dest(inst)
+            src1 = ir_inst_get_src1(inst)
+            src2 = ir_inst_get_src2(inst)
+            imm = ir_inst_get_imm(inst)
+
+            if op == IR_CONST_INT:
+                body.append(0x41) // i32.const
+                body = wasm_write_i32_leb(body, imm)
+                if dest >= 0 and dest < n_locals:
+                    body.append(0x21) // local.set
+                    body = wasm_write_u32_leb(body, dest)
+                    last_vreg = dest
+                else:
+                    body.append(0x1A) // drop
+
+            elif op == IR_MOV:
+                if src1 >= 0 and src1 < n_locals and dest >= 0 and dest < n_locals:
+                    body.append(0x20) // local.get
+                    body = wasm_write_u32_leb(body, src1)
+                    body.append(0x21) // local.set
+                    body = wasm_write_u32_leb(body, dest)
+                    last_vreg = dest
+
+            elif op == IR_ADD or op == IR_SUB or op == IR_MUL or op == IR_DIV or op == IR_MOD or op == IR_AND or op == IR_OR or op == IR_XOR or op == IR_SHL or op == IR_SHR:
+                if src1 >= 0 and src1 < n_locals:
+                    body.append(0x20)
+                    body = wasm_write_u32_leb(body, src1)
+                else:
+                    body.append(0x41)
+                    body = wasm_write_i32_leb(body, 0)
+                if src2 >= 0 and src2 < n_locals:
+                    body.append(0x20)
+                    body = wasm_write_u32_leb(body, src2)
+                else:
+                    body.append(0x41)
+                    body = wasm_write_i32_leb(body, 0)
+
+                w_op = 0x6A
+                if op == IR_ADD:
+                    w_op = 0x6A
+                elif op == IR_SUB:
+                    w_op = 0x6B
+                elif op == IR_MUL:
+                    w_op = 0x6C
+                elif op == IR_DIV:
+                    w_op = 0x6D
+                elif op == IR_MOD:
+                    w_op = 0x6F
+                elif op == IR_AND:
+                    w_op = 0x71
+                elif op == IR_OR:
+                    w_op = 0x72
+                elif op == IR_XOR:
+                    w_op = 0x73
+                elif op == IR_SHL:
+                    w_op = 0x74
+                elif op == IR_SHR:
+                    w_op = 0x75
+                body.append(w_op)
+
+                if dest >= 0 and dest < n_locals:
+                    body.append(0x21) // local.set
+                    body = wasm_write_u32_leb(body, dest)
+                    last_vreg = dest
+                else:
+                    body.append(0x1A) // drop
+
+            elif op >= IR_CMP_EQ and op <= IR_CMP_GE:
+                if src1 >= 0 and src1 < n_locals:
+                    body.append(0x20)
+                    body = wasm_write_u32_leb(body, src1)
+                else:
+                    body.append(0x41)
+                    body = wasm_write_i32_leb(body, 0)
+                if src2 >= 0 and src2 < n_locals:
+                    body.append(0x20)
+                    body = wasm_write_u32_leb(body, src2)
+                else:
+                    body.append(0x41)
+                    body = wasm_write_i32_leb(body, 0)
+
+                cmp_op = 0x46
+                if op == IR_CMP_EQ:
+                    cmp_op = 0x46
+                elif op == IR_CMP_NE:
+                    cmp_op = 0x47
+                elif op == IR_CMP_LT:
+                    cmp_op = 0x48
+                elif op == IR_CMP_LE:
+                    cmp_op = 0x4C
+                elif op == IR_CMP_GT:
+                    cmp_op = 0x4A
+                elif op == IR_CMP_GE:
+                    cmp_op = 0x4E
+                body.append(cmp_op)
+
+                if dest >= 0 and dest < n_locals:
+                    body.append(0x21)
+                    body = wasm_write_u32_leb(body, dest)
+                    last_vreg = dest
+                else:
+                    body.append(0x1A) // drop
+
+            elif op == IR_RET:
+                if src1 >= 0 and src1 < n_locals:
+                    body.append(0x20)
+                    body = wasm_write_u32_leb(body, src1)
+                else:
+                    body.append(0x41)
+                    body = wasm_write_i32_leb(body, 0)
+                body.append(0x0F) // return
+                has_ret = 1
+
+            ii = ii + 1
+
+    if has_ret == 0:
+        if last_vreg >= 0 and last_vreg < n_locals:
+            body.append(0x20)
+            body = wasm_write_u32_leb(body, last_vreg)
+        else:
+            body.append(0x41)
+            body = wasm_write_i32_leb(body, 42)
+    else:
+        body.append(0x41)
+        body = wasm_write_i32_leb(body, 0)
+
+    body.append(0x0B) // end
+
+    code_sec = [1] // 1 body
+    code_sec = wasm_write_u32_leb(code_sec, len(body))
+    bi = 0
+    while bi < len(body):
+        code_sec.append(body[bi])
+        bi = bi + 1
+
+    wb.append(10)
+    wb = wasm_write_u32_leb(wb, len(code_sec))
+    ci = 0
+    while ci < len(code_sec):
+        wb.append(code_sec[ci])
+        ci = ci + 1
+
+    file.write_bytes(out_path, wb)
+    return 0
+
+fn craft_wasm_module_ir(ir_prog: NthIRProgram, out_path: str): int:
+    return craft_wasm_binary(ir_prog, out_path)
+
+fn craft_wasm_module(out_path: str): int:
+    return craft_wasm_binary(0, out_path)
+
+fn elf_append_phdr(arr: array, p_type: int, p_flags: int, p_offset: int, p_vaddr: int, p_filesz: int, p_memsz: int, p_align: int): array:
+    arr = elf_append_u32(arr, p_type)
+    arr = elf_append_u32(arr, p_flags)
+    arr = elf_append_u64(arr, p_offset)
+    arr = elf_append_u64(arr, p_vaddr)
+    arr = elf_append_u64(arr, p_vaddr)
+    arr = elf_append_u64(arr, p_filesz)
+    arr = elf_append_u64(arr, p_memsz)
+    arr = elf_append_u64(arr, p_align)
+    return arr
+
+fn elf_append_cstr(arr: array, s: str): array:
+    slen = len(s)
+    i = 0
+    while i < slen:
+        arr.append(s[i] & 255)
+        i = i + 1
+    arr.append(0)
+    return arr
+
+// =============================================================================
+// ET_DYN ELF64 SHARED LIBRARY (.so) CRAFTER
+// Emits standard PIC shared object with .dynsym, .dynstr, .hash, .dynamic
+// 100% compatible with Linux dlopen(..., RTLD_NOW) / dlsym / readelf -d -s
+// =============================================================================
+fn craft_elf64_shared_so(code_bytes: array, sym_names: array, sym_offs: array, out_path: str): int:
+    hdr_sz = 288 // 64-byte Ehdr + 4 * 56-byte Phdrs
+    c_len = len(code_bytes)
+    total_code_bytes = hdr_sz + c_len
+    code_page_pad = (4096 - (total_code_bytes % 4096)) % 4096
+    dyn_base_off = total_code_bytes + code_page_pad
+
+    // 1. Build .dynstr
+    dynstr = [0]
+    sym_name_offs = []
+    n_syms = len(sym_names)
+    fi = 0
+    while fi < n_syms:
+        sym_name_offs.append(len(dynstr))
+        dynstr = elf_append_cstr(dynstr, sym_names[fi])
+        fi = fi + 1
+    dynstr_sz = len(dynstr)
+    dynstr_pad = (8 - (dynstr_sz % 8)) % 8
+
+    // 2. Build .dynsym (null entry + n_syms * 24 bytes)
+    dynsym_rel = dynstr_sz + dynstr_pad
+    dynsym = []
+    // Entry 0: STN_UNDEF
+    zi = 0
+    while zi < 24:
+        dynsym.append(0)
+        zi = zi + 1
+    fi = 0
+    while fi < n_syms:
+        dynsym = elf_append_u32(dynsym, sym_name_offs[fi])
+        dynsym.append(0x12) // STB_GLOBAL | STT_FUNC
+        dynsym.append(0)    // STV_DEFAULT
+        dynsym = elf_append_u16(dynsym, 1) // st_shndx = 1 (.text)
+        dynsym = elf_append_u64(dynsym, hdr_sz + sym_offs[fi])
+        dynsym = elf_append_u64(dynsym, 16)
+        fi = fi + 1
+    dynsym_sz = len(dynsym)
+
+    // 3. Build SysV .hash (nbucket = 1, nchain = 1 + n_syms)
+    hash_rel = dynsym_rel + dynsym_sz
+    nbucket = 1
+    nchain = 1 + n_syms
+    hashtab = []
+    hashtab = elf_append_u32(hashtab, nbucket)
+    hashtab = elf_append_u32(hashtab, nchain)
+    // bucket[0] = n_syms (head of chain; 0 if empty)
+    hashtab = elf_append_u32(hashtab, n_syms)
+    // chain[0] = 0, chain[k] = k - 1 for k = 1..n_syms
+    hashtab = elf_append_u32(hashtab, 0)
+    ci = 1
+    while ci <= n_syms:
+        hashtab = elf_append_u32(hashtab, ci - 1)
+        ci = ci + 1
+    hash_sz = len(hashtab)
+    hash_pad = (8 - (hash_sz % 8)) % 8
+
+    // 4. Build .dynamic (6 entries * 16 = 96 bytes)
+    dynamic_rel = hash_rel + hash_sz + hash_pad
+    dyn_sec = []
+    // DT_HASH (4)
+    dyn_sec = elf_append_u64(dyn_sec, 4)
+    dyn_sec = elf_append_u64(dyn_sec, dyn_base_off + hash_rel)
+    // DT_STRTAB (5)
+    dyn_sec = elf_append_u64(dyn_sec, 5)
+    dyn_sec = elf_append_u64(dyn_sec, dyn_base_off)
+    // DT_SYMTAB (6)
+    dyn_sec = elf_append_u64(dyn_sec, 6)
+    dyn_sec = elf_append_u64(dyn_sec, dyn_base_off + dynsym_rel)
+    // DT_STRSZ (10)
+    dyn_sec = elf_append_u64(dyn_sec, 10)
+    dyn_sec = elf_append_u64(dyn_sec, dynstr_sz)
+    // DT_SYMENT (11)
+    dyn_sec = elf_append_u64(dyn_sec, 11)
+    dyn_sec = elf_append_u64(dyn_sec, 24)
+    // DT_NULL (0)
+    dyn_sec = elf_append_u64(dyn_sec, 0)
+    dyn_sec = elf_append_u64(dyn_sec, 0)
+    dynamic_sz = len(dyn_sec)
+
+    dyn_total_sz = dynamic_rel + dynamic_sz
+    total_load_sz = dyn_base_off + dyn_total_sz
+
+    // 5. Build .shstrtab
+    shstrtab = [0]
+    off_text = len(shstrtab)
+    shstrtab = elf_append_cstr(shstrtab, ".text")
+    off_dynstr = len(shstrtab)
+    shstrtab = elf_append_cstr(shstrtab, ".dynstr")
+    off_dynsym = len(shstrtab)
+    shstrtab = elf_append_cstr(shstrtab, ".dynsym")
+    off_hash = len(shstrtab)
+    shstrtab = elf_append_cstr(shstrtab, ".hash")
+    off_dynamic = len(shstrtab)
+    shstrtab = elf_append_cstr(shstrtab, ".dynamic")
+    off_shstrtab = len(shstrtab)
+    shstrtab = elf_append_cstr(shstrtab, ".shstrtab")
+
+    shstrtab_off = total_load_sz
+    shstr_pad = (8 - ((shstrtab_off + len(shstrtab)) % 8)) % 8
+    shdr_off = shstrtab_off + len(shstrtab) + shstr_pad
+
+    // 6. ELF64 Header (64 bytes, ET_DYN = 3)
+    so_bytes = [0x7F, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    so_bytes = elf_append_u16(so_bytes, 3)   // ET_DYN
+    so_bytes = elf_append_u16(so_bytes, 62)  // EM_X86_64
+    so_bytes = elf_append_u32(so_bytes, 1)   // EV_CURRENT
+    so_bytes = elf_append_u64(so_bytes, 0)   // e_entry = 0
+    so_bytes = elf_append_u64(so_bytes, 64)  // e_phoff = 64
+    so_bytes = elf_append_u64(so_bytes, shdr_off)
+    so_bytes = elf_append_u32(so_bytes, 0)   // e_flags
+    so_bytes = elf_append_u16(so_bytes, 64)  // e_ehsize
+    so_bytes = elf_append_u16(so_bytes, 56)  // e_phentsize
+    so_bytes = elf_append_u16(so_bytes, 4)   // e_phnum = 4
+    so_bytes = elf_append_u16(so_bytes, 64)  // e_shentsize
+    so_bytes = elf_append_u16(so_bytes, 7)   // e_shnum = 7
+    so_bytes = elf_append_u16(so_bytes, 6)   // e_shstrndx = 6 (.shstrtab)
+
+    // 7. Program Headers (4 * 56 = 224 bytes)
+    // PHDR 0: PT_LOAD RX (headers + .text)
+    so_bytes = elf_append_phdr(so_bytes, 1, 5, 0, 0, dyn_base_off, dyn_base_off, 0x1000)
+    // PHDR 1: PT_LOAD RW (.dynstr, .dynsym, .hash, .dynamic)
+    so_bytes = elf_append_phdr(so_bytes, 1, 6, dyn_base_off, dyn_base_off, dyn_total_sz, dyn_total_sz + 4096, 0x1000)
+    // PHDR 2: PT_DYNAMIC
+    so_bytes = elf_append_phdr(so_bytes, 2, 6, dyn_base_off + dynamic_rel, dyn_base_off + dynamic_rel, dynamic_sz, dynamic_sz, 8)
+    // PHDR 3: PT_GNU_STACK (RW, NX)
+    so_bytes = elf_append_phdr(so_bytes, 0x6474E551, 6, 0, 0, 0, 0, 16)
+
+    // 8. Code + page padding + dynamic tables + .shstrtab + section headers
+    i = 0
+    while i < c_len:
+        so_bytes.append(code_bytes[i])
+        i = i + 1
+    i = 0
+    while i < code_page_pad:
+        so_bytes.append(0)
+        i = i + 1
+    i = 0
+    while i < dynstr_sz:
+        so_bytes.append(dynstr[i])
+        i = i + 1
+    i = 0
+    while i < dynstr_pad:
+        so_bytes.append(0)
+        i = i + 1
+    i = 0
+    while i < dynsym_sz:
+        so_bytes.append(dynsym[i])
+        i = i + 1
+    i = 0
+    while i < hash_sz:
+        so_bytes.append(hashtab[i])
+        i = i + 1
+    i = 0
+    while i < hash_pad:
+        so_bytes.append(0)
+        i = i + 1
+    i = 0
+    while i < dynamic_sz:
+        so_bytes.append(dyn_sec[i])
+        i = i + 1
+    i = 0
+    while i < len(shstrtab):
+        so_bytes.append(shstrtab[i])
+        i = i + 1
+    i = 0
+    while i < shstr_pad:
+        so_bytes.append(0)
+        i = i + 1
+
+    // 9. Section Headers (7 * 64 = 448 bytes)
+    so_bytes = elf_emit_shdr_full(so_bytes, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    so_bytes = elf_emit_shdr_full(so_bytes, off_text, 1, 6, hdr_sz, hdr_sz, c_len, 0, 0, 16, 0)
+    so_bytes = elf_emit_shdr_full(so_bytes, off_dynstr, 3, 2, dyn_base_off, dyn_base_off, dynstr_sz, 0, 0, 1, 0)
+    so_bytes = elf_emit_shdr_full(so_bytes, off_dynsym, 11, 2, dyn_base_off + dynsym_rel, dyn_base_off + dynsym_rel, dynsym_sz, 2, 1, 8, 24)
+    so_bytes = elf_emit_shdr_full(so_bytes, off_hash, 5, 2, dyn_base_off + hash_rel, dyn_base_off + hash_rel, hash_sz, 3, 0, 8, 4)
+    so_bytes = elf_emit_shdr_full(so_bytes, off_dynamic, 6, 3, dyn_base_off + dynamic_rel, dyn_base_off + dynamic_rel, dynamic_sz, 2, 0, 8, 16)
+    so_bytes = elf_emit_shdr_full(so_bytes, off_shstrtab, 3, 0, 0, shstrtab_off, len(shstrtab), 0, 0, 1, 0)
+
+    file.write_bytes(out_path, so_bytes)
+    syscall(90, out_path, 493)
+    return 0
+
+// =============================================================================
+// BARE-METAL RING-0 KERNEL ELF64 + MULTIBOOT2 CRAFTER (-target kernel)
+// Loaded at 0x100000 (1 MiB) with valid Multiboot2 magic header & 0 syscalls
+// =============================================================================
+fn craft_kernel_elf64_binary(code_bytes: array, out_path: str): int:
+    code_off = 256 // 0x100 -> e_entry = 0x100100
+    c_len = len(code_bytes)
+    total_sz = code_off + c_len
+    base_vaddr = 0x100000
+
+    k_bytes = [0x7F, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    k_bytes = elf_append_u16(k_bytes, 2) // ET_EXEC
+    k_bytes = elf_append_u16(k_bytes, 62) // EM_X86_64
+    k_bytes = elf_append_u32(k_bytes, 1) // EV_CURRENT
+    k_bytes = elf_append_u64(k_bytes, base_vaddr + code_off) // e_entry = 0x100100
+    k_bytes = elf_append_u64(k_bytes, 64) // e_phoff
+    k_bytes = elf_append_u64(k_bytes, 0)  // e_shoff
+    k_bytes = elf_append_u32(k_bytes, 0)  // e_flags
+    k_bytes = elf_append_u16(k_bytes, 64) // e_ehsize
+    k_bytes = elf_append_u16(k_bytes, 56) // e_phentsize
+    k_bytes = elf_append_u16(k_bytes, 1)  // e_phnum = 1
+    k_bytes = elf_append_u16(k_bytes, 64)
+    k_bytes = elf_append_u16(k_bytes, 0)
+    k_bytes = elf_append_u16(k_bytes, 0)
+
+    // PT_LOAD RWX at 0x100000 (bytes 64..119 = 0x40..0x77)
+    k_bytes = elf_append_phdr(k_bytes, 1, 7, 0, base_vaddr, total_sz, total_sz + 65536, 0x1000)
+
+    // Pad 0x78..0xB7 (64 bytes)
+    pi = 0
+    while pi < 64:
+        k_bytes.append(0)
+        pi = pi + 1
+
+    // 0xB8..0xC1: 10-byte 64-bit GDTR (limit=23, base=0x1000C8) + 6 bytes pad to 0xC8
+    k_bytes = elf_append_u16(k_bytes, 23)
+    k_bytes = elf_append_u64(k_bytes, 0x1000C8)
+    pi = 0
+    while pi < 6:
+        k_bytes.append(0)
+        pi = pi + 1
+
+    // 0xC8..0xDF: 64-bit GDT (null, 0x00AF9A000000FFFF code, 0x00AF92000000FFFF data)
+    k_bytes = elf_append_u32(k_bytes, 0)
+    k_bytes = elf_append_u32(k_bytes, 0)
+    k_bytes = elf_append_u32(k_bytes, 0x0000FFFF)
+    k_bytes = elf_append_u32(k_bytes, 0x00AF9A00)
+    k_bytes = elf_append_u32(k_bytes, 0x0000FFFF)
+    k_bytes = elf_append_u32(k_bytes, 0x00AF9200)
+
+    // 0xE0..0xF7: Multiboot2 Header (24 bytes, 8-byte aligned)
+    // magic=0xE85250D6, arch=0, header_len=24, checksum=0x17ADAF12
+    k_bytes = elf_append_u32(k_bytes, 0xE85250D6)
+    k_bytes = elf_append_u32(k_bytes, 0)
+    k_bytes = elf_append_u32(k_bytes, 24)
+    k_bytes = elf_append_u32(k_bytes, 0x17ADAF12)
+    // End tag: type=0, flags=0, size=8
+    k_bytes = elf_append_u16(k_bytes, 0)
+    k_bytes = elf_append_u16(k_bytes, 0)
+    k_bytes = elf_append_u32(k_bytes, 8)
+
+    // Pad 0xF8..0xFF (8 bytes) so code starts cleanly at 0x100 (vaddr 0x100100)
+    pi = 0
+    while pi < 8:
+        k_bytes.append(0)
+        pi = pi + 1
+
+    i = 0
+    while i < c_len:
+        k_bytes.append(code_bytes[i])
+        i = i + 1
+
+    file.write_bytes(out_path, k_bytes)
+    syscall(90, out_path, 493)
+    return 0
+
+fn craft_kernel_flat_binary(code_bytes: array, out_path: str): int:
+    file.write_bytes(out_path, code_bytes)
+    syscall(90, out_path, 493)
+    return 0

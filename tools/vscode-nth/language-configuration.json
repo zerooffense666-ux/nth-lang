@@ -25,8 +25,8 @@
     ["`", "`"]
   ],
   "indentationRules": {
-    "increaseIndentPattern": "^\\s*(agar|warna_agar|warna|jabtak|har|ke_liye|banao|class|impl|trait|struct|interface|enum|def|fn|async|match|case).*:\\s*$",
-    "decreaseIndentPattern": "^\\s*(warna|warna_agar|else|elif|catch|finally).*:\\s*$"
+    "increaseIndentPattern": "^\\s*(if|elif|else|while|for|class|impl|trait|struct|interface|enum|def|fn|mk|async|match|case|default|try|catch|finally|with|unsafe).*:\\s*$",
+    "decreaseIndentPattern": "^\\s*(else|elif|catch|finally|default).*:\\s*$"
   },
   "folding": {
     "markers": {

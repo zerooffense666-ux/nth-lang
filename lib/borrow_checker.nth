@@ -22,158 +22,158 @@ struct BorrowTracker:
     last_error: str
 
 fn borrow_tracker_new(): BorrowTracker:
-    give BorrowTracker([], 0, "")
+    return BorrowTracker([], 0, "")
 
 fn resource_register(tracker: BorrowTracker, id: int, name: str, line: int): int:
     node = ResourceNode(id, name, 1, 0, line, 0, 0)
     tracker.resources.append(node)
-    give id
+    return id
 
 fn resource_find(tracker: BorrowTracker, name: str): ResourceNode:
     count = len(tracker.resources)
     i = 0
-    jabtak i < count:
+    while i < count:
         r = tracker.resources[i]
-        agar r.name == name:
-            give r
+        if r.name == name:
+            return r
         i = i + 1
-    give ResourceNode(-1, "", 0, 0, 0, 0, 0)
+    return ResourceNode(-1, "", 0, 0, 0, 0, 0)
 
 fn resource_move(tracker: BorrowTracker, src_name: str, dst_name: str, line: int): int:
     r = resource_find(tracker, src_name)
-    agar r.id < 0:
+    if r.id < 0:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Resource not found: " + src_name
-        give -1
+        return -1
 
-    agar r.state == 5:
+    if r.state == 5:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Use-after-free: Cannot move freed resource '" + src_name + "'!"
-        give -1
+        return -1
 
-    agar r.state == 2:
+    if r.state == 2:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Use-after-move: Cannot move already moved value '" + src_name + "'!"
-        give -1
+        return -1
 
-    agar r.state == 4 or r.shared_readers > 0:
+    if r.state == 4 or r.shared_readers > 0:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Cannot move resource '" + src_name + "' while active borrow exists!"
-        give -1
+        return -1
 
     r.state = 2
     r.line_moved = line
     new_id = len(tracker.resources) + 1
     resource_register(tracker, new_id, dst_name, line)
-    give 0
+    return 0
 
 fn resource_borrow_shared(tracker: BorrowTracker, name: str, line: int): int:
     r = resource_find(tracker, name)
-    agar r.id < 0:
+    if r.id < 0:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Resource not found: " + name
-        give -1
+        return -1
 
-    agar r.state == 5:
+    if r.state == 5:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Cannot borrow freed resource '" + name + "' (Use-After-Free prevented)!"
-        give -1
+        return -1
 
-    agar r.state == 2:
+    if r.state == 2:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Cannot borrow moved value '" + name + "'!"
-        give -1
+        return -1
 
-    agar r.state == 4:
+    if r.state == 4:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Cannot borrow '" + name + "' as shared while mutable borrow is active!"
-        give -1
+        return -1
 
     r.state = 3
     r.shared_readers = r.shared_readers + 1
-    give 0
+    return 0
 
 fn resource_borrow_mut(tracker: BorrowTracker, name: str, line: int): int:
     r = resource_find(tracker, name)
-    agar r.id < 0:
+    if r.id < 0:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Resource not found: " + name
-        give -1
+        return -1
 
-    agar r.state == 5:
+    if r.state == 5:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Cannot borrow freed resource '" + name + "' (Use-After-Free prevented)!"
-        give -1
+        return -1
 
-    agar r.state == 2:
+    if r.state == 2:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Cannot borrow moved value '" + name + "'!"
-        give -1
+        return -1
 
-    agar r.state == 4:
+    if r.state == 4:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Cannot borrow '" + name + "' as mutable more than once (Aliasing XOR Mutability violated)!"
-        give -1
+        return -1
 
-    agar r.shared_readers > 0:
+    if r.shared_readers > 0:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Cannot borrow '" + name + "' as mutable while shared borrows exist (Aliasing XOR Mutability violated)!"
-        give -1
+        return -1
 
     r.state = 4
-    give 0
+    return 0
 
 fn resource_release(tracker: BorrowTracker, name: str): int:
     r = resource_find(tracker, name)
-    agar r.id < 0:
-        give -1
+    if r.id < 0:
+        return -1
 
-    agar r.state == 4:
+    if r.state == 4:
         r.state = 1
-        give 0
+        return 0
 
-    agar r.shared_readers > 0:
+    if r.shared_readers > 0:
         r.shared_readers = r.shared_readers - 1
-        agar r.shared_readers == 0:
+        if r.shared_readers == 0:
             r.state = 1
-        give 0
-    give 0
+        return 0
+    return 0
 
 fn resource_free(tracker: BorrowTracker, name: str, line: int): int:
     r = resource_find(tracker, name)
-    agar r.id < 0:
+    if r.id < 0:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Resource not found: " + name
-        give -1
+        return -1
 
-    agar r.state == 5:
+    if r.state == 5:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Double-free prevented! Resource '" + name + "' was already freed!"
-        give -1
+        return -1
 
-    agar r.state == 2:
+    if r.state == 2:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Cannot free moved resource '" + name + "'!"
-        give -1
+        return -1
 
-    agar r.state == 4 or r.shared_readers > 0:
+    if r.state == 4 or r.shared_readers > 0:
         tracker.error_count = tracker.error_count + 1
         tracker.last_error = "[BorrowChecker Error] Cannot free resource '" + name + "' while active borrow exists!"
-        give -1
+        return -1
 
     r.state = 5
     r.line_freed = line
-    give 0
+    return 0
 
 fn tracker_verify_clean(tracker: BorrowTracker): int:
     count = len(tracker.resources)
     i = 0
-    jabtak i < count:
+    while i < count:
         r = tracker.resources[i]
-        agar r.state == 4 or r.shared_readers > 0:
-            give 0
+        if r.state == 4 or r.shared_readers > 0:
+            return 0
         i = i + 1
-    give 1
+    return 1
 
 fn tracker_last_error(tracker: BorrowTracker): str:
-    give tracker.last_error
+    return tracker.last_error

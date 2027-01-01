@@ -1,100 +1,100 @@
 # NTH Comprehensive Audit & Stress Test Suite
 
-dikhao("=== NTH FULL VERIFICATION & AUDIT RUN ===")
+print("=== NTH FULL VERIFICATION & AUDIT RUN ===")
 
 # 1. Arithmetic & Division / Modulo Safety
 a = 100
 b = 8
 c = a / b
 d = a % b
-dikhao("1. Arithmetic: 100 / 8 =", c)
-dikhao("1. Arithmetic: 100 % 8 =", d)
+print("1. Arithmetic: 100 / 8 =", c)
+print("1. Arithmetic: 100 % 8 =", d)
 
 try:
     bad_div = a / 0
-    dikhao("FAIL: Div by zero did not trap!")
+    print("FAIL: Div by zero did not trap!")
 catch err_div:
-    dikhao("1. Div by zero trapped successfully ->", err_div)
+    print("1. Div by zero trapped successfully ->", err_div)
 
 try:
     bad_mod = a % 0
-    dikhao("FAIL: Mod by zero did not trap!")
+    print("FAIL: Mod by zero did not trap!")
 catch err_mod:
-    dikhao("1. Mod by zero trapped successfully ->", err_mod)
+    print("1. Mod by zero trapped successfully ->", err_mod)
 
 # 2. String Manipulation & Bounds Safety
 text = "Antigravity NTH"
-dikhao("2. String len =", len(text))
+print("2. String len =", len(text))
 ch0 = text[0]
-dikhao("2. text[0] code =", ch0)
+print("2. text[0] code =", ch0)
 
 try:
     bad_ch = text[500]
-    dikhao("FAIL: String OOB read did not trap!")
+    print("FAIL: String OOB read did not trap!")
 catch err_s1:
-    dikhao("2. String OOB read trapped successfully ->", err_s1)
+    print("2. String OOB read trapped successfully ->", err_s1)
 
 try:
     text[999] = 'X'
-    dikhao("FAIL: String OOB write did not trap!")
+    print("FAIL: String OOB write did not trap!")
 catch err_s2:
-    dikhao("2. String OOB write trapped successfully ->", err_s2)
+    print("2. String OOB write trapped successfully ->", err_s2)
 
 s_rep = str.replace("banana", "a", "o")
-dikhao("2. str.replace banana ->", s_rep)
+print("2. str.replace banana ->", s_rep)
 
 s_rep_empty = str.replace("banana", "", "x")
-dikhao("2. str.replace empty pattern ->", s_rep_empty)
+print("2. str.replace empty pattern ->", s_rep_empty)
 
 parts = str.split("one,two,three", ",")
-dikhao("2. str.split count =", len(parts))
+print("2. str.split count =", len(parts))
 
 parts_empty = str.split("single", "")
-dikhao("2. str.split empty delim count =", len(parts_empty))
+print("2. str.split empty delim count =", len(parts_empty))
 
 # 3. Array Operations & Bounds Safety
 arr = [10, 20, 30, 40]
-dikhao("3. arr len =", len(arr))
+print("3. arr len =", len(arr))
 arr[1] = 99
-dikhao("3. arr[1] mutated to =", arr[1])
+print("3. arr[1] mutated to =", arr[1])
 arr[2] += 5
-dikhao("3. arr[2] += 5 =", arr[2])
+print("3. arr[2] += 5 =", arr[2])
 
 try:
     bad_arr = arr[100]
-    dikhao("FAIL: Array OOB read did not trap!")
+    print("FAIL: Array OOB read did not trap!")
 catch err_a1:
-    dikhao("3. Array OOB read trapped successfully ->", err_a1)
+    print("3. Array OOB read trapped successfully ->", err_a1)
 
 try:
     arr[200] = 77
-    dikhao("FAIL: Array OOB write did not trap!")
+    print("FAIL: Array OOB write did not trap!")
 catch err_a2:
-    dikhao("3. Array OOB write trapped successfully ->", err_a2)
+    print("3. Array OOB write trapped successfully ->", err_a2)
 
 try:
     arr[300] += 1
-    dikhao("FAIL: Array OOB augmented assignment did not trap!")
+    print("FAIL: Array OOB augmented assignment did not trap!")
 catch err_a3:
-    dikhao("3. Array OOB augmented assignment trapped ->", err_a3)
+    print("3. Array OOB augmented assignment trapped ->", err_a3)
 
 # 4. Dictionary & JSON Engine
 user = {}
 user.name = "NTH"
 user.version = 5
-dikhao("4. Dict user.name =", user.name)
+print("4. Dict user.name =", user.name)
 
 json_str = json.stringify(user)
-dikhao("4. json.stringify(user) =", json_str)
+print("4. json.stringify(user) =", json_str)
 
 null_json = json.stringify(0)
-dikhao("4. json.stringify(0) =", null_json)
+print("4. json.stringify(0) =", null_json)
 
 parsed = json.parse("{\"lang\": \"NTH\", \"fast\": 1}")
-dikhao("4. json.parse count =", len(parsed))
+print("4. json.parse count =", len(parsed))
 
 empty_parsed = json.parse("")
-dikhao("4. json.parse empty count =", len(empty_parsed))
+print("4. json.parse empty count =", len(empty_parsed))
 
 # 5. Structs & Enums
 struct Vector3:
@@ -108,80 +108,80 @@ enum State:
     Terminated
 
 v = Vector3(1, 2, 3)
-dikhao("5. Struct Vector3 x =", v.x)
+print("5. Struct Vector3 x =", v.x)
 v.x = 42
-dikhao("5. Struct Vector3 x mutated =", v.x)
+print("5. Struct Vector3 x mutated =", v.x)
 
-dikhao("5. Enum State.Idle =", State.Idle)
-dikhao("5. Enum State.Active =", State.Active)
-dikhao("5. Enum State.Terminated =", State.Terminated)
+print("5. Enum State.Idle =", State.Idle)
+print("5. Enum State.Active =", State.Active)
+print("5. Enum State.Terminated =", State.Terminated)
 
 try:
     null_v = 0
     bad_f = null_v.x
-    dikhao("FAIL: Null struct access did not trap!")
+    print("FAIL: Null struct access did not trap!")
 catch err_v:
-    dikhao("5. Null struct access trapped successfully ->", err_v)
+    print("5. Null struct access trapped successfully ->", err_v)
 
 # 6. Option & Result Types
 opt1 = Some(12345)
 opt2 = None()
-dikhao("6. Option Some is_some =", opt1.is_some)
-dikhao("6. Option Some val =", opt1.unwrap())
-dikhao("6. Option None is_none =", opt2.is_none)
+print("6. Option Some is_some =", opt1.is_some)
+print("6. Option Some val =", opt1.unwrap())
+print("6. Option None is_none =", opt2.is_none)
 
 try:
     opt2.unwrap()
-    dikhao("FAIL: unwrap on None did not trap!")
+    print("FAIL: unwrap on None did not trap!")
 catch err_opt:
-    dikhao("6. unwrap on None trapped successfully ->", err_opt)
+    print("6. unwrap on None trapped successfully ->", err_opt)
 
 res_ok = Ok(999)
 res_err = Err("disk failure")
-dikhao("6. Result Ok is_ok =", res_ok.is_ok)
-dikhao("6. Result Ok val =", res_ok.unwrap())
-dikhao("6. Result Err is_err =", res_err.is_err)
+print("6. Result Ok is_ok =", res_ok.is_ok)
+print("6. Result Ok val =", res_ok.unwrap())
+print("6. Result Err is_err =", res_err.is_err)
 
 try:
     res_err.unwrap()
-    dikhao("FAIL: unwrap on Err did not trap!")
+    print("FAIL: unwrap on Err did not trap!")
 catch err_res:
-    dikhao("6. unwrap on Err trapped successfully ->", err_res)
+    print("6. unwrap on Err trapped successfully ->", err_res)
 
 # 7. Pattern Matching
 mode = 2
 match mode:
     case 1:
-        dikhao("7. Mode 1 matched")
+        print("7. Mode 1 matched")
     case 2:
-        dikhao("7. Mode 2 matched (Correct!)")
+        print("7. Mode 2 matched (Correct!)")
     default:
-        dikhao("7. Default matched")
+        print("7. Default matched")
 
 # 8. Loops & Recursion
 fn fibonacci(n):
     if n <= 1:
-        give n
-    give fibonacci(n - 1) + fibonacci(n - 2)
+        return n
+    return fibonacci(n - 1) + fibonacci(n - 2)
 
-dikhao("8. Recursive fib(10) =", fibonacci(10))
+print("8. Recursive fib(10) =", fibonacci(10))
 
 total = 0
 i = 1
 while i <= 10:
     total += i
     i += 1
-dikhao("8. While loop sum(1..10) =", total)
+print("8. While loop sum(1..10) =", total)
 
 # 9. Math & Crypto
-dikhao("9. math.sqrt(256) =", math.sqrt(256))
-dikhao("9. math.pow(2, 8) =", math.pow(2, 8))
-dikhao("9. math.abs(-500) =", math.abs(-500))
+print("9. math.sqrt(256) =", math.sqrt(256))
+print("9. math.pow(2, 8) =", math.pow(2, 8))
+print("9. math.abs(-500) =", math.abs(-500))
 
 b64 = crypto.base64("NTH Language")
-dikhao("9. crypto.base64 =", b64)
+print("9. crypto.base64 =", b64)
 
 h = crypto.sha256("test")
-dikhao("9. crypto.sha256 len =", len(h))
+print("9. crypto.sha256 len =", len(h))
 
-dikhao("=== ALL AUDIT TESTS COMPLETED SUCCESSFULLY WITH ZERO ERRORS! ===")
+print("=== ALL AUDIT TESTS COMPLETED SUCCESSFULLY WITH ZERO ERRORS! ===")

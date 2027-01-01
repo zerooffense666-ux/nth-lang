@@ -1,0 +1,113 @@
+// =============================================================================
+// NTH STRESS TEST SUITE: DNSSEC & DoH RESOLVER ENGINE
+// Feature 33 Verification: RFC 4034 Key Tag, EDNS0 DO Bit, DoH & 50,000 Cycles
+// =============================================================================
+
+import "lib/net/dnssec.nth"
+
+fn test_stress_dns_query_and_edns0(): int:
+    print("[Test 1] Testing DNS Wire QNAME Labels & EDNS0 DO-Bit Query Generation...")
+
+    // 1. Craft DNS query for "sovereign.nth" with DNSSEC requested (DO bit)
+    domain = "sovereign.nth"
+    query = dns_craft_query(domain, 1, 0x1234, 1) // Type 1 (A), ID 0x1234, DNSSEC=1
+
+    if len(query) < 30:
+        print("[FAIL] DNS query packet too short: ", len(query))
+        return 0
+
+    // Header check
+    hdr = dns_dissect_header(query)
+    if hdr.is_valid != 1 or hdr.id != 0x1234:
+        print("[FAIL] DNS header ID corrupted")
+        return 0
+
+    if hdr.qd_count != 1 or hdr.ar_count != 1:
+        print("[FAIL] DNS question or EDNS0 AR count incorrect")
+        return 0
+
+    // Check QNAME: first byte must be 9 ("sovereign")
+    if query[12] != 9:
+        print("[FAIL] QNAME label length mismatch, expected 9, got: ", query[12])
+        return 0
+
+    // Test DoH request wrapper
+    doh_req = doh_craft_http_post(query)
+    if len(doh_req) < 50:
+        print("[FAIL] DoH HTTP payload too short")
+        return 0
+
+    print("[PASS] DNS Wire QNAME, EDNS0 OPT RR & DoH HTTP Wrappers Verified")
+    return 1
+
+fn test_stress_dnssec_key_tag(): int:
+    print("[Test 2] Testing RFC 4034 Appendix B DNSKEY Key Tag Calculation Engine...")
+
+    // Test Vector: ZSK (Flags 256 = 0x0100), Protocol 3, Alg 8 (RSASHA256) + 4-byte pubkey
+    // RDATA = [0x01, 0x00, 0x03, 0x08, 0xAA, 0xBB, 0xCC, 0xDD]
+    rdata = [0x01, 0x00, 0x03, 0x08, 0xAA, 0xBB, 0xCC, 0xDD]
+    key_tag = dnssec_calc_key_tag(rdata)
+    print("[INFO] Computed DNSKEY Key Tag: 0x", key_tag)
+
+    if key_tag == 0:
+        print("[FAIL] Key tag should be non-zero")
+        return 0
+
+    // Dissect DNSKEY
+    key_rec = dnssec_dissect_dnskey(rdata)
+    if key_rec.flags != 256 or key_rec.protocol != 3 or key_rec.algorithm != 8:
+        print("[FAIL] DNSKEY fields corrupted")
+        return 0
+
+    if key_rec.key_tag != key_tag or len(key_rec.pubkey) != 4:
+        print("[FAIL] DNSKEY key tag or public key corrupted")
+        return 0
+
+    // Test Response Header with AD (Authentic Data) bit set: flags = 0x8120 (Response + RD + AD)
+    resp_raw = [0x12, 0x34, 0x81, 0x20, 0, 1, 0, 1, 0, 0, 0, 0]
+    r_hdr = dns_dissect_header(resp_raw)
+    if r_hdr.is_valid != 1 or r_hdr.is_ad != 1:
+        print("[FAIL] Expected DNSSEC Authentic Data (AD) flag verified")
+        return 0
+
+    print("[PASS] RFC 4034 Key Tag Checksum & AD Validation Verified")
+    return 1
+
+fn test_stress_50000_dnssec_cycles(): int:
+    print("[Test 3] Stress Testing 50,000 DNSSEC & Wire Resolving Cycles...")
+    i = 0
+    while i < 50000:
+        // Synthetic DNSKEY RDATA
+        rdata = [
+            1, 0, 3, 13,
+            i & 255, (i >> 8) & 255, (i >> 16) & 255, (i >> 24) & 255
+        ]
+        tag = dnssec_calc_key_tag(rdata)
+        k = dnssec_dissect_dnskey(rdata)
+
+        if k.key_tag != tag:
+            print("[FAIL] DNSSEC tag drift at iteration ", i)
+            return 0
+
+        i = i + 1
+
+    print("[PASS] 50,000 / 50,000 DNSSEC Key Tag Checksums Processed with Zero Drift")
+    return 1
+
+fn main():
+    print("==================================================================")
+    print("  FEATURE 33: SOVEREIGN DNSSEC & DoH RESOLVER PROTOCOL TEST       ")
+    print("==================================================================")
+
+    ok1 = test_stress_dns_query_and_edns0()
+    ok2 = test_stress_dnssec_key_tag()
+    ok3 = test_stress_50000_dnssec_cycles()
+
+    if ok1 == 1 and ok2 == 1 and ok3 == 1:
+        print("==================================================================")
+        print("  [FEATURE 33 SUCCESS] DNSSEC & DoH RESOLVER 100% ROCK SOLID!     ")
+        print("==================================================================")
+    else:
+        print("[FATAL] Feature 33 validation failed.")
+
+main()

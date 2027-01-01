@@ -12,152 +12,298 @@ struct ImportEngine:
     base_dir: str
 
 fn str_equals(s1: str, s2: str): int:
-    agar len(s1) != len(s2):
-        give 0
-    k = 0
-    jabtak k < len(s1):
-        agar s1[k] != s2[k]:
-            give 0
-        k = k + 1
-    give 1
+    if s1 == s2:
+        return 1
+    return 0
 
 fn path_get_dirname(path: str): str:
     i = len(path) - 1
-    jabtak i >= 0:
-        agar path[i] == 47: // '/' is ASCII 47
-            agar i == 0:
-                give "/"
-            give path[0:i]
+    while i >= 0:
+        if path[i] == 47: // '/' is ASCII 47
+            if i == 0:
+                return "/"
+            return path[0:i]
         i = i - 1
-    give "."
+    return "."
 
 fn path_join(dir: str, fname: str): str:
-    agar dir == "" or dir == ".":
-        give fname
-    agar len(fname) > 0 and fname[0] == 47:
-        give fname
-    agar dir[len(dir) - 1] == 47:
-        give dir + fname
-    give dir + "/" + fname
+    if dir == "" or dir == ".":
+        return fname
+    if len(fname) > 0 and fname[0] == 47:
+        return fname
+    if dir[len(dir) - 1] == 47:
+        return dir + fname
+    return dir + "/" + fname
 
 fn import_engine_new(base_directory: str): ImportEngine:
-    give ImportEngine([], [], base_directory)
+    return ImportEngine([], [], base_directory)
 
 fn import_engine_is_imported(engine: ImportEngine, path: str): int:
     count = len(engine.imported_paths)
     i = 0
-    jabtak i < count:
-        agar str_equals(engine.imported_paths[i], path) == 1:
-            give 1
+    while i < count:
+        if str_equals(engine.imported_paths[i], path) == 1:
+            return 1
         i = i + 1
-    give 0
+    return 0
 
 fn import_engine_is_builtin(mod_name: str): int:
-    agar mod_name == "math" or mod_name == "crypto" or mod_name == "json":
-        give 1
-    agar mod_name == "file" or mod_name == "net" or mod_name == "gui":
-        give 1
-    agar mod_name == "os" or mod_name == "time" or mod_name == "raw":
-        give 1
-    agar mod_name == "arena" or mod_name == "gc" or mod_name == "hardware":
-        give 1
-    agar mod_name == "ffi" or mod_name == "simd" or mod_name == "mmap":
-        give 1
-    agar mod_name == "regex" or mod_name == "http" or mod_name == "canvas":
-        give 1
-    agar mod_name == "str" or mod_name == "dir" or mod_name == "mutex":
-        give 1
-    agar mod_name == "window" or mod_name == "weak":
-        give 1
-    give 0
+    if tok_str_eq(mod_name, "math") == 1 or tok_str_eq(mod_name, "crypto") == 1 or tok_str_eq(mod_name, "json") == 1:
+        return 1
+    if tok_str_eq(mod_name, "file") == 1 or tok_str_eq(mod_name, "net") == 1 or tok_str_eq(mod_name, "gui") == 1:
+        return 1
+    if tok_str_eq(mod_name, "os") == 1 or tok_str_eq(mod_name, "time") == 1 or tok_str_eq(mod_name, "raw") == 1:
+        return 1
+    if tok_str_eq(mod_name, "arena") == 1 or tok_str_eq(mod_name, "gc") == 1 or tok_str_eq(mod_name, "hardware") == 1 or tok_str_eq(mod_name, "vga") == 1:
+        return 1
+    if tok_str_eq(mod_name, "ffi") == 1 or tok_str_eq(mod_name, "simd") == 1 or tok_str_eq(mod_name, "mmap") == 1:
+        return 1
+    if tok_str_eq(mod_name, "regex") == 1 or tok_str_eq(mod_name, "http") == 1 or tok_str_eq(mod_name, "canvas") == 1:
+        return 1
+    if tok_str_eq(mod_name, "str") == 1 or tok_str_eq(mod_name, "dir") == 1 or tok_str_eq(mod_name, "mutex") == 1:
+        return 1
+    if tok_str_eq(mod_name, "window") == 1 or tok_str_eq(mod_name, "weak") == 1:
+        return 1
+    return 0
 
 fn import_engine_resolve(engine: ImportEngine, mod_path: str, cur_dir: str): str:
-    agar import_engine_is_builtin(mod_path) == 1:
-        give mod_path
+    if import_engine_is_builtin(mod_path) == 1:
+        return mod_path
 
     // 1. Direct path check
-    agar file.exists(mod_path) == 1:
-        give mod_path
+    if file.exists(mod_path) == 1:
+        return mod_path
 
     // 2. Relative to cur_dir
-    agar cur_dir != "":
+    if cur_dir != "":
         rel_path = path_join(cur_dir, mod_path)
-        agar file.exists(rel_path) == 1:
-            give rel_path
+        if file.exists(rel_path) == 1:
+            return rel_path
 
     // 3. With .nth extension
-    agar file.exists(mod_path + ".nth") == 1:
-        give mod_path + ".nth"
+    if file.exists(mod_path + ".nth") == 1:
+        return mod_path + ".nth"
 
-    agar cur_dir != "":
+    if cur_dir != "":
         rel_nth = path_join(cur_dir, mod_path + ".nth")
-        agar file.exists(rel_nth) == 1:
-            give rel_nth
+        if file.exists(rel_nth) == 1:
+            return rel_nth
 
     // 4. Packages search
     pkg_path = "packages/" + mod_path + "/lib.nth"
-    agar file.exists(pkg_path) == 1:
-        give pkg_path
+    if file.exists(pkg_path) == 1:
+        return pkg_path
 
     // 5. Base dir search
-    agar engine.base_dir != "" and engine.base_dir != ".":
+    if engine.base_dir != "" and engine.base_dir != ".":
         base_cand = path_join(engine.base_dir, mod_path)
-        agar file.exists(base_cand) == 1:
-            give base_cand
+        if file.exists(base_cand) == 1:
+            return base_cand
         base_cand_nth = path_join(engine.base_dir, mod_path + ".nth")
-        agar file.exists(base_cand_nth) == 1:
-            give base_cand_nth
+        if file.exists(base_cand_nth) == 1:
+            return base_cand_nth
 
-    give mod_path
+    return mod_path
+
+global g_import_errors = 0
+
+fn import_reset_errors():
+    global g_import_errors
+    g_import_errors = 0
+
+fn import_get_errors(): int:
+    global g_import_errors
+    return g_import_errors
 
 fn import_engine_expand_tokens(engine: ImportEngine, toks: array, file_dir: str, out_tokens: array): array:
-    global TOK_EOF, TOK_IMPORT, TOK_STRING, TOK_IDENT, TOK_NEWLINE
+    global TOK_EOF, TOK_IMPORT, TOK_STRING, TOK_IDENT, TOK_NEWLINE, g_import_errors
     count = len(toks)
     i = 0
-    jabtak i < count:
+    while i < count:
         t = toks[i]
-        agar t.type == TOK_IMPORT:
+        t_type = tok_get_type(t)
+        if t_type == TOK_IMPORT:
             i = i + 1
-            agar i < count and toks[i].type == TOK_NEWLINE:
-                i = i + 1
-            agar i < count:
+            if i < count:
+                nt_nl = toks[i]
+                if tok_get_type(nt_nl) == TOK_NEWLINE:
+                    i = i + 1
+            if i < count:
                 next_t = toks[i]
-                agar next_t.type == TOK_IDENT and (next_t.text == "c" or next_t.text == "C"):
+                nt_type = tok_get_type(next_t)
+                nt_text = tok_get_text(next_t)
+                if nt_type == TOK_IDENT and (tok_str_eq(nt_text, "c") == 1 or tok_str_eq(nt_text, "C") == 1):
                     i = i + 1
-                    agar i < count and (toks[i].type == TOK_STRING or toks[i].type == TOK_IDENT):
-                        engine.c_headers.append(toks[i].text)
-                        i = i + 1
-                    agar i < count and toks[i].type == TOK_NEWLINE:
-                        i = i + 1
-                    chhodo
-                agar next_t.type == TOK_STRING or next_t.type == TOK_IDENT:
-                    mod_path = next_t.text
+                    if i < count:
+                        ht_t = toks[i]
+                        ht = tok_get_type(ht_t)
+                        if ht == TOK_STRING or ht == TOK_IDENT:
+                            engine.c_headers.append(tok_get_text(ht_t))
+                            i = i + 1
+                    if i < count:
+                        nl2 = toks[i]
+                        if tok_get_type(nl2) == TOK_NEWLINE:
+                            i = i + 1
+                elif nt_type == TOK_STRING or nt_type == TOK_IDENT:
                     i = i + 1
-                    agar i < count and toks[i].type == TOK_NEWLINE:
-                        i = i + 1
-                    agar import_engine_is_builtin(mod_path) == 1:
-                        chhodo
-                    resolved = import_engine_resolve(engine, mod_path, file_dir)
-                    agar file.exists(resolved) == 1:
-                        out_tokens = import_engine_load_file(engine, resolved, out_tokens)
-                    warna:
-                        dikhao("[NTH Import Warning] Cannot resolve import '", mod_path, "' in '", file_dir, "'")
-                    chhodo
-        agar t.type != TOK_EOF:
-            out_tokens.append(t)
+                    if i < count:
+                        nl3 = toks[i]
+                        if tok_get_type(nl3) == TOK_NEWLINE:
+                            i = i + 1
+                    if import_engine_is_builtin(nt_text) == 0:
+                        resolved = import_engine_resolve(engine, nt_text, file_dir)
+                        if file.exists(resolved) == 0 and file.exists(nt_text) == 1:
+                            resolved = nt_text
+                        if file.exists(resolved) == 0:
+                            exe_d0 = import_engine_get_exe_dir()
+                            cand0 = exe_d0 + "/" + nt_text
+                            if file.exists(cand0) == 1:
+                                resolved = cand0
+                        if file.exists(resolved) == 1:
+                            out_tokens = import_engine_load_file(engine, resolved, out_tokens)
+                        else:
+                            g_import_errors = g_import_errors + 1
+                            print("[NTH Import Error] Module not found: '", nt_text, "' in '", file_dir, "'")
+                    else:
+                        rt_path = import_engine_builtin_rt_path(nt_text)
+                        if rt_path != "" and file.exists(rt_path) == 1:
+                            out_tokens = import_engine_load_file(engine, rt_path, out_tokens)
+        else:
+            if t_type != TOK_EOF:
+                out_tokens.append(t)
+            i = i + 1
+    return out_tokens
+
+global g_import_exe_dir_cache = ""
+
+fn import_engine_set_exe_dir(d: str):
+    global g_import_exe_dir_cache
+    g_import_exe_dir_cache = d
+
+fn import_engine_get_exe_dir(): str:
+    global g_import_exe_dir_cache
+    if g_import_exe_dir_cache != "":
+        return g_import_exe_dir_cache
+    buf = raw.alloc(512)
+    n = syscall(89, "/proc/self/exe", buf, 511)
+    if n <= 0:
+        raw.free(buf)
+        return "."
+    last_sl = -1
+    i = 0
+    while i < n:
+        if (peek(buf + i) & 255) == 47:
+            last_sl = i
         i = i + 1
-    give out_tokens
+    if last_sl <= 0:
+        raw.free(buf)
+        return "."
+    res = ""
+    j = 0
+    while j < last_sl:
+        res = res + chr(peek(buf + j) & 255)
+        j = j + 1
+    raw.free(buf)
+    g_import_exe_dir_cache = res
+    return res
+
+fn import_engine_builtin_rt_path(mod_name: str): str:
+    fname = ""
+    if tok_str_eq(mod_name, "math") == 1:
+        fname = "src_nth/runtime/rt_math.nth"
+    elif tok_str_eq(mod_name, "time") == 1:
+        fname = "src_nth/runtime/rt_time.nth"
+    elif tok_str_eq(mod_name, "crypto") == 1:
+        fname = "src_nth/runtime/rt_crypto.nth"
+    elif tok_str_eq(mod_name, "regex") == 1:
+        fname = "src_nth/runtime/rt_regex.nth"
+    elif tok_str_eq(mod_name, "net") == 1:
+        fname = "src_nth/runtime/rt_net.nth"
+    elif tok_str_eq(mod_name, "weak") == 1:
+        fname = "src_nth/runtime/rt_weak.nth"
+    if fname == "":
+        return ""
+    if file.exists(fname) == 1:
+        return fname
+    exe_dir = import_engine_get_exe_dir()
+    cand = exe_dir + "/" + fname
+    if file.exists(cand) == 1:
+        return cand
+    return ""
+
+fn import_engine_inject_implicit_runtimes(engine: ImportEngine, tokens: array): array:
+    global TOK_IDENT, TOK_DOT
+    need_net = 0
+    need_weak = 0
+    need_time = 0
+    need_math = 0
+    need_crypto = 0
+    need_regex = 0
+    n = len(tokens)
+    i = 0
+    while i + 2 < n:
+        t0 = tokens[i]
+        if tok_get_type(t0) == TOK_IDENT and tok_get_type(tokens[i + 1]) == TOK_DOT:
+            txt = tok_get_text(t0)
+            if tok_str_eq(txt, "net") == 1:
+                need_net = 1
+            elif tok_str_eq(txt, "weak") == 1:
+                need_weak = 1
+            elif tok_str_eq(txt, "time") == 1:
+                need_time = 1
+            elif tok_str_eq(txt, "math") == 1:
+                need_math = 1
+            elif tok_str_eq(txt, "crypto") == 1:
+                need_crypto = 1
+            elif tok_str_eq(txt, "regex") == 1:
+                need_regex = 1
+        i = i + 1
+    rt_toks = []
+    if need_net == 1:
+        rp = import_engine_builtin_rt_path("net")
+        if rp != "":
+            rt_toks = import_engine_load_file(engine, rp, rt_toks)
+    if need_weak == 1:
+        rp = import_engine_builtin_rt_path("weak")
+        if rp != "":
+            rt_toks = import_engine_load_file(engine, rp, rt_toks)
+    if need_time == 1:
+        rp = import_engine_builtin_rt_path("time")
+        if rp != "":
+            rt_toks = import_engine_load_file(engine, rp, rt_toks)
+    if need_math == 1:
+        rp = import_engine_builtin_rt_path("math")
+        if rp != "":
+            rt_toks = import_engine_load_file(engine, rp, rt_toks)
+    if need_crypto == 1:
+        rp = import_engine_builtin_rt_path("crypto")
+        if rp != "":
+            rt_toks = import_engine_load_file(engine, rp, rt_toks)
+    if need_regex == 1:
+        rp = import_engine_builtin_rt_path("regex")
+        if rp != "":
+            rt_toks = import_engine_load_file(engine, rp, rt_toks)
+    if len(rt_toks) == 0:
+        return tokens
+    k = 0
+    while k < n:
+        rt_toks.append(tokens[k])
+        k = k + 1
+    return rt_toks
 
 fn import_engine_load_file(engine: ImportEngine, filepath: str, out_tokens: array): array:
-    agar import_engine_is_imported(engine, filepath) == 1:
-        give out_tokens
+    global g_import_errors
+    if import_engine_is_imported(engine, filepath) == 1:
+        return out_tokens
 
     engine.imported_paths.append(filepath)
 
-    agar file.exists(filepath) == 0:
-        give out_tokens
+    if file.exists(filepath) == 0:
+        g_import_errors = g_import_errors + 1
+        print("[NTH Import Error] File not found: '", filepath, "'")
+        return out_tokens
 
     src_text = file.read(filepath)
     file_dir = path_get_dirname(filepath)
     raw_toks = tokenize_source(src_text, filepath)
-    give import_engine_expand_tokens(engine, raw_toks, file_dir, out_tokens)
+    return import_engine_expand_tokens(engine, raw_toks, file_dir, out_tokens)

@@ -1,0 +1,3 @@
+src_text = file.read("tests/modular/simple.nth")
+print("read len: ", len(src_text))
+print("src_text: ", src_text)

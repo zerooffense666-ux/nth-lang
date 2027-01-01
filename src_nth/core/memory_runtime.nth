@@ -7,12 +7,22 @@
 global NTH_GC_MAGIC = 0x4E54484743363421
 global NTH_ARC_MAGIC = 0x4E54484152433634
 
+// Physical memory primitives
+fn phys_alloc(size: int): int:
+    // sys_mmap (9): addr=0, length=size, prot=PROT_READ|PROT_WRITE (3), flags=MAP_PRIVATE|MAP_ANONYMOUS (2|32=34), fd=-1, offset=0
+    return syscall(9, 0, size, 3, 34, -1, 0)
+
+fn phys_free(ptr: int, size: int):
+    // sys_munmap (11): addr=ptr, length=size
+    syscall(11, ptr, size)
+
 struct GCBlock:
     magic: int
     user_ptr: int
     user_sz: int
     alloc_sz: int
     marked: int
+    is_sovereign: int
 
 struct ARCBlock:
     magic: int
@@ -21,6 +31,7 @@ struct ARCBlock:
     weak_rc: int
     user_sz: int
     alloc_sz: int
+    is_sovereign: int
 
 struct Message:
     sender_id: int
@@ -40,26 +51,29 @@ struct MemoryRuntime:
     gc_bytes: int
     gc_threshold: int
     gc_count: int
+    sovereign_mode: int
 
 fn memory_runtime_new(): MemoryRuntime:
-    give MemoryRuntime([], [], [], 0, 1048576, 0)
+    return MemoryRuntime([], [], [], 0, 1048576, 0, 0)
 
 // Global runtime instance
 global g_mem_rt = memory_runtime_new()
 
 fn gc_alloc(size: int): int:
     global g_mem_rt, NTH_GC_MAGIC
-    agar g_mem_rt.gc_bytes >= g_mem_rt.gc_threshold:
+    if g_mem_rt.gc_bytes >= g_mem_rt.gc_threshold:
         gc_collect()
 
-    base_ptr = raw.alloc(size + 40)
+    // Always use phys_alloc
+    base_ptr = phys_alloc(size + 40)
+    is_sov = 1
     user_ptr = base_ptr + 40 // +0x28 offset guarantees classifier tag safety
 
-    blk = GCBlock(NTH_GC_MAGIC, user_ptr, size, size + 40, 0)
+    blk = GCBlock(NTH_GC_MAGIC, user_ptr, size, size + 40, 0, is_sov)
     g_mem_rt.gc_blocks.append(blk)
     g_mem_rt.gc_bytes = g_mem_rt.gc_bytes + size
     g_mem_rt.gc_count = g_mem_rt.gc_count + 1
-    give user_ptr
+    return user_ptr
 
 fn gc_collect(): int:
     global g_mem_rt
@@ -67,28 +81,31 @@ fn gc_collect(): int:
     surviving_blocks = []
     count = len(g_mem_rt.gc_blocks)
     i = 0
-    jabtak i < count:
+    while i < count:
         blk = g_mem_rt.gc_blocks[i]
-        agar blk.marked == 1:
+        if blk.marked == 1:
             blk.marked = 0
             surviving_blocks.append(blk)
-        warna:
-            raw.free(blk.user_ptr - 40)
+        else:
+            if blk.is_sovereign == 1:
+                phys_free(blk.user_ptr - 40, blk.alloc_sz)
+            else:
+                raw.free(blk.user_ptr - 40)
             freed_bytes = freed_bytes + blk.user_sz
             g_mem_rt.gc_bytes = g_mem_rt.gc_bytes - blk.user_sz
             g_mem_rt.gc_count = g_mem_rt.gc_count - 1
         i = i + 1
 
     g_mem_rt.gc_blocks = surviving_blocks
-    give freed_bytes
+    return freed_bytes
 
 fn gc_count(): int:
     global g_mem_rt
-    give g_mem_rt.gc_count
+    return g_mem_rt.gc_count
 
 fn gc_bytes(): int:
     global g_mem_rt
-    give g_mem_rt.gc_bytes
+    return g_mem_rt.gc_bytes
 
 fn gc_threshold(thresh: int):
     global g_mem_rt
@@ -96,40 +113,45 @@ fn gc_threshold(thresh: int):
 
 fn arc_alloc(size: int): int:
     global g_mem_rt, NTH_ARC_MAGIC
-    base_ptr = raw.alloc(size + 40)
+    // Always use phys_alloc
+    base_ptr = phys_alloc(size + 40)
+    is_sov = 1
     user_ptr = base_ptr + 40
 
-    blk = ARCBlock(NTH_ARC_MAGIC, user_ptr, 1, 0, size, size + 40)
+    blk = ARCBlock(NTH_ARC_MAGIC, user_ptr, 1, 0, size, size + 40, is_sov)
     g_mem_rt.arc_blocks.append(blk)
-    give user_ptr
+    return user_ptr
 
 fn arc_retain(ptr: int):
     global g_mem_rt
     count = len(g_mem_rt.arc_blocks)
     i = 0
-    jabtak i < count:
+    while i < count:
         blk = g_mem_rt.arc_blocks[i]
-        agar blk.user_ptr == ptr:
+        if blk.user_ptr == ptr:
             blk.strong_rc = blk.strong_rc + 1
-            ruk
+            break
         i = i + 1
 
 fn arc_release(ptr: int): int:
     global g_mem_rt
     count = len(g_mem_rt.arc_blocks)
     i = 0
-    jabtak i < count:
+    while i < count:
         blk = g_mem_rt.arc_blocks[i]
-        agar blk.user_ptr == ptr:
+        if blk.user_ptr == ptr:
             blk.strong_rc = blk.strong_rc - 1
-            agar blk.strong_rc == 0 and blk.weak_rc == 0:
-                raw.free(ptr - 40)
-                give 0 // Deallocated
+            if blk.strong_rc == 0 and blk.weak_rc == 0:
+                if blk.is_sovereign == 1:
+                    phys_free(ptr - 40, blk.alloc_sz)
+                else:
+                    raw.free(ptr - 40)
+                return 0 // Deallocated
             elif blk.strong_rc == 0:
-                give 0 // Strong ref freed, weak tombstone persists
-            give blk.strong_rc
+                return 0 // Strong ref freed, weak tombstone persists
+            return blk.strong_rc
         i = i + 1
-    give -1
+    return -1
 
 struct WeakBox:
     target_ptr: int
@@ -139,18 +161,18 @@ fn weak_ref(target: int, current_scope: int): WeakBox:
     global g_mem_rt
     count = len(g_mem_rt.arc_blocks)
     i = 0
-    jabtak i < count:
+    while i < count:
         blk = g_mem_rt.arc_blocks[i]
-        agar blk.user_ptr == target:
+        if blk.user_ptr == target:
             blk.weak_rc = blk.weak_rc + 1
-            ruk
+            break
         i = i + 1
-    give WeakBox(target, current_scope)
+    return WeakBox(target, current_scope)
 
 fn weak_deref(box: WeakBox, current_scope: int): int:
-    agar box.scope_level < current_scope:
-        give 0 // Expired scope
-    give box.target_ptr
+    if box.scope_level < current_scope:
+        return 0 // Expired scope
+    return box.target_ptr
 
 fn arc_break_cycles(): int:
     global g_mem_rt
@@ -158,19 +180,19 @@ fn arc_break_cycles(): int:
     broken = 0
     count = len(g_mem_rt.arc_blocks)
     i = 0
-    jabtak i < count:
+    while i < count:
         blk = g_mem_rt.arc_blocks[i]
-        agar blk.strong_rc > 0 and blk.weak_rc > 0:
+        if blk.strong_rc > 0 and blk.weak_rc > 0:
             // Break unreachable cycle by severing weak back-edge and payload pointers
             blk.weak_rc = 0
-            agar blk.user_sz > 0:
+            if blk.user_sz > 0:
                 poke(blk.user_ptr, 0)
             broken = broken + 1
         i = i + 1
-    give broken
+    return broken
 
 fn actor_new(id: int): Actor:
-    give Actor(id, MessageQueue([]))
+    return Actor(id, MessageQueue([]))
 
 fn actor_spawn(id: int):
     global g_mem_rt
@@ -181,30 +203,30 @@ fn send_message(receiver_id: int, sender_id: int, payload: int):
     global g_mem_rt
     count = len(g_mem_rt.actors)
     i = 0
-    jabtak i < count:
+    while i < count:
         actor = g_mem_rt.actors[i]
-        agar actor.id == receiver_id:
+        if actor.id == receiver_id:
             msg = Message(sender_id, payload)
             actor.queue.messages.append(msg)
-            ruk
+            break
         i = i + 1
 
 fn receive_message(actor_id: int): Message:
     global g_mem_rt
     count = len(g_mem_rt.actors)
     i = 0
-    jabtak i < count:
+    while i < count:
         actor = g_mem_rt.actors[i]
-        agar actor.id == actor_id:
-            agar len(actor.queue.messages) > 0:
+        if actor.id == actor_id:
+            if len(actor.queue.messages) > 0:
                 msg = actor.queue.messages[0]
                 new_messages = []
                 j = 1
-                jabtak j < len(actor.queue.messages):
+                while j < len(actor.queue.messages):
                     new_messages.append(actor.queue.messages[j])
                     j = j + 1
                 actor.queue.messages = new_messages
-                give msg
-            ruk
+                return msg
+            break
         i = i + 1
-    give Message(0, 0)
+    return Message(0, 0)

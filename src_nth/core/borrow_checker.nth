@@ -1,7 +1,9 @@
 // =============================================================================
-// NTH SOVEREIGN MODULAR COMPILER: BORROW CHECKER (src_nth/core/borrow_checker.nth)
-// Compile-Time Affine Ownership, Aliasing XOR Mutability & Lifetime Validator
+// NTH SOVEREIGN MODULAR COMPILER: SCOPE-AWARE BORROW CHECKER (Milestone C)
+// Compile-Time Affine Ownership, Aliasing XOR Mutability, Dangling Refs,
+// Branch/Loop Flow Merge, Unsafe Boundary & Concurrency Send Verification
 // =============================================================================
+import "src_nth/core/token.nth"
 import "src_nth/core/scope_tree.nth"
 
 // Resource Lifecycle States
@@ -12,27 +14,61 @@ global BC_RES_BORROWED_SHARED = 3
 global BC_RES_BORROWED_MUT = 4
 global BC_RES_FREED = 5
 
+// Scope Frame Kinds
+global BC_SCOPE_GLOBAL = 0
+global BC_SCOPE_FN = 1
+global BC_SCOPE_IF = 2
+global BC_SCOPE_ELSE = 3
+global BC_SCOPE_LOOP = 4
+global BC_SCOPE_UNSAFE = 5
+global BC_SCOPE_BLOCK = 6
+
+global g_bc_strict_unsafe = 0
+
+fn bc_set_strict_unsafe(val: int):
+    global g_bc_strict_unsafe
+    g_bc_strict_unsafe = val
+
 struct BCResource:
-    name: str
+    res_name: str
     state: int
     shared_readers: int
     line_declared: int
     line_freed: int
     line_moved: int
     declared_lifetime: int
+    tok_freed: int
+    tok_moved: int
 
 fn bc_resource_new(name: str, line: int, lifetime: int): BCResource:
-    global BC_RES_OWNED
-    give BCResource(name, BC_RES_OWNED, 0, line, 0, 0, lifetime)
+    return BCResource(name, 1, 0, line, 0, 0, lifetime, 999999999, 999999999)
 
 struct BCBorrowRef:
     ref_name: str
     target_name: str
     is_mut: int
     line_borrowed: int
+    borrow_scope: int
+    is_temp_arg: int
 
 fn bc_borrow_ref_new(ref_name: str, target_name: str, is_mut: int, line: int): BCBorrowRef:
-    give BCBorrowRef(ref_name, target_name, is_mut, line)
+    return BCBorrowRef(ref_name, target_name, is_mut, line, 0, 0)
+
+fn bc_str_eq(s1: str, s2: str): int:
+    if s1 == s2:
+        return 1
+    if s1 == 0 or s2 == 0:
+        return 0
+    l1 = len(s1)
+    l2 = len(s2)
+    if l1 != l2:
+        return 0
+    i = 0
+    while i < l1:
+        if s1[i] != s2[i]:
+            return 0
+        i = i + 1
+    return 1
 
 struct BorrowChecker:
     resources: array
@@ -42,182 +78,1140 @@ struct BorrowChecker:
     scopes: ScopeTree
 
 fn bc_init(): BorrowChecker:
-    give BorrowChecker([], [], [], "", scope_tree_new())
+    return BorrowChecker([], [], [], "", scope_tree_new())
 
 fn bc_register_resource(bc: BorrowChecker, name: str, line: int): int:
-    res = bc_resource_new(name, line)
+    res = bc_resource_new(name, line, 0)
     bc.resources.append(res)
-    give len(bc.resources)
+    return len(bc.resources)
+
+fn bc_register_resource_scoped(bc: BorrowChecker, name: str, line: int, scope_id: int): int:
+    res = bc_resource_new(name, line, scope_id)
+    bc.resources.append(res)
+    return len(bc.resources)
 
 fn bc_find_resource(bc: BorrowChecker, name: str): BCResource:
-    global BC_RES_UNTRACKED
     count = len(bc.resources)
     i = 0
-    jabtak i < count:
+    while i < count:
         r = bc.resources[i]
-        agar r.name == name:
-            give r
+        if bc_str_eq(r.res_name, name) == 1:
+            return r
         i = i + 1
-    give BCResource("", BC_RES_UNTRACKED, 0, 0, 0, 0)
+    return BCResource("", 0, 0, 0, 0, 0, 0, 999999999, 999999999)
 
 fn bc_move_resource(bc: BorrowChecker, src_name: str, dst_name: str, line: int): int:
-    global BC_RES_UNTRACKED, BC_RES_FREED, BC_RES_MOVED, BC_RES_BORROWED_MUT
     r = bc_find_resource(bc, src_name)
-    agar r.state == BC_RES_UNTRACKED:
+    if r.state == 0:
         bc.last_error = "[BorrowChecker Error] Resource not found: " + src_name
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    agar r.state == BC_RES_FREED:
+    if r.state == 5:
         bc.last_error = "[BorrowChecker Error] Use-after-free: Cannot move freed resource '" + src_name + "'!"
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    agar r.state == BC_RES_MOVED:
+    if r.state == 2:
         bc.last_error = "[BorrowChecker Error] Use-after-move: Cannot move already moved value '" + src_name + "'!"
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    agar r.state == BC_RES_BORROWED_MUT or r.shared_readers > 0:
+    if r.state == 4 or r.shared_readers > 0:
         bc.last_error = "[BorrowChecker Error] Cannot move resource '" + src_name + "' while active borrow exists!"
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    r.state = BC_RES_MOVED
+    r.state = 2
     r.line_moved = line
     bc_register_resource(bc, dst_name, line)
-    give 0
+    return 0
 
-fn bc_borrow_shared(bc: BorrowChecker, name: str, ref_name: str, borrow_lifetime: int, line: int): int:
-    global BC_RES_UNTRACKED, BC_RES_FREED, BC_RES_MOVED, BC_RES_BORROWED_MUT, BC_RES_BORROWED_SHARED
+fn bc_borrow_shared_scoped(bc: BorrowChecker, name: str, ref_name: str, borrow_lifetime: int, line: int): int:
     r = bc_find_resource(bc, name)
-    agar r.state == BC_RES_UNTRACKED:
+    if r.state == 0:
         bc.last_error = "[BorrowChecker Error] Resource not found: " + name
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    agar !scope_tree_is_child_of(bc.scopes, borrow_lifetime, r.declared_lifetime):
-        bc.last_error = "[BorrowChecker Error] Lifetime mismatch: Borrow cannot outlive resource '" + name + "'!"
-        bc.errors.append(bc.last_error)
-        give -1
+    if borrow_lifetime > 0 and r.declared_lifetime > 0:
+        if scope_tree_is_child_of(bc.scopes, borrow_lifetime, r.declared_lifetime) == 0:
+            bc.last_error = "[BorrowChecker Error] Lifetime mismatch: Borrow cannot outlive resource '" + name + "'!"
+            bc.errors.append(bc.last_error)
+            return -1
 
-    agar r.state == BC_RES_FREED:
+    if r.state == 5:
         bc.last_error = "[BorrowChecker Error] Cannot borrow freed resource '" + name + "' (Use-After-Free prevented)!"
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    agar r.state == BC_RES_MOVED:
+    if r.state == 2:
         bc.last_error = "[BorrowChecker Error] Cannot borrow moved value '" + name + "'!"
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    agar r.state == BC_RES_BORROWED_MUT:
+    if r.state == 4:
         bc.last_error = "[BorrowChecker Error] Cannot borrow '" + name + "' as shared while mutable borrow is active!"
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    r.state = BC_RES_BORROWED_SHARED
+    r.state = 3
     r.shared_readers = r.shared_readers + 1
     ref_entry = bc_borrow_ref_new(ref_name, name, 0, line)
     bc.refs.append(ref_entry)
-    give 0
+    return 0
 
-fn bc_borrow_mut(bc: BorrowChecker, name: str, ref_name: str, borrow_lifetime: int, line: int): int:
-    global BC_RES_UNTRACKED, BC_RES_FREED, BC_RES_MOVED, BC_RES_BORROWED_MUT
+fn bc_borrow_shared(bc: BorrowChecker, name: str, ref_name: str, line: int): int:
+    return bc_borrow_shared_scoped(bc, name, ref_name, 0, line)
+
+fn bc_borrow_mut_scoped(bc: BorrowChecker, name: str, ref_name: str, borrow_lifetime: int, line: int): int:
     r = bc_find_resource(bc, name)
-    agar r.state == BC_RES_UNTRACKED:
+    if r.state == 0:
         bc.last_error = "[BorrowChecker Error] Resource not found: " + name
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    agar !scope_tree_is_child_of(bc.scopes, borrow_lifetime, r.declared_lifetime):
-        bc.last_error = "[BorrowChecker Error] Lifetime mismatch: Borrow cannot outlive resource '" + name + "'!"
-        bc.errors.append(bc.last_error)
-        give -1
+    if borrow_lifetime > 0 and r.declared_lifetime > 0:
+        if scope_tree_is_child_of(bc.scopes, borrow_lifetime, r.declared_lifetime) == 0:
+            bc.last_error = "[BorrowChecker Error] Lifetime mismatch: Borrow cannot outlive resource '" + name + "'!"
+            bc.errors.append(bc.last_error)
+            return -1
 
-    agar r.state == BC_RES_FREED:
+    if r.state == 5:
         bc.last_error = "[BorrowChecker Error] Cannot borrow freed resource '" + name + "' (Use-After-Free prevented)!"
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    agar r.state == BC_RES_MOVED:
+    if r.state == 2:
         bc.last_error = "[BorrowChecker Error] Cannot borrow moved value '" + name + "'!"
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    agar r.state == BC_RES_BORROWED_MUT:
+    if r.state == 4:
         bc.last_error = "[BorrowChecker Error] Cannot borrow '" + name + "' as mutable more than once (Aliasing XOR Mutability violated)!"
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    agar r.shared_readers > 0:
+    if r.shared_readers > 0:
         bc.last_error = "[BorrowChecker Error] Cannot borrow '" + name + "' as mutable while shared borrows exist (Aliasing XOR Mutability violated)!"
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    r.state = BC_RES_BORROWED_MUT
+    r.state = 4
     ref_entry = bc_borrow_ref_new(ref_name, name, 1, line)
     bc.refs.append(ref_entry)
-    give 0
+    return 0
+
+fn bc_borrow_mut(bc: BorrowChecker, name: str, ref_name: str, line: int): int:
+    return bc_borrow_mut_scoped(bc, name, ref_name, 0, line)
 
 fn bc_release_borrow(bc: BorrowChecker, ref_name: str): int:
-    global BC_RES_BORROWED_MUT, BC_RES_OWNED
     count = len(bc.refs)
     i = 0
-    jabtak i < count:
+    while i < count:
         ref_e = bc.refs[i]
-        agar ref_e.ref_name == ref_name:
+        if ref_e.ref_name != "" and bc_str_eq(ref_e.ref_name, ref_name) == 1:
             r = bc_find_resource(bc, ref_e.target_name)
-            agar r.state == BC_RES_BORROWED_MUT:
-                r.state = BC_RES_OWNED
+            if r.state == 4:
+                r.state = 1
             elif r.shared_readers > 0:
                 r.shared_readers = r.shared_readers - 1
-                agar r.shared_readers == 0:
-                    r.state = BC_RES_OWNED
-            give 0
+                if r.shared_readers == 0:
+                    r.state = 1
+            ref_e.ref_name = ""
+            return 0
         i = i + 1
-    give -1
+    return -1
 
 fn bc_free_resource(bc: BorrowChecker, name: str, line: int): int:
-    global BC_RES_UNTRACKED, BC_RES_FREED, BC_RES_MOVED, BC_RES_BORROWED_MUT
     r = bc_find_resource(bc, name)
-    agar r.state == BC_RES_UNTRACKED:
+    if r.state == 0:
         bc.last_error = "[BorrowChecker Error] Resource not found: " + name
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    agar r.state == BC_RES_FREED:
+    if r.state == 5:
         bc.last_error = "[BorrowChecker Error] Double-free prevented! Resource '" + name + "' was already freed!"
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    agar r.state == BC_RES_MOVED:
+    if r.state == 2:
         bc.last_error = "[BorrowChecker Error] Cannot free moved resource '" + name + "'!"
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    agar r.state == BC_RES_BORROWED_MUT or r.shared_readers > 0:
+    if r.state == 4 or r.shared_readers > 0:
         bc.last_error = "[BorrowChecker Error] Cannot free resource '" + name + "' while active borrow exists!"
         bc.errors.append(bc.last_error)
-        give -1
+        return -1
 
-    r.state = BC_RES_FREED
+    r.state = 5
     r.line_freed = line
-    give 0
+    return 0
 
 fn bc_verify_clean(bc: BorrowChecker): int:
-    global BC_RES_BORROWED_MUT
     count = len(bc.resources)
     i = 0
-    jabtak i < count:
+    while i < count:
         r = bc.resources[i]
-        agar r.state == BC_RES_BORROWED_MUT or r.shared_readers > 0:
-            give 0 // Unclean borrow remaining
+        if r.state == 4 or r.shared_readers > 0:
+            return 0 // Unclean borrow remaining
         i = i + 1
-    give 1
+    return 1
 
 fn bc_error_count(bc: BorrowChecker): int:
-    give len(bc.errors)
+    return len(bc.errors)
 
 fn bc_get_last_error(bc: BorrowChecker): str:
-    give bc.last_error
+    return bc.last_error
+
+fn bc_tok_type(tok: Token): int:
+    return tok.type
+
+fn bc_tok_text(tok: Token): str:
+    return tok.text
+
+fn bc_tok_line(tok: Token): int:
+    return tok.line
+
+fn bc_tok_col(tok: Token): int:
+    return tok.col
+
+fn bc_safe_tok_type(tokens: array, idx: int, limit: int): int:
+    if idx < 0 or idx >= limit:
+        return -1
+    return bc_tok_type(tokens[idx])
+
+fn bc_safe_tok_text(tokens: array, idx: int, limit: int): str:
+    if idx < 0 or idx >= limit:
+        return ""
+    return bc_tok_text(tokens[idx])
+
+fn bc_safe_tok_col(tokens: array, idx: int, limit: int): int:
+    if idx < 0 or idx >= limit:
+        return 0
+    return bc_tok_col(tokens[idx])
+
+// =============================================================================
+// SCOPE-AWARE & BRANCH/LOOP/FUNCTION/CONCURRENCY BORROW CHECKER ENGINE
+// =============================================================================
+
+struct BCBranchSnap:
+    snap_res: array
+    snap_refs: array
+
+struct BCScopeFrame:
+    frame_kind: int
+    scope_id: int
+    hdr_col: int
+    has_ret: int
+    then_ret: int
+    entry_snap: array
+    then_snap: array
+
+fn bc_frame_kind(f: BCScopeFrame): int:
+    return f.frame_kind
+
+fn bc_frame_scope_id(f: BCScopeFrame): int:
+    return f.scope_id
+
+fn bc_frame_hdr_col(f: BCScopeFrame): int:
+    return f.hdr_col
+
+fn bc_frame_has_ret(f: BCScopeFrame): int:
+    return f.has_ret
+
+fn bc_frame_then_ret(f: BCScopeFrame): int:
+    return f.then_ret
+
+fn bc_frame_set_has_ret(f: BCScopeFrame, v: int):
+    f.has_ret = v
+
+fn bc_frame_entry_snap(f: BCScopeFrame): array:
+    return f.entry_snap
+
+fn bc_frame_then_snap(f: BCScopeFrame): array:
+    return f.then_snap
+
+struct BCScanState:
+    frames: array
+    next_scope_id: int
+    var_names: array
+    var_scopes: array
+    fn_params: array
+    unsafe_fns: array
+    strict_unsafe: int
+
+fn bc_scan_state_new(strict_u: int): BCScanState:
+    return BCScanState([], 1, [], [], [], [], strict_u)
+
+fn bc_clone_bc_snap(bc: BorrowChecker): BCBranchSnap:
+    s_res = []
+    n = len(bc.resources)
+    i = 0
+    while i < n:
+        r = bc.resources[i]
+        s_res.append(BCResource(r.res_name, r.state, r.shared_readers, r.line_declared, r.line_freed, r.line_moved, r.declared_lifetime, r.tok_freed, r.tok_moved))
+        i = i + 1
+    s_refs = []
+    m = len(bc.refs)
+    j = 0
+    while j < m:
+        rf = bc.refs[j]
+        if rf.ref_name != "":
+            s_refs.append(BCBorrowRef(rf.ref_name, rf.target_name, rf.is_mut, rf.line_borrowed, rf.borrow_scope, rf.is_temp_arg))
+        j = j + 1
+    return BCBranchSnap(s_res, s_refs)
+
+fn bc_restore_bc_snap(bc: BorrowChecker, snap: BCBranchSnap):
+    n_res = []
+    n = len(snap.snap_res)
+    i = 0
+    while i < n:
+        r = snap.snap_res[i]
+        n_res.append(BCResource(r.res_name, r.state, r.shared_readers, r.line_declared, r.line_freed, r.line_moved, r.declared_lifetime, r.tok_freed, r.tok_moved))
+        i = i + 1
+    n_refs = []
+    m = len(snap.snap_refs)
+    j = 0
+    while j < m:
+        rf = snap.snap_refs[j]
+        n_refs.append(BCBorrowRef(rf.ref_name, rf.target_name, rf.is_mut, rf.line_borrowed, rf.borrow_scope, rf.is_temp_arg))
+        j = j + 1
+    bc.resources = n_res
+    bc.refs = n_refs
+
+fn bc_release_scope_borrows(bc: BorrowChecker, min_scope: int):
+    count = len(bc.refs)
+    i = 0
+    while i < count:
+        ref_e = bc.refs[i]
+        if ref_e.ref_name != "" and ref_e.borrow_scope >= min_scope:
+            r = bc_find_resource(bc, ref_e.target_name)
+            if r.state == 4:
+                r.state = 1
+            elif r.shared_readers > 0:
+                r.shared_readers = r.shared_readers - 1
+                if r.shared_readers == 0:
+                    r.state = 1
+            ref_e.ref_name = ""
+        i = i + 1
+
+fn bc_release_temp_arg_borrows(bc: BorrowChecker):
+    count = len(bc.refs)
+    i = 0
+    while i < count:
+        ref_e = bc.refs[i]
+        if ref_e.is_temp_arg == 1 and ref_e.ref_name != "":
+            r = bc_find_resource(bc, ref_e.target_name)
+            if r.state == 4:
+                r.state = 1
+            elif r.shared_readers > 0:
+                r.shared_readers = r.shared_readers - 1
+                if r.shared_readers == 0:
+                    r.state = 1
+            ref_e.ref_name = ""
+            ref_e.is_temp_arg = 0
+        i = i + 1
+
+fn bc_find_active_ref(bc: BorrowChecker, ref_name: str): BCBorrowRef:
+    count = len(bc.refs)
+    i = 0
+    while i < count:
+        rf = bc.refs[i]
+        if rf.ref_name != "" and bc_str_eq(rf.ref_name, ref_name) == 1:
+            return rf
+        i = i + 1
+    return BCBorrowRef("", "", 0, 0, 0, 0)
+
+fn bc_cur_scope_id(ctx: BCScanState): int:
+    n = len(ctx.frames)
+    if n == 0:
+        return 0
+    return bc_frame_scope_id(ctx.frames[n - 1])
+
+fn bc_cur_fn_scope_id(ctx: BCScanState): int:
+    global BC_SCOPE_FN
+    i = len(ctx.frames) - 1
+    while i >= 0:
+        f = ctx.frames[i]
+        if bc_frame_kind(f) == BC_SCOPE_FN:
+            return bc_frame_scope_id(f)
+        i = i - 1
+    return 0
+
+fn bc_cur_loop_scope_id(ctx: BCScanState): int:
+    global BC_SCOPE_LOOP
+    i = len(ctx.frames) - 1
+    while i >= 0:
+        f = ctx.frames[i]
+        if bc_frame_kind(f) == BC_SCOPE_LOOP:
+            return bc_frame_scope_id(f)
+        i = i - 1
+    return 0
+
+fn bc_is_in_unsafe(ctx: BCScanState): int:
+    global BC_SCOPE_UNSAFE
+    i = len(ctx.frames) - 1
+    while i >= 0:
+        f = ctx.frames[i]
+        if bc_frame_kind(f) == BC_SCOPE_UNSAFE:
+            return 1
+        i = i - 1
+    return 0
+
+fn bc_str_in_arr(arr: array, target: str): int:
+    n = len(arr)
+    i = 0
+    while i < n:
+        if bc_str_eq(arr[i], target) == 1:
+            return 1
+        i = i + 1
+    return 0
+
+fn bc_var_get_scope(ctx: BCScanState, name: str): int:
+    n = len(ctx.var_names)
+    i = 0
+    while i < n:
+        if bc_str_eq(ctx.var_names[i], name) == 1:
+            return ctx.var_scopes[i]
+        i = i + 1
+    return -1
+
+fn bc_var_record(ctx: BCScanState, name: str, sc_id: int):
+    ex = bc_var_get_scope(ctx, name)
+    if ex < 0:
+        ctx.var_names.append(name)
+        ctx.var_scopes.append(sc_id)
+
+fn bc_reset_fn_state(ctx: BCScanState, bc: BorrowChecker): BorrowChecker:
+    ctx.var_names = []
+    ctx.var_scopes = []
+    ctx.fn_params = []
+    return bc_init()
+
+fn bc_merge_branch_into(bc: BorrowChecker, other_snap: BCBranchSnap):
+    // Conservatively propagate MOVED/FREED and outer-scoped active BORROW states across branches
+    n = len(bc.resources)
+    i = 0
+    while i < n:
+        r = bc.resources[i]
+        m = len(other_snap.snap_res)
+        j = 0
+        while j < m:
+            o = other_snap.snap_res[j]
+            if bc_str_eq(r.res_name, o.res_name) == 1:
+                if r.state == 1 or r.state == 3:
+                    if o.state == 5:
+                        r.state = 5
+                        r.line_freed = o.line_freed
+                        r.tok_freed = o.tok_freed
+                    elif o.state == 2:
+                        r.state = 2
+                        r.line_moved = o.line_moved
+                        r.tok_moved = o.tok_moved
+                    elif r.state == 1 and o.state == 4:
+                        r.state = 4
+                    elif r.state == 1 and o.state == 3:
+                        r.state = 3
+                        if o.shared_readers > r.shared_readers:
+                            r.shared_readers = o.shared_readers
+            j = j + 1
+        i = i + 1
+    // Keep outer-scoped active borrow refs merged
+    k = 0
+    rk_cnt = len(other_snap.snap_refs)
+    while k < rk_cnt:
+        orf = other_snap.snap_refs[k]
+        if orf.ref_name != "":
+            ex_rf = bc_find_active_ref(bc, orf.ref_name)
+            if ex_rf.ref_name == "":
+                bc.refs.append(BCBorrowRef(orf.ref_name, orf.target_name, orf.is_mut, orf.line_borrowed, orf.borrow_scope, orf.is_temp_arg))
+        k = k + 1
+
+fn bc_pop_frame(ctx: BCScanState, bc: BorrowChecker):
+    n = len(ctx.frames)
+    if n > 0:
+        new_f = []
+        i = 0
+        while i < n - 1:
+            new_f.append(ctx.frames[i])
+            i = i + 1
+        ctx.frames = new_f
+
+fn bc_close_frames_to_col(ctx: BCScanState, bc: BorrowChecker, tcol: int, ttype: int): BorrowChecker:
+    global BC_SCOPE_FN, BC_SCOPE_IF, BC_SCOPE_ELSE, TOK_ELIF, TOK_ELSE, TOK_CATCH
+    while len(ctx.frames) > 0:
+        top = ctx.frames[len(ctx.frames) - 1]
+        t_col = bc_frame_hdr_col(top)
+        t_kind = bc_frame_kind(top)
+        if tcol > t_col:
+            break
+        if tcol == t_col and (ttype == TOK_ELIF or ttype == TOK_ELSE) and t_kind == BC_SCOPE_IF:
+            break
+        if tcol == t_col and ttype == TOK_CATCH:
+            break
+
+        bc_release_scope_borrows(bc, bc_frame_scope_id(top))
+        esnap = bc_frame_entry_snap(top)
+        tsnap = bc_frame_then_snap(top)
+
+        if t_kind == BC_SCOPE_IF:
+            if bc_frame_has_ret(top) == 1:
+                if len(esnap) > 0:
+                    bc_restore_bc_snap(bc, esnap[0])
+            else:
+                if len(esnap) > 0:
+                    then_snap = bc_clone_bc_snap(bc)
+                    bc_restore_bc_snap(bc, esnap[0])
+                    bc_merge_branch_into(bc, then_snap)
+        elif t_kind == BC_SCOPE_ELSE:
+            t_ret = bc_frame_then_ret(top)
+            t_has_ret = bc_frame_has_ret(top)
+            if t_ret == 1 and t_has_ret == 0:
+                noop = 0
+            elif t_has_ret == 1 and t_ret == 0:
+                if len(tsnap) > 0:
+                    bc_restore_bc_snap(bc, tsnap[0])
+            else:
+                if len(tsnap) > 0:
+                    bc_merge_branch_into(bc, tsnap[0])
+
+        bc_pop_frame(ctx, bc)
+        if t_kind == BC_SCOPE_FN:
+            bc = bc_reset_fn_state(ctx, bc)
+    return bc
+
+fn bc_is_scope_ancestor(anc: int, child: int): int:
+    // Scope IDs strictly increase with nesting; exact lexical ancestry is tracked on frames
+    if anc <= child:
+        return 1
+    return 0
+
+fn bc_check_borrow_expr(ctx: BCScanState, bc: BorrowChecker, target_var: str, src_var: str, is_mut: int, tok_line: int, temp_arg: int): str:
+    sr = bc_find_resource(bc, src_var)
+    if bc_str_eq(sr.res_name, "") == 1:
+        // Implicitly register variable at its outer declaration scope if known, else current scope
+        decl_sc = bc_var_get_scope(ctx, src_var)
+        if decl_sc < 0:
+            decl_sc = bc_cur_scope_id(ctx)
+        idx = bc_register_resource_scoped(bc, src_var, tok_line, decl_sc)
+        sr = bc.resources[idx - 1]
+
+    if sr.state == 5:
+        return "[BorrowChecker Error] Line " + str(tok_line) + ": Cannot borrow freed resource '" + src_var + "' (Use-After-Free prevented)!"
+    if sr.state == 2:
+        return "[BorrowChecker Error] Line " + str(tok_line) + ": Cannot borrow moved value '" + src_var + "' (moved at line " + str(sr.line_moved) + ")!"
+
+    // Dangling reference lifetime check + bind borrow lifetime to destination variable scope
+    eff_borrow_sc = bc_cur_scope_id(ctx)
+    if temp_arg == 0 and target_var != "":
+        dst_sc = bc_var_get_scope(ctx, target_var)
+        if dst_sc >= 0 and dst_sc < sr.declared_lifetime:
+            return "[BorrowChecker Error] Line " + str(tok_line) + ": Dangling reference! Reference '" + target_var + "' outlives borrowed resource '" + src_var + "'."
+        if dst_sc >= 0 and dst_sc < eff_borrow_sc:
+            eff_borrow_sc = dst_sc
+
+    if is_mut == 1:
+        if sr.state == 4:
+            if temp_arg == 1:
+                return "[BorrowChecker Error] Line " + str(tok_line) + ": Cannot borrow '" + src_var + "' as mutable more than once in argument list!"
+            return "[BorrowChecker Error] Line " + str(tok_line) + ": Cannot borrow '" + src_var + "' as mutable more than once (Aliasing XOR Mutability violated)!"
+        if sr.shared_readers > 0:
+            if temp_arg == 1:
+                return "[BorrowChecker Error] Line " + str(tok_line) + ": Cannot borrow '" + src_var + "' as mutable while shared borrows exist in argument list!"
+            return "[BorrowChecker Error] Line " + str(tok_line) + ": Cannot borrow '" + src_var + "' as mutable while shared borrows exist (Aliasing XOR Mutability violated)!"
+        sr.state = 4
+        rf = BCBorrowRef(target_var, src_var, 1, tok_line, eff_borrow_sc, temp_arg)
+        bc.refs.append(rf)
+    else:
+        if sr.state == 4:
+            if temp_arg == 1:
+                return "[BorrowChecker Error] Line " + str(tok_line) + ": Cannot borrow '" + src_var + "' as shared while mutable borrow is active in argument list!"
+            return "[BorrowChecker Error] Line " + str(tok_line) + ": Cannot borrow '" + src_var + "' as shared while mutable borrow is active!"
+        sr.state = 3
+        sr.shared_readers = sr.shared_readers + 1
+        rf = BCBorrowRef(target_var, src_var, 0, tok_line, eff_borrow_sc, temp_arg)
+        bc.refs.append(rf)
+
+    return ""
+
+fn bc_release_nll_dead_borrows(bc: BorrowChecker, target: str, tokens: array, cur_pos: int, tok_cnt: int):
+    global TOK_IDENT, TOK_MK, TOK_EOF
+    ri = 0
+    rc = len(bc.refs)
+    while ri < rc:
+        rf = bc.refs[ri]
+        if rf.ref_name != "" and bc_str_eq(rf.target_name, target) == 1:
+            rname = rf.ref_name
+            had_use = 0
+            has_future = 0
+            // Check prior non-assignment use after borrow line
+            k = 0
+            while k < cur_pos:
+                tk = tokens[k]
+                if bc_tok_type(tk) == TOK_IDENT and bc_tok_line(tk) > rf.line_borrowed and bc_str_eq(bc_tok_text(tk), rname) == 1:
+                    had_use = 1
+                    break
+                k = k + 1
+            // Check any use at or after cur_pos until EOF or next function
+            k = cur_pos
+            while k < tok_cnt:
+                tk2 = tokens[k]
+                t2 = bc_tok_type(tk2)
+                if t2 == TOK_EOF or t2 == TOK_MK:
+                    break
+                if t2 == TOK_IDENT and bc_str_eq(bc_tok_text(tk2), rname) == 1:
+                    has_future = 1
+                    break
+                k = k + 1
+            if had_use == 1 and has_future == 0:
+                bc_release_borrow(bc, rname)
+        ri = ri + 1
+
+fn bc_check_calls_in_range(ctx: BCScanState, bc: BorrowChecker, tokens: array, s: int, e: int): str:
+    global TOK_IDENT, TOK_RAW, TOK_PEEK, TOK_POKE, TOK_SYSCALL, TOK_ASM, TOK_DOT, TOK_LPAREN, TOK_RPAREN, TOK_AMP, TOK_MUT
+    k = s
+    while k < e:
+        tk = tokens[k]
+        tt = bc_tok_type(tk)
+        tx = bc_tok_text(tk)
+        tl = bc_tok_line(tk)
+        nt1 = bc_safe_tok_type(tokens, k + 1, e)
+
+        // Unsafe operation boundary check
+        if ctx.strict_unsafe == 1 and bc_is_in_unsafe(ctx) == 0:
+            if tt == TOK_SYSCALL or tt == TOK_PEEK or tt == TOK_POKE or tt == TOK_ASM:
+                return "[Safety Error] Line " + str(tl) + ": Unsafe operation '" + tx + "' requires an explicit 'unsafe:' block!"
+            if tt == TOK_RAW:
+                return "[Safety Error] Line " + str(tl) + ": Unsafe 'raw.*' operation requires an explicit 'unsafe:' block!"
+            if tt == TOK_IDENT:
+                if bc_str_eq(tx, "peek64") == 1 or bc_str_eq(tx, "poke64") == 1 or bc_str_eq(tx, "peek") == 1 or bc_str_eq(tx, "poke") == 1:
+                    return "[Safety Error] Line " + str(tl) + ": Unsafe memory operation '" + tx + "' requires an explicit 'unsafe:' block!"
+                if (bc_str_eq(tx, "raw") == 1 or bc_str_eq(tx, "ffi") == 1) and nt1 == TOK_DOT:
+                    return "[Safety Error] Line " + str(tl) + ": Unsafe '" + tx + ".*' operation requires an explicit 'unsafe:' block!"
+
+        // Call to declared unsafe fn outside unsafe block
+        if tt == TOK_IDENT and nt1 == TOK_LPAREN:
+            if bc_str_in_arr(ctx.unsafe_fns, tx) == 1 and bc_is_in_unsafe(ctx) == 0:
+                return "[Safety Error] Line " + str(tl) + ": Call to 'unsafe fn " + tx + "' requires an explicit 'unsafe:' block!"
+
+        // Function call argument borrows & move(x): callee(...)
+        is_callee = 0
+        if (tt == TOK_IDENT or tt == TOK_PEEK or tt == TOK_POKE or tt == TOK_SYSCALL) and nt1 == TOK_LPAREN:
+            is_callee = 1
+        if is_callee == 1:
+            is_spawn_call = 0
+            if bc_str_eq(tx, "spawn") == 1 or bc_str_eq(tx, "thread_spawn") == 1 or bc_str_eq(tx, "actor_spawn") == 1:
+                is_spawn_call = 1
+
+            // move(x)
+            if bc_str_eq(tx, "move") == 1 and bc_safe_tok_type(tokens, k + 2, e) == TOK_IDENT and bc_safe_tok_type(tokens, k + 3, e) == TOK_RPAREN:
+                mv_name = bc_safe_tok_text(tokens, k + 2, e)
+                mr = bc_find_resource(bc, mv_name)
+                if bc_str_eq(mr.res_name, mv_name) == 1:
+                    if mr.state == 5:
+                        return "[BorrowChecker Error] Line " + str(tl) + ": Use of freed resource '" + mv_name + "' (Use-After-Free prevented)!"
+                    if mr.state == 2:
+                        return "[BorrowChecker Error] Line " + str(tl) + ": Use of moved value '" + mv_name + "' (moved at line " + str(mr.line_moved) + ")!"
+                    if mr.state == 4 or mr.shared_readers > 0:
+                        return "[BorrowChecker Error] Line " + str(tl) + ": Cannot move '" + mv_name + "' because it is currently borrowed!"
+                    lsc = bc_cur_loop_scope_id(ctx)
+                    if lsc > 0 and mr.declared_lifetime < lsc:
+                        return "[BorrowChecker Error] Line " + str(tl) + ": Cannot move resource '" + mv_name + "' inside loop!"
+                    mr.state = 2
+                    mr.line_moved = tl
+                    mr.tok_moved = k + 2
+                k = k + 4
+            else:
+                // Inspect direct args inside (...) up to matching rparen
+                depth = 1
+                ak = k + 2
+                temp_id = 0
+                while ak < e and depth > 0:
+                    at = bc_tok_type(tokens[ak])
+                    if at == TOK_LPAREN:
+                        depth = depth + 1
+                    elif at == TOK_RPAREN:
+                        depth = depth - 1
+                        if depth == 0:
+                            break
+                    elif depth == 1 and at == TOK_AMP and ak + 1 < e:
+                        is_m = 0
+                        av = ak + 1
+                        if bc_safe_tok_type(tokens, av, e) == TOK_MUT:
+                            is_m = 1
+                            av = av + 1
+                        if bc_safe_tok_type(tokens, av, e) == TOK_IDENT:
+                            bsrc = bc_safe_tok_text(tokens, av, e)
+                            if is_spawn_call == 1:
+                                bc_release_temp_arg_borrows(bc)
+                                return "[Concurrency Safety Error] Line " + str(tl) + ": Cannot pass non-'static stack borrow '&" + bsrc + "' across 'spawn' thread boundary!"
+                            tref = "__call_arg_" + str(k) + "_" + str(temp_id)
+                            temp_id = temp_id + 1
+                            berr = bc_check_borrow_expr(ctx, bc, tref, bsrc, is_m, tl, 1)
+                            if berr != "":
+                                bc_release_temp_arg_borrows(bc)
+                                return berr
+                            ak = av
+                    elif depth == 1 and at == TOK_IDENT and bc_str_eq(bc_tok_text(tokens[ak]), "move") == 1 and bc_safe_tok_type(tokens, ak + 1, e) == TOK_LPAREN:
+                        if bc_safe_tok_type(tokens, ak + 2, e) == TOK_IDENT and bc_safe_tok_type(tokens, ak + 3, e) == TOK_RPAREN:
+                            mv_n = bc_safe_tok_text(tokens, ak + 2, e)
+                            mr2 = bc_find_resource(bc, mv_n)
+                            if bc_str_eq(mr2.res_name, mv_n) == 1:
+                                if mr2.state == 5:
+                                    bc_release_temp_arg_borrows(bc)
+                                    return "[BorrowChecker Error] Line " + str(tl) + ": Use of freed resource '" + mv_n + "' (Use-After-Free prevented)!"
+                                if mr2.state == 2:
+                                    bc_release_temp_arg_borrows(bc)
+                                    return "[BorrowChecker Error] Line " + str(tl) + ": Use of moved value '" + mv_n + "' (moved at line " + str(mr2.line_moved) + ")!"
+                                if mr2.state == 4 or mr2.shared_readers > 0:
+                                    bc_release_temp_arg_borrows(bc)
+                                    return "[BorrowChecker Error] Line " + str(tl) + ": Cannot move '" + mv_n + "' because it is currently borrowed!"
+                                lsc2 = bc_cur_loop_scope_id(ctx)
+                                if lsc2 > 0 and mr2.declared_lifetime < lsc2:
+                                    bc_release_temp_arg_borrows(bc)
+                                    return "[BorrowChecker Error] Line " + str(tl) + ": Cannot move resource '" + mv_n + "' inside loop!"
+                                mr2.state = 2
+                                mr2.line_moved = tl
+                                mr2.tok_moved = ak + 2
+                            ak = ak + 3
+                    elif is_spawn_call == 1 and depth == 1 and at == TOK_IDENT:
+                        next_at = bc_safe_tok_type(tokens, ak + 1, e)
+                        if next_at == 79 or next_at == TOK_RPAREN:
+                            sp_arg = bc_tok_text(tokens[ak])
+                            sr_sp = bc_find_resource(bc, sp_arg)
+                            if bc_str_eq(sr_sp.res_name, sp_arg) == 1:
+                                if sr_sp.state == 5:
+                                    bc_release_temp_arg_borrows(bc)
+                                    return "[Concurrency Safety Error] Line " + str(tl) + ": Cannot send freed resource '" + sp_arg + "' to 'spawn'!"
+                                if sr_sp.state == 2:
+                                    bc_release_temp_arg_borrows(bc)
+                                    return "[Concurrency Safety Error] Line " + str(tl) + ": Cannot send already-moved resource '" + sp_arg + "' to 'spawn'!"
+                                if sr_sp.state == 4 or sr_sp.shared_readers > 0:
+                                    bc_release_temp_arg_borrows(bc)
+                                    return "[Concurrency Safety Error] Line " + str(tl) + ": Cannot send borrowed resource '" + sp_arg + "' to 'spawn' while active borrow exists!"
+                                sr_sp.state = 2
+                                sr_sp.line_moved = tl
+                                sr_sp.tok_moved = ak
+                    ak = ak + 1
+                bc_release_temp_arg_borrows(bc)
+                k = k + 1
+        else:
+            k = k + 1
+    return ""
+
+// Pure-NTH Scope-Aware Compile-Time Borrow & Safety Verifier
+fn run_compile_time_borrow_checker(tokens: array, count: int): str:
+    global g_bc_strict_unsafe
+    global TOK_EOF, TOK_IDENT, TOK_MK, TOK_GIVE, TOK_IF, TOK_ELIF, TOK_ELSE, TOK_LOOP, TOK_REPEAT, TOK_WHILE, TOK_FOR
+    global TOK_RAW, TOK_DOT, TOK_COLON, TOK_COMMA, TOK_LPAREN, TOK_RPAREN, TOK_LBRACKET, TOK_RBRACKET, TOK_EQ, TOK_AMP, TOK_MUT, TOK_NEWLINE
+    global TOK_TRY, TOK_CATCH, TOK_MATCH, TOK_CASE, TOK_DEFAULT, TOK_UNSAFE, TOK_PEEK, TOK_POKE, TOK_SYSCALL, TOK_ASM
+    global BC_SCOPE_GLOBAL, BC_SCOPE_FN, BC_SCOPE_IF, BC_SCOPE_ELSE, BC_SCOPE_LOOP, BC_SCOPE_UNSAFE, BC_SCOPE_BLOCK
+
+    // Pre-scan for 'unsafe fn' declarations and top-level (non-fn) 'unsafe:' usage
+    top_has_unsafe = 0
+    unsafe_fns = []
+    pi = 0
+    scan_in_fn = 0
+    scan_fn_col = 0
+    while pi < count:
+        pt = bc_tok_type(tokens[pi])
+        pcol = bc_tok_col(tokens[pi])
+        if pt == TOK_UNSAFE and bc_safe_tok_type(tokens, pi + 1, count) == TOK_MK:
+            scan_in_fn = 1
+            scan_fn_col = pcol
+            if bc_safe_tok_type(tokens, pi + 2, count) == TOK_IDENT:
+                unsafe_fns.append(bc_safe_tok_text(tokens, pi + 2, count))
+            pi = pi + 2
+        else:
+            if pt == TOK_MK:
+                scan_in_fn = 1
+                scan_fn_col = pcol
+            elif scan_in_fn == 1 and pt != TOK_NEWLINE and pt != TOK_EOF and pcol <= scan_fn_col:
+                scan_in_fn = 0
+            if pt == TOK_UNSAFE and scan_in_fn == 0:
+                top_has_unsafe = 1
+            pi = pi + 1
+
+    top_strict = 0
+    if g_bc_strict_unsafe == 1 or top_has_unsafe == 1:
+        top_strict = 1
+
+    ctx = bc_scan_state_new(top_strict)
+    ctx.unsafe_fns = unsafe_fns
+    bc = bc_init()
+
+    pos = 0
+    while pos < count:
+        // Skip empty newlines/EOF safely without OOB
+        while pos < count:
+            if bc_tok_type(tokens[pos]) != TOK_NEWLINE:
+                break
+            pos = pos + 1
+        if pos >= count:
+            break
+        if bc_tok_type(tokens[pos]) == TOK_EOF:
+            break
+
+        // Find end of logical statement [s .. e) respecting paren/bracket nesting
+        s = pos
+        e = s
+        nest = 0
+        while e < count:
+            et = bc_tok_type(tokens[e])
+            if et == TOK_EOF:
+                break
+            if et == TOK_LPAREN or et == TOK_LBRACKET:
+                nest = nest + 1
+            elif et == TOK_RPAREN or et == TOK_RBRACKET:
+                if nest > 0:
+                    nest = nest - 1
+            elif et == TOK_NEWLINE and nest == 0:
+                break
+            e = e + 1
+        pos = e + 1
+
+        line = bc_tok_line(tokens[s])
+        tcol = bc_tok_col(tokens[s])
+        tt = bc_tok_type(tokens[s])
+        tx = bc_tok_text(tokens[s])
+
+        // 1. Close indentation scopes that ended at or before tcol
+        bc = bc_close_frames_to_col(ctx, bc, tcol, tt)
+        if bc_cur_fn_scope_id(ctx) == 0:
+            ctx.strict_unsafe = top_strict
+
+        handled = 0
+
+        // 2. unsafe fn declaration: unsafe mk/fn name(...)
+        if tt == TOK_UNSAFE and bc_safe_tok_type(tokens, s + 1, e) == TOK_MK:
+            bc = bc_reset_fn_state(ctx, bc)
+            ctx.strict_unsafe = 1
+            fn_sid = ctx.next_scope_id
+            ctx.next_scope_id = ctx.next_scope_id + 1
+            ctx.frames.append(BCScopeFrame(BC_SCOPE_FN, fn_sid, tcol, 0, 0, [], []))
+            un_sid = ctx.next_scope_id
+            ctx.next_scope_id = ctx.next_scope_id + 1
+            ctx.frames.append(BCScopeFrame(BC_SCOPE_UNSAFE, un_sid, tcol, 0, 0, [], []))
+            fk = s + 2
+            while fk < e:
+                if bc_tok_type(tokens[fk]) == TOK_LPAREN:
+                    break
+                fk = fk + 1
+            fk = fk + 1
+            while fk < e:
+                fkt = bc_tok_type(tokens[fk])
+                if fkt == TOK_RPAREN:
+                    break
+                if fkt == TOK_IDENT and fk > s + 2 and bc_safe_tok_type(tokens, fk - 1, e) != TOK_COLON:
+                    pnm = bc_tok_text(tokens[fk])
+                    ctx.fn_params.append(pnm)
+                    bc_var_record(ctx, pnm, fn_sid)
+                fk = fk + 1
+            handled = 1
+
+        // 3. Regular function declaration: fn/mk name(...)
+        elif tt == TOK_MK:
+            bc = bc_reset_fn_state(ctx, bc)
+            fn_uses_u = g_bc_strict_unsafe
+            if fn_uses_u == 0:
+                fu = pos
+                while fu < count:
+                    fut = bc_tok_type(tokens[fu])
+                    fucol = bc_tok_col(tokens[fu])
+                    if fut == TOK_EOF:
+                        break
+                    if fut != TOK_NEWLINE and fucol <= tcol:
+                        break
+                    if fut == TOK_UNSAFE:
+                        fn_uses_u = 1
+                        break
+                    fu = fu + 1
+            ctx.strict_unsafe = fn_uses_u
+            fn_sid = ctx.next_scope_id
+            ctx.next_scope_id = ctx.next_scope_id + 1
+            ctx.frames.append(BCScopeFrame(BC_SCOPE_FN, fn_sid, tcol, 0, 0, [], []))
+            fk = s + 1
+            while fk < e:
+                if bc_tok_type(tokens[fk]) == TOK_LPAREN:
+                    break
+                fk = fk + 1
+            fk = fk + 1
+            while fk < e:
+                fkt = bc_tok_type(tokens[fk])
+                if fkt == TOK_RPAREN:
+                    break
+                if fkt == TOK_IDENT and bc_safe_tok_type(tokens, fk - 1, e) != TOK_COLON:
+                    pnm = bc_tok_text(tokens[fk])
+                    ctx.fn_params.append(pnm)
+                    bc_var_record(ctx, pnm, fn_sid)
+                fk = fk + 1
+            handled = 1
+
+        // 4. Explicit unsafe: block (multi-line block or inline statement)
+        elif tt == TOK_UNSAFE:
+            un_sid = ctx.next_scope_id
+            ctx.next_scope_id = ctx.next_scope_id + 1
+            ctx.frames.append(BCScopeFrame(BC_SCOPE_UNSAFE, un_sid, tcol, 0, 0, [], []))
+            ck = s + 1
+            if bc_safe_tok_type(tokens, ck, e) == TOK_COLON:
+                ck = ck + 1
+            if ck < e:
+                cerr = bc_check_calls_in_range(ctx, bc, tokens, ck, e)
+                if cerr != "":
+                    return cerr
+                bc_pop_frame(ctx, bc)
+            handled = 1
+
+        // 5. Branch / Loop / Block headers
+        elif tt == TOK_IF:
+            cerr = bc_check_calls_in_range(ctx, bc, tokens, s + 1, e)
+            if cerr != "":
+                return cerr
+            if_sid = ctx.next_scope_id
+            ctx.next_scope_id = ctx.next_scope_id + 1
+            snap_arr = [bc_clone_bc_snap(bc)]
+            ctx.frames.append(BCScopeFrame(BC_SCOPE_IF, if_sid, tcol, 0, 0, snap_arr, []))
+            handled = 1
+
+        elif tt == TOK_ELIF:
+            if len(ctx.frames) > 0:
+                ptop = ctx.frames[len(ctx.frames) - 1]
+                bc_release_scope_borrows(bc, bc_frame_scope_id(ptop))
+                t_snap = [bc_clone_bc_snap(bc)]
+                t_ret = bc_frame_has_ret(ptop)
+                e_snap = bc_frame_entry_snap(ptop)
+                if len(e_snap) > 0:
+                    bc_restore_bc_snap(bc, e_snap[0])
+                bc_pop_frame(ctx, bc)
+                cerr = bc_check_calls_in_range(ctx, bc, tokens, s + 1, e)
+                if cerr != "":
+                    return cerr
+                el_sid = ctx.next_scope_id
+                ctx.next_scope_id = ctx.next_scope_id + 1
+                ctx.frames.append(BCScopeFrame(BC_SCOPE_IF, el_sid, tcol, 0, t_ret, e_snap, t_snap))
+            handled = 1
+
+        elif tt == TOK_ELSE:
+            if len(ctx.frames) > 0:
+                ptop = ctx.frames[len(ctx.frames) - 1]
+                bc_release_scope_borrows(bc, bc_frame_scope_id(ptop))
+                t_snap = [bc_clone_bc_snap(bc)]
+                t_ret = bc_frame_has_ret(ptop)
+                e_snap = bc_frame_entry_snap(ptop)
+                if len(e_snap) > 0:
+                    bc_restore_bc_snap(bc, e_snap[0])
+                bc_pop_frame(ctx, bc)
+                els_sid = ctx.next_scope_id
+                ctx.next_scope_id = ctx.next_scope_id + 1
+                ctx.frames.append(BCScopeFrame(BC_SCOPE_ELSE, els_sid, tcol, 0, t_ret, e_snap, t_snap))
+            handled = 1
+
+        elif tt == TOK_WHILE or tt == TOK_FOR or tt == TOK_LOOP or tt == TOK_REPEAT:
+            cerr = bc_check_calls_in_range(ctx, bc, tokens, s + 1, e)
+            if cerr != "":
+                return cerr
+            lp_sid = ctx.next_scope_id
+            ctx.next_scope_id = ctx.next_scope_id + 1
+            ctx.frames.append(BCScopeFrame(BC_SCOPE_LOOP, lp_sid, tcol, 0, 0, [], []))
+            if tt == TOK_FOR and bc_safe_tok_type(tokens, s + 1, e) == TOK_IDENT:
+                bc_var_record(ctx, bc_safe_tok_text(tokens, s + 1, e), lp_sid)
+            handled = 1
+
+        elif tt == TOK_TRY or tt == TOK_CATCH or tt == TOK_MATCH or tt == TOK_CASE or tt == TOK_DEFAULT:
+            if tt == TOK_CATCH and len(ctx.frames) > 0:
+                bc_release_scope_borrows(bc, bc_frame_scope_id(ctx.frames[len(ctx.frames) - 1]))
+                bc_pop_frame(ctx, bc)
+            bl_sid = ctx.next_scope_id
+            ctx.next_scope_id = ctx.next_scope_id + 1
+            ctx.frames.append(BCScopeFrame(BC_SCOPE_BLOCK, bl_sid, tcol, 0, 0, [], []))
+            handled = 1
+
+        // 6. Check return statement (give / return)
+        elif tt == TOK_GIVE:
+            if len(ctx.frames) > 0:
+                bc_frame_set_has_ret(ctx.frames[len(ctx.frames) - 1], 1)
+            cerr = bc_check_calls_in_range(ctx, bc, tokens, s + 1, e)
+            if cerr != "":
+                return cerr
+            if s + 1 < e:
+                // Case 6a: give &var or give &mut var
+                if bc_safe_tok_type(tokens, s + 1, e) == TOK_AMP:
+                    rv = s + 2
+                    if bc_safe_tok_type(tokens, rv, e) == TOK_MUT:
+                        rv = rv + 1
+                    if bc_safe_tok_type(tokens, rv, e) == TOK_IDENT:
+                        bt = bc_safe_tok_text(tokens, rv, e)
+                        if bc_str_in_arr(ctx.fn_params, bt) == 0:
+                            return "[BorrowChecker Error] Line " + str(line) + ": Dangling reference! Cannot return reference to local variable '" + bt + "'!"
+                // Case 6b: give var
+                elif bc_safe_tok_type(tokens, s + 1, e) == TOK_IDENT and s + 2 == e:
+                    gvar = bc_safe_tok_text(tokens, s + 1, e)
+                    act_rf = bc_find_active_ref(bc, gvar)
+                    if act_rf.ref_name != "":
+                        if bc_str_in_arr(ctx.fn_params, act_rf.target_name) == 0:
+                            return "[BorrowChecker Error] Line " + str(line) + ": Dangling reference! Cannot return reference to local variable '" + act_rf.target_name + "'!"
+                    gr = bc_find_resource(bc, gvar)
+                    if bc_str_eq(gr.res_name, gvar) == 1:
+                        if gr.state == 5:
+                            return "[BorrowChecker Error] Line " + str(line) + ": Use-after-free of resource '" + gvar + "' (freed at line " + str(gr.line_freed) + ")!"
+                        if gr.state == 2:
+                            return "[BorrowChecker Error] Line " + str(line) + ": Use of moved value '" + gvar + "' (moved at line " + str(gr.line_moved) + ")!"
+                        gr.state = 2
+                        gr.line_moved = line
+                        gr.tok_moved = s + 1
+            handled = 1
+
+        if handled == 0:
+            // 7. Scan call sites & unsafe ops in statement [s .. e)
+            cerr = bc_check_calls_in_range(ctx, bc, tokens, s, e)
+            if cerr != "":
+                return cerr
+
+            // 8. Check explicit raw.free(x) or arena.free(x)
+            k = s
+            while k + 4 < e:
+                tk = tokens[k]
+                kt = bc_tok_type(tk)
+                kx = bc_tok_text(tk)
+                if (kt == TOK_RAW or (kt == TOK_IDENT and (bc_str_eq(kx, "raw") == 1 or bc_str_eq(kx, "arena") == 1))):
+                    if bc_safe_tok_type(tokens, k + 1, e) == TOK_DOT and bc_str_eq(bc_safe_tok_text(tokens, k + 2, e), "free") == 1 and bc_safe_tok_type(tokens, k + 3, e) == TOK_LPAREN:
+                        nt5 = bc_safe_tok_type(tokens, k + 5, e)
+                        if bc_safe_tok_type(tokens, k + 4, e) == TOK_IDENT and (k + 5 >= e or nt5 == TOK_RPAREN or nt5 == TOK_COMMA):
+                            target = bc_safe_tok_text(tokens, k + 4, e)
+                            r = bc_find_resource(bc, target)
+                            if bc_str_eq(r.res_name, target) == 1:
+                                if r.state == 5:
+                                    return "[BorrowChecker Error] Line " + str(line) + ": Double-free prevented! Resource '" + target + "' was already freed at line " + str(r.line_freed) + "."
+                                if r.state == 4 or r.shared_readers > 0:
+                                    bc_release_nll_dead_borrows(bc, target, tokens, s, count)
+                                if r.state == 4 or r.shared_readers > 0:
+                                    return "[BorrowChecker Error] Line " + str(line) + ": Cannot free resource '" + target + "' while active borrow exists!"
+                                if r.state == 2:
+                                    return "[BorrowChecker Error] Line " + str(line) + ": Cannot free moved resource '" + target + "' (moved at line " + str(r.line_moved) + ")!"
+                                lsc_free = bc_cur_loop_scope_id(ctx)
+                                if lsc_free > 0 and r.declared_lifetime < lsc_free:
+                                    return "[BorrowChecker Error] Line " + str(line) + ": Cannot free resource '" + target + "' inside loop (would double-free on next iteration)!"
+                                r.state = 5
+                                r.line_freed = line
+                                r.tok_freed = k + 4
+                k = k + 1
+
+            // 9. Explicit drop(ref) or release(ref)
+            if tt == TOK_IDENT and (bc_str_eq(tx, "drop") == 1 or bc_str_eq(tx, "release") == 1):
+                if bc_safe_tok_type(tokens, s + 1, e) == TOK_LPAREN and bc_safe_tok_type(tokens, s + 2, e) == TOK_IDENT and bc_safe_tok_type(tokens, s + 3, e) == TOK_RPAREN:
+                    bc_release_borrow(bc, bc_safe_tok_text(tokens, s + 2, e))
+
+            // 10. Assignment statement: target = rhs...
+            ident_skip = -1
+            assign_handled = 0
+            if tt == TOK_IDENT and bc_safe_tok_type(tokens, s + 1, e) == TOK_EQ:
+                dst = tx
+                rhs = s + 2
+                ident_skip = s
+                cur_sc = bc_cur_scope_id(ctx)
+                bc_var_record(ctx, dst, cur_sc)
+
+                // Release any prior borrow held by dst when reassigned to a non-borrow
+                if bc_safe_tok_type(tokens, rhs, e) != TOK_AMP:
+                    bc_release_borrow(bc, dst)
+
+                // 10a. RHS is borrow: dst = &var or dst = &mut var
+                if bc_safe_tok_type(tokens, rhs, e) == TOK_AMP:
+                    is_mut = 0
+                    vidx = rhs + 1
+                    if bc_safe_tok_type(tokens, vidx, e) == TOK_MUT or bc_str_eq(bc_safe_tok_text(tokens, vidx, e), "mut") == 1:
+                        is_mut = 1
+                        vidx = vidx + 1
+                    if bc_safe_tok_type(tokens, vidx, e) == TOK_IDENT:
+                        bsrc = bc_safe_tok_text(tokens, vidx, e)
+                        berr = bc_check_borrow_expr(ctx, bc, dst, bsrc, is_mut, line, 0)
+                        if berr != "":
+                            return berr
+                        assign_handled = 1
+
+                // 10b. RHS allocates a tracked resource: raw.alloc / arena.alloc / mmap.open
+                if assign_handled == 0:
+                    is_alloc = 0
+                    if rhs + 2 < e and bc_safe_tok_type(tokens, rhs + 1, e) == TOK_DOT:
+                        rt = bc_safe_tok_type(tokens, rhs, e)
+                        rx = bc_safe_tok_text(tokens, rhs, e)
+                        rn = bc_safe_tok_text(tokens, rhs + 2, e)
+                        if (rt == TOK_RAW or bc_str_eq(rx, "raw") == 1) and bc_str_eq(rn, "alloc") == 1:
+                            is_alloc = 1
+                        elif bc_str_eq(rx, "arena") == 1 and bc_str_eq(rn, "alloc") == 1:
+                            is_alloc = 1
+                        elif bc_str_eq(rx, "mmap") == 1 and bc_str_eq(rn, "open") == 1:
+                            is_alloc = 1
+
+                    if is_alloc == 1:
+                        ex_r = bc_find_resource(bc, dst)
+                        if bc_str_eq(ex_r.res_name, "") == 1:
+                            bc_register_resource_scoped(bc, dst, line, cur_sc)
+                        else:
+                            ex_r.state = 1
+                            ex_r.shared_readers = 0
+                            ex_r.line_declared = line
+                            ex_r.line_freed = 0
+                            ex_r.tok_freed = 999999999
+                            ex_r.line_moved = 0
+                            ex_r.tok_moved = 999999999
+                            ex_r.declared_lifetime = cur_sc
+                        assign_handled = 1
+
+                // 10c. RHS is direct variable assignment / move: dst = src
+                if assign_handled == 0 and rhs + 1 == e and bc_safe_tok_type(tokens, rhs, e) == TOK_IDENT:
+                    src_var = bc_safe_tok_text(tokens, rhs, e)
+                    sr_m = bc_find_resource(bc, src_var)
+                    if bc_str_eq(sr_m.res_name, src_var) == 1:
+                        if sr_m.state == 5:
+                            return "[BorrowChecker Error] Line " + str(line) + ": Use of freed resource '" + src_var + "' (Use-After-Free prevented)!"
+                        if sr_m.state == 2:
+                            return "[BorrowChecker Error] Line " + str(line) + ": Use of moved value '" + src_var + "' (moved at line " + str(sr_m.line_moved) + ")!"
+                        if sr_m.state == 4 or sr_m.shared_readers > 0:
+                            return "[BorrowChecker Error] Line " + str(line) + ": Cannot move '" + src_var + "' because it is currently borrowed!"
+                        lsc_mv = bc_cur_loop_scope_id(ctx)
+                        if lsc_mv > 0 and sr_m.declared_lifetime < lsc_mv:
+                            return "[BorrowChecker Error] Line " + str(line) + ": Cannot move resource '" + src_var + "' inside loop (causes use-after-move on next iteration)!"
+
+                        sr_m.state = 2
+                        sr_m.line_moved = line
+                        sr_m.tok_moved = rhs
+
+                        dst_r = bc_find_resource(bc, dst)
+                        if bc_str_eq(dst_r.res_name, "") == 1:
+                            bc_register_resource_scoped(bc, dst, line, cur_sc)
+                        else:
+                            dst_r.state = 1
+                            dst_r.shared_readers = 0
+                            dst_r.line_declared = line
+                            dst_r.line_freed = 0
+                            dst_r.tok_freed = 999999999
+                            dst_r.line_moved = 0
+                            dst_r.tok_moved = 999999999
+                            dst_r.declared_lifetime = cur_sc
+                        assign_handled = 1
+
+            // 11. Identifier reads in [s .. e) for Use-After-Free & Use-After-Move
+            if assign_handled == 0:
+                u = s
+                while u < e:
+                    ut = bc_tok_type(tokens[u])
+                    if ut == TOK_IDENT and u != ident_skip:
+                        skip_u = 0
+                        if u > s and bc_safe_tok_type(tokens, u - 1, e) == TOK_DOT:
+                            skip_u = 1
+                        if bc_safe_tok_type(tokens, u + 1, e) == TOK_EQ:
+                            skip_u = 1
+                        if skip_u == 0:
+                            uname = bc_tok_text(tokens[u])
+                            ur = bc_find_resource(bc, uname)
+                            if bc_str_eq(ur.res_name, uname) == 1:
+                                if ur.state == 5 and (line > ur.line_freed or u > ur.tok_freed):
+                                    return "[BorrowChecker Error] Line " + str(line) + ": Use-after-free of resource '" + uname + "' (freed at line " + str(ur.line_freed) + ")!"
+                                if ur.state == 2 and (line > ur.line_moved or u > ur.tok_moved):
+                                    return "[BorrowChecker Error] Line " + str(line) + ": Use of moved value '" + uname + "' (moved at line " + str(ur.line_moved) + ")!"
+                    u = u + 1
+
+    return ""

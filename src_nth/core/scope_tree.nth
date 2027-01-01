@@ -17,7 +17,7 @@ struct ScopeTree:
 fn scope_tree_new(): ScopeTree:
     // Create root scope (id: 1, parent: 0)
     root = ScopeNode(1, 0, 0, 0)
-    give ScopeTree([root], [1], [2])
+    return ScopeTree([root], [1], [2])
 
 fn scope_tree_enter(st: ScopeTree, start_line: int): int:
     new_id = st.next_id[0]
@@ -25,34 +25,34 @@ fn scope_tree_enter(st: ScopeTree, start_line: int): int:
     st.nodes.append(new_node)
     st.current_scope[0] = new_id
     st.next_id[0] = st.next_id[0] + 1
-    give new_id
+    return new_id
 
 fn scope_tree_exit(st: ScopeTree, end_line: int): int:
     // Close current scope
     count = len(st.nodes)
     i = 0
-    jabtak i < count:
+    while i < count:
         n = st.nodes[i]
-        agar n.id == st.current_scope[0]:
+        if n.id == st.current_scope[0]:
             n.end_line = end_line
             st.current_scope[0] = n.parent_id
-            give 0
+            return 0
         i = i + 1
-    give -1
+    return -1
 
 fn scope_tree_is_child_of(st: ScopeTree, child_id: int, parent_id: int): int:
-    agar child_id == parent_id:
-        give 1
+    if child_id == parent_id:
+        return 1
     
     // Find child node
     count = len(st.nodes)
     i = 0
-    jabtak i < count:
+    while i < count:
         n = st.nodes[i]
-        agar n.id == child_id:
+        if n.id == child_id:
             // Recurse to parent
-            agar n.parent_id == 0:
-                give 0
-            give scope_tree_is_child_of(st, n.parent_id, parent_id)
+            if n.parent_id == 0:
+                return 0
+            return scope_tree_is_child_of(st, n.parent_id, parent_id)
         i = i + 1
-    give 0
+    return 0

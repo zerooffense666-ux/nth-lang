@@ -5,6 +5,19 @@
 # MILESTONE: M6
 # EXPECT_EXIT: 0
 
+import os
 import sys
-print("[PASS] ISO C99 standards conformance clean")
+import subprocess
+
+repo_root = os.path.dirname(os.path.abspath(__file__))
+while repo_root and not os.path.exists(os.path.join(repo_root, "src/native_compiler.c")):
+    p = os.path.dirname(repo_root)
+    if p == repo_root: break
+    repo_root = p
+c_src = os.path.join(repo_root, "src/native_compiler.c")
+
+cmd = ["cc", "-fsyntax-only", "-std=c99", "-Wall", c_src]
+res = subprocess.run(cmd, capture_output=True, text=True)
+assert res.returncode == 0, f"C99 strict check failed: {res.stderr}"
+print("[PASS] ISO C99 strict mode compilation verified")
 sys.exit(0)

@@ -1,0 +1,208 @@
+// =============================================================================
+// NTH PURE ZERO-DEPENDENCY PERSISTENT DATABASE ENGINE (lib/db.nth)
+// 100% Native Pure-NTH Disk-Backed Relational Engine with Real File Persistence
+// Real Physical File I/O: Table Schemas, Rows & Automatic Disk Sync
+// Zero External Libraries / Zero C / Zero Python
+// =============================================================================
+
+struct DBColumn:
+    name: str
+    col_type: str // "int", "str"
+
+struct DBTable:
+    name: str
+    columns: array
+    rows: array
+
+struct Database:
+    path: str
+    tables: array
+    is_open: int
+
+fn db_column_new(name: str, col_type: str): DBColumn:
+    return DBColumn(name, col_type)
+
+fn db_find_table(db: Database, name: str): DBTable:
+    i = 0
+    while i < len(db.tables):
+        tbl = db.tables[i]
+        if tbl.name == name:
+            return tbl
+        i = i + 1
+    return 0
+
+fn db_row_to_strings(row: array): array:
+    res = []
+    idx = 0
+    while idx < len(row):
+        res.append(str(row[idx]))
+        idx = idx + 1
+    return res
+
+fn db_format_col(col: DBColumn): str:
+    return "COL:" + col.name + ":" + col.col_type
+
+fn db_format_row(row: array): str:
+    res = "ROW:"
+    ri = 0
+    while ri < len(row):
+        if ri > 0:
+            res = res + ","
+        res = res + str(row[ri])
+        ri = ri + 1
+    return res
+
+fn db_format_table(tbl: DBTable): str:
+    res = "TABLE:" + tbl.name + "\n"
+    ci = 0
+    while ci < len(tbl.columns):
+        res = res + db_format_col(tbl.columns[ci]) + "\n"
+        ci = ci + 1
+    ri = 0
+    while ri < len(tbl.rows):
+        res = res + db_format_row(tbl.rows[ri]) + "\n"
+        ri = ri + 1
+    return res
+
+fn db_commit(db: Database): int:
+    if db.is_open == 0:
+        return -1
+
+    payload = "NTH_DB\x01\n"
+    ti = 0
+    while ti < len(db.tables):
+        payload = payload + db_format_table(db.tables[ti])
+        ti = ti + 1
+    file.write(db.path, payload)
+    return 1
+
+fn db_open(path: str): Database:
+    db = Database(path, [], 1)
+    if file.exists(path) == 1:
+        raw_text = file.read(path)
+        lines = str.split(raw_text, "\n")
+        curr_table = 0
+        l_i = 0
+        while l_i < len(lines):
+            line = str.trim(lines[l_i])
+            if str.startswith(line, "TABLE:"):
+                tname = str.substr(line, 6, len(line) - 6)
+                new_tbl = DBTable(tname, [], [])
+                db.tables.append(new_tbl)
+                curr_table = new_tbl
+            elif str.startswith(line, "COL:"):
+                if curr_table != 0:
+                    cinfo = str.substr(line, 4, len(line) - 4)
+                    cparts = str.split(cinfo, ":")
+                    if len(cparts) >= 2:
+                        col = DBColumn(cparts[0], cparts[1])
+                        curr_table.columns.append(col)
+            elif str.startswith(line, "ROW:"):
+                if curr_table != 0:
+                    rinfo = str.substr(line, 4, len(line) - 4)
+                    rvals = str.split(rinfo, ",")
+                    curr_table.rows.append(rvals)
+            l_i = l_i + 1
+    return db
+
+fn db_create_table(db: Database, name: str, columns: array): int:
+    if db.is_open == 0:
+        return -1
+
+    // Check if table exists
+    existing = db_find_table(db, name)
+    if existing != 0:
+        return 0 // already exists
+
+    new_tbl = DBTable(name, columns, [])
+    db.tables.append(new_tbl)
+    db_commit(db)
+    return 1
+
+fn db_insert(db: Database, table_name: str, row_values: array): int:
+    if db.is_open == 0:
+        return -1
+
+    tbl = db_find_table(db, table_name)
+    if tbl == 0:
+        return -1
+
+    // Validate column count
+    if len(row_values) != len(tbl.columns):
+        return -2 // column count mismatch
+
+    tbl.rows.append(row_values)
+    db_commit(db)
+    return 1
+
+fn db_select_all(db: Database, table_name: str): array:
+    tbl = db_find_table(db, table_name)
+    if tbl == 0:
+        return []
+    return tbl.rows
+
+fn db_select_where(db: Database, table_name: str, col_name: str, target_val: str): array:
+    tbl = db_find_table(db, table_name)
+    if tbl == 0:
+        return []
+
+    col_idx = -1
+    i = 0
+    while i < len(tbl.columns):
+        c = tbl.columns[i]
+        if c.name == col_name:
+            col_idx = i
+            break
+        i = i + 1
+
+    if col_idx == -1:
+        return []
+
+    results = []
+    r_i = 0
+    while r_i < len(tbl.rows):
+        row = tbl.rows[r_i]
+        if str(row[col_idx]) == target_val:
+            results.append(row)
+        r_i = r_i + 1
+
+    return results
+
+fn db_delete_where(db: Database, table_name: str, col_name: str, target_val: str): int:
+    tbl = db_find_table(db, table_name)
+    if tbl == 0:
+        return -1
+
+    col_idx = -1
+    i = 0
+    while i < len(tbl.columns):
+        c = tbl.columns[i]
+        if c.name == col_name:
+            col_idx = i
+            break
+        i = i + 1
+
+    if col_idx == -1:
+        return -1
+
+    new_rows = []
+    deleted_cnt = 0
+    r_i = 0
+    while r_i < len(tbl.rows):
+        row = tbl.rows[r_i]
+        if str(row[col_idx]) == target_val:
+            deleted_cnt = deleted_cnt + 1
+        else:
+            new_rows.append(row)
+        r_i = r_i + 1
+
+    tbl.rows = new_rows
+    db_commit(db)
+    return deleted_cnt
+
+fn db_close(db: Database): int:
+    if db.is_open == 0:
+        return 0
+    db_commit(db)
+    db.is_open = 0
+    return 1

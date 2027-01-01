@@ -1,28 +1,28 @@
 // Test Profile-Guided Optimization (PGO)
 
 mk hot_work(x: int) -> int:
-    give x * 3 + 1
+    return x * 3 + 1
 
 mk cold_work(x: int) -> int:
-    give x * 2
+    return x * 2
 
 mk run_pgo_test():
     i = 0
     sum = 0
     while i < 100:
         sum = sum + hot_work(i)
-        agar i > 10:
+        if i > 10:
             sum = sum + 1
-        warna:
+        else:
             sum = sum + cold_work(i)
         i = i + 1
 
     print("PGO test completed, sum: ")
     print(sum)
     print("\n")
-    agar sum > 0:
+    if sum > 0:
         print("[PASS] PGO test execution verified!\n")
-    warna:
+    else:
         print("[FAIL] PGO test sum zero!\n")
 
 run_pgo_test()

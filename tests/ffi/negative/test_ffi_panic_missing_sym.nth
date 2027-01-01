@@ -1,0 +1,12 @@
+# =============================================================================
+# TEST: test_ffi_panic_missing_sym.nth
+# FEATURE: R3 - Host C Shared-Library FFI Static Error Handling (Missing Symbol)
+# MILESTONE: M3
+# EXPECT_EXIT: 1
+# EXPECT_STDERR_CONTAINS: [NTH Panic] Failed to resolve extern symbol
+# =============================================================================
+
+extern "tests/ffi/libc_test_lib.so":
+    fn dummy_symbol_that_does_not_exist() -> i64
+
+dummy_symbol_that_does_not_exist()

@@ -1,0 +1,149 @@
+// =============================================================================
+// NTH SOVEREIGN SYSTEMS LIBRARY: TCP BBR v2 CONGESTION CONTROL (lib/net/bbr.nth)
+// Pure-NTH Kernel-Bypass Bottleneck Bandwidth & Round-trip Time Engine (BBR v2)
+// 100% Sovereign Implementation | Zero C | Zero Linux Kernel tcp_bbr.c Dependency
+// =============================================================================
+
+// BBR v2 State Machine Constants
+global BBR_STATE_STARTUP    = 0
+global BBR_STATE_DRAIN      = 1
+global BBR_STATE_PROBE_BW   = 2
+global BBR_STATE_PROBE_RTT  = 3
+
+// Fixed-Point Gain Scaling (1000 = 1.0x)
+global BBR_HIGH_GAIN        = 2885 // 2.885x (ln(2) / 2)
+global BBR_DRAIN_GAIN       = 347  // 1 / 2.885 = 0.347x
+global BBR_UNIT_GAIN        = 1000 // 1.000x
+
+struct BbrSocket:
+    state: int
+    btl_bw: int           // Bottleneck Bandwidth (bytes/sec)
+    min_rtt_us: int       // Minimum Round Trip Time in microseconds
+    bdp_bytes: int        // Bandwidth-Delay Product (bytes)
+    pacing_rate: int      // Pacing Rate (bytes/sec)
+    cwnd_bytes: int       // Congestion Window (bytes)
+    bytes_in_flight: int  // Bytes currently on wire
+    cycle_idx: int        // ProbeBW 8-step cycle index (0..7)
+    mss: int              // Maximum Segment Size (e.g. 1460 bytes)
+    is_active: int
+
+struct BbrAckFeedback:
+    delivered_bytes: int
+    interval_us: int
+    rtt_sample_us: int
+    is_loss: int
+    is_ecn: int
+
+// -----------------------------------------------------------------------------
+// Initialize BBR v2 Socket State
+// -----------------------------------------------------------------------------
+fn bbr_init(mss: int): BbrSocket:
+    init_cwnd = mss * 10 // Standard 10 MSS initial window
+    // Initial BtlBw estimation: 1 MB/sec = 1,000,000 bytes/sec
+    init_bw = 1000000
+    // Initial RTT estimation: 50 ms = 50,000 us
+    init_rtt = 50000
+    // Initial BDP: (1,000,000 * 50,000) / 1,000,000 = 50,000 bytes
+    init_bdp = (init_bw * init_rtt) / 1000000
+    init_pacing = (init_bw * 2885) / 1000
+
+    return BbrSocket(0, init_bw, init_rtt, init_bdp, init_pacing, init_cwnd, 0, 0, mss, 1)
+
+// -----------------------------------------------------------------------------
+// Calculate Pacing Gain for current BBR State
+// -----------------------------------------------------------------------------
+fn bbr_get_pacing_gain(state: int, cycle_idx: int): int:
+    if state == 0: // BBR_STATE_STARTUP
+        return 2885
+
+    if state == 1: // BBR_STATE_DRAIN
+        return 347
+
+    if state == 3: // BBR_STATE_PROBE_RTT
+        return 1000
+
+    // BBR_STATE_PROBE_BW (8-phase cycle: 1.25, 0.75, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+    if cycle_idx == 0:
+        return 1250 // Probe for more bandwidth
+    if cycle_idx == 1:
+        return 750  // Drain newly created queue
+    return 1000     // Cruise at estimated bandwidth
+
+// -----------------------------------------------------------------------------
+// Calculate CWND Gain for current BBR State
+// -----------------------------------------------------------------------------
+fn bbr_get_cwnd_gain(state: int): int:
+    if state == 0 or state == 1:
+        return 2885
+    if state == 3:
+        return 500 // Cut window in half to drain buffers for RTprop probe
+    return 2000    // 2.0x BDP headroom in PROBE_BW
+
+// -----------------------------------------------------------------------------
+// Process Incoming ACK Feedback & Update BBR v2 Internal Control Models
+// -----------------------------------------------------------------------------
+fn bbr_update_on_ack(sock: BbrSocket, ack: BbrAckFeedback): BbrSocket:
+    // 1. Update Min RTT (RTprop filter)
+    min_rtt = sock.min_rtt_us
+    if ack.rtt_sample_us > 0 and (ack.rtt_sample_us < min_rtt or min_rtt == 0):
+        min_rtt = ack.rtt_sample_us
+
+    // 2. Update Delivery Rate (BtlBw filter): bytes_delivered / interval
+    btl_bw = sock.btl_bw
+    if ack.interval_us > 0 and ack.delivered_bytes > 0:
+        // delivery_rate = (delivered * 1,000,000) / interval_us
+        cur_bw = (ack.delivered_bytes * 1000000) / ack.interval_us
+        // Track maximum delivery rate
+        if cur_bw > btl_bw:
+            btl_bw = cur_bw
+
+    // 3. Recompute BDP = (BtlBw * min_rtt) / 1,000,000
+    bdp = (btl_bw * min_rtt) / 1000000
+    if bdp < (sock.mss * 4):
+        bdp = sock.mss * 4
+
+    // 4. Update State Machine
+    state = sock.state
+    cycle_idx = sock.cycle_idx
+
+    if state == 0: // STARTUP
+        // If queue starting to grow or ECN / loss detected, transition to DRAIN
+        if ack.is_loss == 1 or ack.is_ecn == 1:
+            state = 1 // DRAIN
+
+    else:
+        if state == 1: // DRAIN
+            // Drain queue until bytes in flight drops to BDP
+            if sock.bytes_in_flight <= bdp:
+                state = 2 // PROBE_BW
+                cycle_idx = 0
+
+        else:
+            if state == 2: // PROBE_BW
+                cycle_idx = (cycle_idx + 1) % 8
+
+    // 5. Compute Pacing Rate = pacing_gain * BtlBw
+    p_gain = bbr_get_pacing_gain(state, cycle_idx)
+    pacing_rate = (btl_bw * p_gain) / 1000
+
+    // 6. Compute CWND = max(cwnd_gain * BDP, 4 * MSS)
+    c_gain = bbr_get_cwnd_gain(state)
+    cwnd = (bdp * c_gain) / 1000
+    if cwnd < (sock.mss * 4):
+        cwnd = sock.mss * 4
+
+    // Return updated BBR socket
+    return BbrSocket(state, btl_bw, min_rtt, bdp, pacing_rate, cwnd, sock.bytes_in_flight, cycle_idx, sock.mss, 1)
+
+// -----------------------------------------------------------------------------
+// Update Inflight Accounting
+// -----------------------------------------------------------------------------
+fn bbr_on_send_packet(sock: BbrSocket, bytes_sent: int): BbrSocket:
+    new_inflight = sock.bytes_in_flight + bytes_sent
+    return BbrSocket(sock.state, sock.btl_bw, sock.min_rtt_us, sock.bdp_bytes, sock.pacing_rate, sock.cwnd_bytes, new_inflight, sock.cycle_idx, sock.mss, 1)
+
+fn bbr_on_ack_delivered(sock: BbrSocket, bytes_acked: int): BbrSocket:
+    new_inflight = sock.bytes_in_flight - bytes_acked
+    if new_inflight < 0:
+        new_inflight = 0
+    return BbrSocket(sock.state, sock.btl_bw, sock.min_rtt_us, sock.bdp_bytes, sock.pacing_rate, sock.cwnd_bytes, new_inflight, sock.cycle_idx, sock.mss, 1)

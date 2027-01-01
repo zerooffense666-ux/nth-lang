@@ -1,0 +1,123 @@
+// =============================================================================
+// STRESS TEST: stress_barrier_multigen.nth
+// FEATURE: R5 - Barrier Multi-Generation Synchronization & Scaling
+// 8 Threads across 50 Consecutive Generations (100 Barrier Rendezvous Points)
+// Plus 1-Party Boundary Case
+// =============================================================================
+
+import "lib/channel.nth"
+
+struct BarrierMultiGenConfig:
+    barrier: Barrier
+    waitgroup: WaitGroup
+    shared_buf: int
+    worker_id: int
+    total_workers: int
+    num_generations: int
+    error_counter: int
+
+fn barrier_multigen_worker(cfg):
+    b = cfg.barrier
+    wg = cfg.waitgroup
+    buf = cfg.shared_buf
+    wid = cfg.worker_id
+    n_workers = cfg.total_workers
+    n_gens = cfg.num_generations
+    err_ptr = cfg.error_counter
+
+    gen = 1
+    while gen <= n_gens:
+        // Step 1: Write generation token into local slot
+        expected_val = gen * 1000 + wid
+        poke64(buf + wid * 8, expected_val)
+
+        // Rendezvous 1: Wait for ALL threads to complete Step 1 for generation 'gen'
+        barrier_wait(b)
+
+        // Step 2: Verify that every other thread has written their generation token
+        j = 0
+        while j < n_workers:
+            other_expected = gen * 1000 + j
+            actual = peek64(buf + j * 8)
+            if actual != other_expected:
+                atomic.fetch_add(err_ptr, 1)
+            j = j + 1
+
+        // Rendezvous 2: Wait for ALL threads to finish verification before starting next gen
+        barrier_wait(b)
+
+        gen = gen + 1
+
+    wg_done(wg)
+
+// -----------------------------------------------------------------------------
+// Test 1: Boundary Case - 1-Party Barrier
+// -----------------------------------------------------------------------------
+print("Testing 1-party barrier...")
+b1 = barrier_make(1)
+rc1 = barrier_wait(b1)
+assert(rc1 == 1, "1-party barrier wait returns 1")
+rc2 = barrier_wait(b1)
+assert(rc2 == 1, "1-party barrier 2nd wait returns 1")
+barrier_free(b1)
+print("  1-party barrier: PASSED")
+
+// -----------------------------------------------------------------------------
+// Test 2: 8 Threads x 50 Consecutive Generations (100 Barrier Waits Total)
+// -----------------------------------------------------------------------------
+print("Testing 8 threads across 50 generations (100 rendezvous points)...")
+
+NUM_THREADS = 8
+NUM_GENS = 50
+
+b8 = barrier_make(NUM_THREADS)
+wg8 = wg_make()
+wg_add(wg8, NUM_THREADS)
+
+buf8 = raw.alloc(NUM_THREADS * 8)
+i = 0
+while i < NUM_THREADS:
+    poke64(buf8 + i * 8, 0)
+    i = i + 1
+
+err_ptr = raw.alloc(8)
+poke64(err_ptr, 0)
+
+// Spawn 7 child threads
+t1 = BarrierMultiGenConfig(b8, wg8, buf8, 1, NUM_THREADS, NUM_GENS, err_ptr)
+t2 = BarrierMultiGenConfig(b8, wg8, buf8, 2, NUM_THREADS, NUM_GENS, err_ptr)
+t3 = BarrierMultiGenConfig(b8, wg8, buf8, 3, NUM_THREADS, NUM_GENS, err_ptr)
+t4 = BarrierMultiGenConfig(b8, wg8, buf8, 4, NUM_THREADS, NUM_GENS, err_ptr)
+t5 = BarrierMultiGenConfig(b8, wg8, buf8, 5, NUM_THREADS, NUM_GENS, err_ptr)
+t6 = BarrierMultiGenConfig(b8, wg8, buf8, 6, NUM_THREADS, NUM_GENS, err_ptr)
+t7 = BarrierMultiGenConfig(b8, wg8, buf8, 7, NUM_THREADS, NUM_GENS, err_ptr)
+
+spawn(barrier_multigen_worker, t1)
+spawn(barrier_multigen_worker, t2)
+spawn(barrier_multigen_worker, t3)
+spawn(barrier_multigen_worker, t4)
+spawn(barrier_multigen_worker, t5)
+spawn(barrier_multigen_worker, t6)
+spawn(barrier_multigen_worker, t7)
+
+// Thread 0 runs in main thread
+t0 = BarrierMultiGenConfig(b8, wg8, buf8, 0, NUM_THREADS, NUM_GENS, err_ptr)
+barrier_multigen_worker(t0)
+
+// Wait for all threads to complete
+wg_wait(wg8)
+
+total_errors = atomic.load(err_ptr)
+print("Multi-Gen Barrier Results:")
+print("  Generations Completed: ", NUM_GENS)
+print("  Total Threads: ", NUM_THREADS)
+print("  Desynchronization Errors: ", total_errors)
+
+assert(total_errors == 0, "Zero desynchronization errors allowed across 50 generations")
+
+barrier_free(b8)
+wg_free(wg8)
+raw.free(buf8)
+raw.free(err_ptr)
+
+print("[PASS] stress_barrier_multigen verified successfully")

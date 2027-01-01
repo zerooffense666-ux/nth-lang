@@ -4,7 +4,7 @@
 
 import "lib/zk_verifier.nth"
 
-dikhao("=== NTH ZERO-KNOWLEDGE R1CS ARITHMETIZATION TEST ===")
+print("=== NTH ZERO-KNOWLEDGE R1CS ARITHMETIZATION TEST ===")
 
 // Target computation: x^3 + x + 5 = 35
 // Witness for x = 3:
@@ -36,13 +36,13 @@ zk_add_constraint(sys, a3, b3, c3)
 // Valid witness: [1, 3, 9, 27, 35]
 valid_witness = [1, 3, 9, 27, 35]
 is_valid = zk_verify_all(sys, valid_witness)
-dikhao("[1] Valid witness verification result: ", is_valid, " (expected 1)")
+print("[1] Valid witness verification result: ", is_valid, " (expected 1)")
 assert(is_valid == 1, "ZK witness satisfies R1CS circuit")
 
 // Invalid witness (tampered out = 40): [1, 3, 9, 27, 40]
 invalid_witness = [1, 3, 9, 27, 40]
 is_invalid = zk_verify_all(sys, invalid_witness)
-dikhao("[2] Tampered witness verification result: ", is_invalid, " (expected 0 / REJECTED)")
+print("[2] Tampered witness verification result: ", is_invalid, " (expected 0 / REJECTED)")
 assert(is_invalid == 0, "ZK rejects invalid witness")
 
-dikhao("\n[SUCCESS] NTH Zero-Knowledge R1CS Arithmetization Engine 100% Verified!")
+print("\n[SUCCESS] NTH Zero-Knowledge R1CS Arithmetization Engine 100% Verified!")

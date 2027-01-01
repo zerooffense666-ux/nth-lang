@@ -1,0 +1,41 @@
+# =============================================================================
+# TEST: test_prod_sqlite.nth
+# Verifies real ACID SQLite3 persistence via lib/sqlite.nth (libsqlite3.so.0)
+# =============================================================================
+
+import "lib/sqlite.nth"
+
+db_path = "/tmp/nth_prod_sqlite_test.db"
+if file.exists(db_path) == 1:
+    file.remove(db_path)
+
+db = sqlite_open(db_path)
+assert(db.is_open == 1, "sqlite_open failed")
+
+rc1 = sqlite_exec(db, "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, credits INTEGER);")
+assert(rc1 == 0, "CREATE TABLE failed")
+
+rc2 = sqlite_exec(db, "INSERT INTO users (name, credits) VALUES ('Alice', 500), ('Bob', 1250);")
+assert(rc2 == 0, "INSERT failed")
+
+cnt = sqlite_query_int(db, "SELECT COUNT(*) FROM users;")
+assert(cnt == 2, "Expected 2 rows")
+
+bob_credits = sqlite_query_int(db, "SELECT credits FROM users WHERE name='Bob';")
+assert(bob_credits == 1250, "Expected Bob credits == 1250")
+
+alice_name = sqlite_query_str(db, "SELECT name FROM users WHERE credits=500;")
+assert(alice_name == "Alice", "Expected Alice name")
+
+stmt = sqlite_prepare(db, "SELECT name, credits FROM users ORDER BY id ASC;")
+assert(stmt.stmt_ptr != 0, "sqlite_prepare failed")
+rows = 0
+while sqlite_step(stmt) == 100:
+    rows = rows + 1
+sqlite_finalize(stmt)
+assert(rows == 2, "Expected 2 stepped rows")
+
+sqlite_close(db)
+file.remove(db_path)
+
+print("[PASS] Real ACID SQLite3 FFI persistence verified")

@@ -1,0 +1,104 @@
+# Stress Test for Milestone M3: Host C Shared-Library FFI
+# Tests repeated open/close cycles, symbol resolutions, missing symbols, and interleaved libraries.
+
+print("=== Starting M3 Dynamic Reflection FFI Stress Test ===")
+
+# --- Cycle 1: 1,000 Open / Sym / Call / Close cycles with libm.so.6 ---
+print("[Test 1] 1,000 cycles with libm.so.6 (cos/sin)...")
+iter1 = 0
+while iter1 < 1000:
+    hm = ffi.open("libm.so.6")
+    assert(hm != 0, "libm.so.6 open failed at iteration " + str(iter1))
+    fn_cos = ffi.sym(hm, "cos")
+    assert(fn_cos != 0, "cos sym failed at iteration " + str(iter1))
+    v = ffi.callf(fn_cos, 0.0)
+    assert(v == 1.0, "cos(0.0) != 1.0 at iteration " + str(iter1))
+    rc = ffi.close(hm)
+    assert(rc == 0, "libm.so.6 close failed at iteration " + str(iter1))
+    iter1 = iter1 + 1
+print("  -> Completed 1,000 cycles with libm.so.6 successfully.")
+
+# --- Cycle 2: 1,000 Open / Sym / Call / Close cycles with libc.so.6 ---
+print("[Test 2] 1,000 cycles with libc.so.6 (strlen/atoi)...")
+iter2 = 0
+while iter2 < 1000:
+    hc = ffi.open("libc.so.6")
+    assert(hc != 0, "libc.so.6 open failed at iteration " + str(iter2))
+    fn_strlen = ffi.sym(hc, "strlen")
+    assert(fn_strlen != 0, "strlen sym failed at iteration " + str(iter2))
+    l = ffi.call(fn_strlen, "adversarial_stress_test_string_12345")
+    assert(l == 37, "strlen mismatch at iteration " + str(iter2))
+    rc = ffi.close(hc)
+    assert(rc == 0, "libc.so.6 close failed at iteration " + str(iter2))
+    iter2 = iter2 + 1
+print("  -> Completed 1,000 cycles with libc.so.6 successfully.")
+
+# --- Cycle 3: 1,000 Open / Sym / Call / Close cycles with custom fixture libc_test_lib.so ---
+print("[Test 3] 1,000 cycles with libc_test_lib.so (c_add_i64)...")
+iter3 = 0
+while iter3 < 1000:
+    hf = ffi.open("tests/ffi/libc_test_lib.so")
+    assert(hf != 0, "libc_test_lib.so open failed at iteration " + str(iter3))
+    fn_add = ffi.sym(hf, "c_add_i64")
+    assert(fn_add != 0, "c_add_i64 sym failed at iteration " + str(iter3))
+    sum_val = ffi.call(fn_add, iter3, 100)
+    assert(sum_val == iter3 + 100, "c_add_i64 calculation mismatch at iteration " + str(iter3))
+    rc = ffi.close(hf)
+    assert(rc == 0, "libc_test_lib.so close failed at iteration " + str(iter3))
+    iter3 = iter3 + 1
+print("  -> Completed 1,000 cycles with libc_test_lib.so successfully.")
+
+# --- Cycle 4: Missing symbol recovery and error reporting stress (500 iterations) ---
+print("[Test 4] 500 missing symbol recovery cycles...")
+h_shared = ffi.open("libm.so.6")
+assert(h_shared != 0, "libm.so.6 open failed")
+iter4 = 0
+while iter4 < 500:
+    # Attempt to resolve nonexistent symbol
+    bad_sym = ffi.sym(h_shared, "nonexistent_symbol_" + str(iter4))
+    assert(bad_sym == 0, "Expected 0 for bad symbol at iteration " + str(iter4))
+    err = ffi.error()
+    assert(len(err) > 0, "Expected non-empty dlerror at iteration " + str(iter4))
+    
+    # Verify handle is not corrupted and valid symbol can still be resolved and invoked
+    good_sym = ffi.sym(h_shared, "sqrt")
+    assert(good_sym != 0, "Valid symbol sqrt failed after missing symbol at iteration " + str(iter4))
+    sq = ffi.callf(good_sym, 64.0)
+    assert(sq == 8.0, "sqrt(64.0) != 8.0 at iteration " + str(iter4))
+    iter4 = iter4 + 1
+rc = ffi.close(h_shared)
+assert(rc == 0, "close libm failed")
+print("  -> Completed 500 missing symbol recovery cycles successfully.")
+
+# --- Cycle 5: Interleaved multi-library concurrency (200 iterations) ---
+print("[Test 5] 200 interleaved multi-library cycles...")
+iter5 = 0
+while iter5 < 200:
+    h1 = ffi.open("libm.so.6")
+    h2 = ffi.open("libc.so.6")
+    h3 = ffi.open("tests/ffi/libc_test_lib.so")
+    assert(h1 != 0, "h1 open failed")
+    assert(h2 != 0, "h2 open failed")
+    assert(h3 != 0, "h3 open failed")
+    
+    s_hypot = ffi.sym(h1, "hypot")
+    s_atoi = ffi.sym(h2, "atoi")
+    s_dyn = ffi.sym(h3, "c_dyn_multiply_add")
+    
+    hyp = ffi.callf(s_hypot, 3.0, 4.0)
+    assert(hyp == 5.0, "hypot mismatch")
+    
+    val = ffi.call(s_atoi, "1234")
+    assert(val == 1234, "atoi mismatch")
+    
+    madd = ffi.call(s_dyn, 10, 20, 5)
+    assert(madd == 205, "c_dyn_multiply_add mismatch")
+    
+    # Close in reverse order
+    assert(ffi.close(h3) == 0, "close h3 failed")
+    assert(ffi.close(h2) == 0, "close h2 failed")
+    assert(ffi.close(h1) == 0, "close h1 failed")
+    iter5 = iter5 + 1
+print("  -> Completed 200 interleaved cycles successfully.")
+
+print("=== ALL STRESS TESTS PASSED SUCCESSFULLY ===")

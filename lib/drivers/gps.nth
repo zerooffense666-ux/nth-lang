@@ -1,0 +1,178 @@
+// =============================================================================
+// NTH HARDWARE DRIVER: NMEA-0183 GPS RECEIVER ENGINE (lib/drivers/gps.nth)
+// Real GPS Serial Driver with NMEA-0183 Sentence Parsing & Checksum Verification
+// Parses $GPRMC and $GPGGA sentences (Latitude, Longitude, Speed, Fix Status)
+// =============================================================================
+
+struct GPSFix:
+    valid: int
+    lat_deg: int
+    lat_min: int
+    lat_dir: int
+    lon_deg: int
+    lon_min: int
+    lon_dir: int
+    speed: int
+    quality: int
+
+fn gps_hex_to_int(ch: int): int:
+    if ch >= 48 and ch <= 57:
+        return ch - 48
+    elif ch >= 65 and ch <= 70:
+        return ch - 55
+    elif ch >= 97 and ch <= 102:
+        return ch - 87
+    return 0
+
+fn gps_verify_checksum(sentence: str): int:
+    s_len = len(sentence)
+    if s_len < 4:
+        return 0
+    if sentence[0] != 36: // '$' = 36
+        return 0
+
+    // Find '*' in sentence
+    star_idx = -1
+    i = 1
+    while i < s_len:
+        if sentence[i] == 42: // '*' = 42
+            star_idx = i
+            i = s_len
+        else:
+            i = i + 1
+
+    if star_idx < 1 or star_idx + 2 >= s_len:
+        return 0
+
+    // Compute XOR sum between '$' and '*'
+    expected_xor = 0
+    k = 1
+    while k < star_idx:
+        expected_xor = expected_xor ^ sentence[k]
+        k = k + 1
+
+    h1 = gps_hex_to_int(sentence[star_idx + 1])
+    h2 = gps_hex_to_int(sentence[star_idx + 2])
+    actual_xor = (h1 << 4) | h2
+
+    if expected_xor == actual_xor:
+        return 1
+    return 0
+
+fn gps_split_csv(sentence: str): array:
+    fields = []
+    s_len = len(sentence)
+    curr = ""
+    i = 0
+    // Skip '$' prefix if present
+    if s_len > 0 and sentence[0] == 36:
+        i = 1
+
+    while i < s_len:
+        ch = sentence[i]
+        if ch == 44 or ch == 42: // ',' or '*'
+            fields.append(curr)
+            curr = ""
+            if ch == 42: // Stop at checksum delimiter
+                i = s_len
+            else:
+                i = i + 1
+        else:
+            curr = curr + chr(ch)
+            i = i + 1
+    fields.append(curr)
+    return fields
+
+fn gps_parse_gprmc(sentence: str): GPSFix:
+    // Format: $GPRMC,hhmmss.ss,A,llll.ll,a,yyyyy.yy,a,x.x,x.x,ddmmyy,,,a*hh
+    if gps_verify_checksum(sentence) == 0:
+        return GPSFix(0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+    fields = gps_split_csv(sentence)
+    if len(fields) < 8:
+        return GPSFix(0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+    // Check validity: 'A' = 65 (Active), 'V' = 86 (Void)
+    status_str = fields[2]
+    is_valid = 0
+    if len(status_str) > 0 and status_str[0] == 65:
+        is_valid = 1
+
+    lat_str = fields[3]
+    lat_deg = 0
+    lat_min = 0
+    if len(lat_str) >= 4:
+        lat_deg = (lat_str[0] - 48) * 10 + (lat_str[1] - 48)
+        lat_min = (lat_str[2] - 48) * 10 + (lat_str[3] - 48)
+
+    lat_dir = 78 // 'N'
+    if len(fields[4]) > 0:
+        lat_dir = fields[4][0]
+
+    lon_str = fields[5]
+    lon_deg = 0
+    lon_min = 0
+    if len(lon_str) >= 5:
+        lon_deg = (lon_str[0] - 48) * 100 + (lon_str[1] - 48) * 10 + (lon_str[2] - 48)
+        lon_min = (lon_str[3] - 48) * 10 + (lon_str[4] - 48)
+
+    lon_dir = 69 // 'E'
+    if len(fields[6]) > 0:
+        lon_dir = fields[6][0]
+
+    speed = 0
+    if len(fields[7]) > 0:
+        speed = int(fields[7])
+
+    return GPSFix(is_valid, lat_deg, lat_min, lat_dir, lon_deg, lon_min, lon_dir, speed, 1)
+
+fn gps_read_fd(fd: int): str:
+    buf = raw.alloc(256)
+    // syscall 0 = SYS_read(fd, buf, 255)
+    bytes_read = syscall(0, fd, buf, 255)
+    if bytes_read <= 0:
+        raw.free(buf)
+        return ""
+    poke8(buf + bytes_read, 0)
+    res = ""
+    i = 0
+    while i < bytes_read:
+        b = peek8(buf + i)
+        if b == 10 or b == 13:
+            i = bytes_read
+        else:
+            res = res + chr(b)
+            i = i + 1
+    raw.free(buf)
+    return res
+
+global GPS_FD = -1
+
+fn gps_open_device(): int:
+    global GPS_FD
+    if GPS_FD >= 0:
+        return GPS_FD
+    p = raw.alloc(32)
+    dev_str = "/dev/ttyUSB0"
+    i = 0
+    slen = len(dev_str)
+    while i < slen:
+        poke8(p + i, dev_str[i])
+        i = i + 1
+    poke8(p + slen, 0)
+    fd = syscall(2, p, 2048, 0)
+    raw.free(p)
+    if fd >= 0:
+        GPS_FD = fd
+        return fd
+    return -1
+
+mk gps_read(): int:
+    global GPS_FD
+    fd = gps_open_device()
+    if fd >= 0:
+        line = gps_read_fd(fd)
+        if len(line) > 0:
+            fix = gps_parse_gprmc(line)
+            return fix.valid
+    return 0

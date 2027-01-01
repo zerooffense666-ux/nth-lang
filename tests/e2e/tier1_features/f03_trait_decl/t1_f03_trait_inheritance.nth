@@ -6,9 +6,26 @@
 # EXPECT_STDOUT_CONTAINS: [PASS] trait hierarchy declared
 
 trait Base:
-    fn base_op(): int
+    fn base_op(self): int
 
 trait Derived(Base):
-    fn derived_op(): int
+    fn derived_op(self): int
+
+struct Calc:
+    val: int
+
+impl Base for Calc:
+    fn base_op(self): int:
+        return self.val * 2
+
+impl Derived for Calc:
+    fn derived_op(self): int:
+        return self.val * 3
+
+c = Calc(10)
+b = c.base_op()
+assert(b == 20, "base_op match")
+d = c.derived_op()
+assert(d == 30, "derived_op match")
 
 print("[PASS] trait hierarchy declared")

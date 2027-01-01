@@ -1,12 +1,12 @@
 // NTH Real Linux Kernel Network Socket Test
 // Direct syscall interaction with Linux network subsystem (AF_INET=2, SOCK_STREAM=1)
 
-banao test_kernel_socket():
+fn test_kernel_socket():
     // 1. Create IPv4 TCP socket (SYS_socket = 41)
     fd = syscall(41, 2, 1, 0)
-    agar fd < 0:
+    if fd < 0:
         print("[FAIL] sys_socket failed")
-        give -1
+        return -1
 
     print("[PASS] Real Linux Kernel TCP Socket created! File Descriptor fd =")
     print(fd)
@@ -33,9 +33,9 @@ banao test_kernel_socket():
     raw.free(addr)
     print("[PASS] sys_close closed socket cleanly. rc =")
     print(c_rc)
-    give 0
+    return 0
 
-banao main():
+fn main():
     test_kernel_socket()
 
 main()

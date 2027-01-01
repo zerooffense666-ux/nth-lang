@@ -1,0 +1,84 @@
+// =============================================================================
+// NTH STRESS TEST: FEATURE 57 - COMPILE-TIME STATIC MEMORY ARENA FOR TENSORS
+// Pure-NTH Zero-Fragmentation Bump Allocator & 50,000 Training Epoch Iterations
+// =============================================================================
+
+import "lib/ai/arena.nth"
+
+fn test_arena(): int:
+    print("=================================================================")
+    print("STRESS TEST: FEATURE 57 - STATIC MEMORY ARENA FOR TENSORS")
+    print("=================================================================")
+
+    // 1. Initialize Static Contiguous Arena (1024 Elements)
+    arena = arena_init(1024)
+    if arena.capacity != 1024 or arena.current_offset != 0:
+        print("[-] FAIL: Arena initialization mismatch")
+        return 1
+
+    print("[TEST 1/5] Static Memory Arena Initialized: 1024 Elements (Pre-Allocated Contiguous Buffer)")
+
+    // 2. O(1) Bump Allocations with 64-Byte Cache Alignment
+    t_a = arena_alloc(arena, 16) // Allocates elements 0..15
+    if t_a.is_valid != 1 or t_a.arena_offset != 0:
+        print("[-] FAIL: Tensor A allocation mismatch: offset=" + str(t_a.arena_offset))
+        return 1
+
+    t_b = arena_alloc(arena, 10) // Next 8-aligned offset is 16; allocates 16..25
+    if t_b.is_valid != 1 or t_b.arena_offset != 16:
+        print("[-] FAIL: Tensor B allocation mismatch: offset=" + str(t_b.arena_offset))
+        return 1
+
+    print("[TEST 2/5] 64-Byte Aligned Bump Allocation Verified: Tensor A at Offset 0, Tensor B at Offset 16")
+
+    // 3. Write & Read Isolated Memory Views
+    arena_set(arena, t_a, 0, 111)
+    arena_set(arena, t_b, 0, 222)
+
+    val_a = arena_get(arena, t_a, 0)
+    val_b = arena_get(arena, t_b, 0)
+    if val_a != 111 or val_b != 222:
+        print("[-] FAIL: Tensor memory isolation failed: A=" + str(val_a) + ", B=" + str(val_b))
+        return 1
+
+    print("[TEST 3/5] Memory Isolation Verified: Tensor A = 111, Tensor B = 222 (Zero Overlap)")
+
+    // 4. Scoped Checkpoint & Activation Rollback (Backprop Invariant)
+    cp = arena_checkpoint(arena)
+    t_temp = arena_alloc(arena, 64) // Temporary forward activations
+    if t_temp.is_valid != 1:
+        print("[-] FAIL: Temp allocation failed")
+        return 1
+
+    arena_restore(arena, cp)
+    if arena.current_offset != cp:
+        print("[-] FAIL: Checkpoint restoration mismatch")
+        return 1
+
+    print("[TEST 4/5] Scoped Activation Checkpoint & Rollback Verified: Offset Restored to " + str(cp))
+
+    // 5. 50,000 Cycle Training Iteration Simulation (Zero cudaMalloc / Zero GC)
+    print("[TEST 5/5] Executing 50,000 Epoch Allocation & Reset Stress Loop...")
+    cycles = 50000
+    c = 0
+    while c < cycles:
+        t1 = arena_alloc(arena, 32)
+        t2 = arena_alloc(arena, 64)
+        t3 = arena_alloc(arena, 128)
+        arena_reset(arena)
+        c = c + 1
+
+    if arena.current_offset != 0 or arena.reset_count != 50000:
+        print("[-] FAIL: Arena state corrupted after 50,000 resets")
+        return 1
+
+    print("[SUCCESS] 50,000 Training Epochs Simulated with Zero Fragmentation and Zero OOM!")
+    print("=================================================================")
+    print("FEATURE 57 VERIFICATION: PASS 100%")
+    print("=================================================================")
+    return 0
+
+fn main():
+    test_arena()
+
+main()

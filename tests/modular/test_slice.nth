@@ -1,0 +1,7 @@
+s = "hello world"
+sub = s[0:5]
+print("sub: ", sub)
+if sub == "hello":
+    print("MATCH")
+else:
+    print("NO MATCH")

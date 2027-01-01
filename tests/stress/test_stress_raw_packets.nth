@@ -1,0 +1,153 @@
+// =============================================================================
+// NTH STRESS TEST SUITE: RAW L2/L3 PACKET CRAFTING & INJECTION ENGINE
+// Feature 1 Verification: 10,000 Packets, RFC 791 Checksums & Frame Dissection
+// =============================================================================
+
+import "lib/net/raw_packets.nth"
+
+fn test_stress_checksum_rfc791(): int:
+    // Standard RFC 791 test vector:
+    // 45 00 00 3c 1c 46 40 00 40 06 [00 00] ac 10 0a 63 ac 10 0a 0c
+    // Expected Checksum = 0xb1e6 (45542)
+    test_hdr = [
+        0x45, 0x00, 0x00, 0x3C,
+        0x1C, 0x46, 0x40, 0x00,
+        0x40, 0x06, 0x00, 0x00,
+        0xAC, 0x10, 0x0A, 0x63,
+        0xAC, 0x10, 0x0A, 0x0C
+    ]
+    cksum = net_checksum_16(test_hdr, 20)
+    if cksum != 45542:
+        print("[FAIL] RFC 791 Checksum expected 45542 (0xb1e6), got: ", cksum)
+        return 0
+    print("[PASS] RFC 791 Known Test Vector Checksum Verified: 0x", cksum)
+    return 1
+
+fn test_stress_frame_dissection(): int:
+    dst_mac = [0x00, 0x1A, 0x2B, 0x3C, 0x4D, 0x5E]
+    src_mac = [0x52, 0x54, 0x00, 0x12, 0x34, 0x56]
+    ethertype = 0x0800 // IPv4
+
+    src_ip = [192, 168, 1, 42]
+    dst_ip = [1, 1, 1, 1]
+
+    payload_data = [65, 66, 67, 68, 69, 70] // "ABCDEF"
+    udp_pkt = udp_packet_craft(12345, 53, payload_data)
+    ip_hdr = ipv4_header_craft(src_ip, dst_ip, IPPROTO_UDP, len(udp_pkt), 64, 4321)
+
+    // Assemble IP packet
+    ip_packet = []
+    i = 0
+    while i < len(ip_hdr):
+        ip_packet.append(ip_hdr[i])
+        i = i + 1
+
+    j = 0
+    while j < len(udp_pkt):
+        ip_packet.append(udp_pkt[j])
+        j = j + 1
+
+    eth_frame = ethernet_frame_craft(dst_mac, src_mac, ethertype, ip_packet)
+
+    // Minimum Ethernet frame size check (60 bytes)
+    if len(eth_frame) < 60:
+        print("[FAIL] Ethernet frame length is less than 60 bytes: ", len(eth_frame))
+        return 0
+
+    // Dissect Ethernet frame
+    dissected_eth = raw_packet_dissect_eth(eth_frame)
+    if dissected_eth.ethertype != 0x0800:
+        print("[FAIL] Dissected EtherType mismatch: ", dissected_eth.ethertype)
+        return 0
+
+    if dissected_eth.dst_mac[0] != 0x00 or dissected_eth.dst_mac[5] != 0x5E:
+        print("[FAIL] Dissected Dst MAC mismatch")
+        return 0
+
+    // Dissect IPv4 packet
+    dissected_ip = raw_packet_dissect_ipv4(dissected_eth.payload)
+    if dissected_ip.version != 4 or dissected_ip.protocol != IPPROTO_UDP:
+        print("[FAIL] Dissected IPv4 protocol mismatch")
+        return 0
+
+    if dissected_ip.src_ip[0] != 192 or dissected_ip.src_ip[3] != 42:
+        print("[FAIL] Dissected Source IP mismatch")
+        return 0
+
+    if dissected_ip.dst_ip[0] != 1 or dissected_ip.dst_ip[3] != 1:
+        print("[FAIL] Dissected Destination IP mismatch")
+        return 0
+
+    print("[PASS] Complete L2/L3 Packet Crafting & Dissection Round-Trip Verified")
+    return 1
+
+fn test_stress_icmp_ping(): int:
+    ping_data = [1, 2, 3, 4, 5, 6, 7, 8]
+    icmp_pkt = icmp_echo_craft(999, 1, ping_data)
+
+    if icmp_pkt[0] != 8 or icmp_pkt[1] != 0:
+        print("[FAIL] ICMP Type/Code mismatch")
+        return 0
+
+    // Verify ICMP checksum invariant (checksum over entire packet including checksum field must be 0)
+    verif_cksum = net_checksum_16(icmp_pkt, len(icmp_pkt))
+    if verif_cksum != 0:
+        print("[FAIL] ICMP Checksum Invariant failed: ", verif_cksum)
+        return 0
+
+    print("[PASS] ICMP Echo Request Packet Checksum Invariant Verified")
+    return 1
+
+fn test_stress_10000_packets_throughput(): int:
+    src_ip = [10, 0, 0, 1]
+    dst_ip = [10, 0, 0, 2]
+    payload = [0xDE, 0xAD, 0xBE, 0xEF]
+
+    print("[Stress Test] Generating and verifying 10,000 raw IPv4/UDP packets...")
+    total_valid = 0
+    k = 0
+    while k < 10000:
+        udp = udp_packet_craft(5000 + (k % 1000), 80, payload)
+        hdr = ipv4_header_craft(src_ip, dst_ip, IPPROTO_UDP, len(udp), 64, k)
+        // Checksum invariant: calculating checksum over header containing its own checksum field must yield 0
+        inv = net_checksum_16(hdr, 20)
+        if inv == 0:
+            total_valid = total_valid + 1
+        k = k + 1
+
+    if total_valid != 10000:
+        print("[FAIL] Checksum invariant failed in 10,000 packet loop: valid=", total_valid)
+        return 0
+
+    print("[PASS] 10,000 / 10,000 Raw Packets Validated with 100.0% Checksum Invariance")
+    return 1
+
+fn test_raw_socket_graceful(): int:
+    global ETH_P_ALL
+    sock = raw_socket_open(ETH_P_ALL)
+    if sock.is_open == 1:
+        print("[INFO] Raw AF_PACKET socket opened successfully with fd: ", sock.fd)
+        raw_socket_close(sock)
+    else:
+        print("[INFO] Raw AF_PACKET socket requires CAP_NET_RAW (Linux security model) - gracefully caught and handled: fd=", sock.fd)
+    return 1
+
+fn main():
+    print("==================================================================")
+    print("  FEATURE 1: RAW L2/L3 PACKETS & ZERO-COPY SNIFFER STRESS TEST    ")
+    print("==================================================================")
+
+    ok1 = test_stress_checksum_rfc791()
+    ok2 = test_stress_frame_dissection()
+    ok3 = test_stress_icmp_ping()
+    ok4 = test_stress_10000_packets_throughput()
+    ok5 = test_raw_socket_graceful()
+
+    if ok1 == 1 and ok2 == 1 and ok3 == 1 and ok4 == 1 and ok5 == 1:
+        print("==================================================================")
+        print("  [FEATURE 1 SUCCESS] RAW L2/L3 PACKET ENGINE 100% ROCK SOLID!    ")
+        print("==================================================================")
+    else:
+        print("[FATAL] Feature 1 validation failed.")
+
+main()

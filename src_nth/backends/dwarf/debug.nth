@@ -1,104 +1,1206 @@
 // =============================================================================
 // NTH SOVEREIGN COMPILER: DWARF 4 DEBUG INFORMATION GENERATOR (src_nth/backends/dwarf/debug.nth)
-// Line Tables, Abbrev Tables, Compilation Units & GDB Source Stepping
+// Pure NTH Full DWARF 4 Specification Generator: .debug_info, .debug_abbrev,
+// .debug_line, .debug_str, DIE Tree Hierarchy & Line Number State Machine Matrix
 // =============================================================================
+
+// -----------------------------------------------------------------------------
+// 1. DWARF 4 Specification Constants & Enumerations
+// -----------------------------------------------------------------------------
+
+// DWARF Tags (DW_TAG_*)
+global DW_TAG_array_type = 0x01
+global DW_TAG_class_type = 0x02
+global DW_TAG_entry_point = 0x03
+global DW_TAG_enumeration_type = 0x04
+global DW_TAG_formal_parameter = 0x05
+global DW_TAG_imported_declaration = 0x08
+global DW_TAG_label = 0x0A
+global DW_TAG_lexical_block = 0x0B
+global DW_TAG_member = 0x0D
+global DW_TAG_pointer_type = 0x0F
+global DW_TAG_reference_type = 0x10
+global DW_TAG_compile_unit = 0x11
+global DW_TAG_string_type = 0x12
+global DW_TAG_structure_type = 0x13
+global DW_TAG_subroutine_type = 0x15
+global DW_TAG_typedef = 0x16
+global DW_TAG_union_type = 0x17
+global DW_TAG_unspecified_parameters = 0x18
+global DW_TAG_inheritance = 0x1C
+global DW_TAG_inlined_subroutine = 0x1D
+global DW_TAG_module = 0x1E
+global DW_TAG_ptr_to_member_type = 0x1F
+global DW_TAG_subrange_type = 0x21
+global DW_TAG_base_type = 0x24
+global DW_TAG_const_type = 0x26
+global DW_TAG_enumerator = 0x28
+global DW_TAG_subprogram = 0x2E
+global DW_TAG_variable = 0x34
+global DW_TAG_unspecified_type = 0x3B
+
+// DWARF Children Flags (DW_CHILDREN_*)
+global DW_CHILDREN_no = 0
+global DW_CHILDREN_yes = 1
+
+// DWARF Attributes (DW_AT_*)
+global DW_AT_sibling = 0x01
+global DW_AT_location = 0x02
+global DW_AT_name = 0x03
+global DW_AT_ordering = 0x09
+global DW_AT_byte_size = 0x0B
+global DW_AT_bit_offset = 0x0C
+global DW_AT_bit_size = 0x0D
+global DW_AT_stmt_list = 0x10
+global DW_AT_low_pc = 0x11
+global DW_AT_high_pc = 0x12
+global DW_AT_language = 0x13
+global DW_AT_comp_dir = 0x1B
+global DW_AT_const_value = 0x1C
+global DW_AT_producer = 0x25
+global DW_AT_prototyped = 0x27
+global DW_AT_return_addr = 0x2A
+global DW_AT_start_scope = 0x2C
+global DW_AT_count = 0x37
+global DW_AT_data_member_location = 0x38
+global DW_AT_decl_column = 0x39
+global DW_AT_decl_file = 0x3A
+global DW_AT_decl_line = 0x3B
+global DW_AT_declaration = 0x3C
+global DW_AT_encoding = 0x3E
+global DW_AT_external = 0x3F
+global DW_AT_frame_base = 0x40
+global DW_AT_type = 0x49
+global DW_AT_use_location = 0x4A
+global DW_AT_variable_parameter = 0x4B
+global DW_AT_entry_pc = 0x52
+global DW_AT_linkage_name = 0x6E
+
+// DWARF Forms (DW_FORM_*)
+global DW_FORM_addr = 0x01
+global DW_FORM_block2 = 0x03
+global DW_FORM_block4 = 0x04
+global DW_FORM_data2 = 0x05
+global DW_FORM_data4 = 0x06
+global DW_FORM_data8 = 0x07
+global DW_FORM_string = 0x08
+global DW_FORM_block = 0x09
+global DW_FORM_block1 = 0x0A
+global DW_FORM_data1 = 0x0B
+global DW_FORM_flag = 0x0C
+global DW_FORM_sdata = 0x0D
+global DW_FORM_strp = 0x0E
+global DW_FORM_udata = 0x0F
+global DW_FORM_ref_addr = 0x10
+global DW_FORM_ref1 = 0x11
+global DW_FORM_ref2 = 0x12
+global DW_FORM_ref4 = 0x13
+global DW_FORM_ref8 = 0x14
+global DW_FORM_ref_udata = 0x15
+global DW_FORM_sec_offset = 0x17
+global DW_FORM_exprloc = 0x18
+global DW_FORM_flag_present = 0x19
+
+// DWARF Base Type Attribute Encodings (DW_ATE_*)
+global DW_ATE_address = 0x01
+global DW_ATE_boolean = 0x02
+global DW_ATE_float = 0x04
+global DW_ATE_signed = 0x05
+global DW_ATE_signed_char = 0x06
+global DW_ATE_unsigned = 0x07
+global DW_ATE_unsigned_char = 0x08
+
+// DWARF Line Standard Opcodes (DW_LNS_*)
+global DW_LNS_copy = 1
+global DW_LNS_advance_pc = 2
+global DW_LNS_advance_line = 3
+global DW_LNS_set_file = 4
+global DW_LNS_set_column = 5
+global DW_LNS_negate_stmt = 6
+global DW_LNS_set_basic_block = 7
+global DW_LNS_const_add_pc = 8
+global DW_LNS_fixed_advance_pc = 9
+global DW_LNS_set_prologue_end = 10
+global DW_LNS_set_epilogue_begin = 11
+global DW_LNS_set_isa = 12
+
+// DWARF Line Extended Opcodes (DW_LNE_*)
+global DW_LNE_end_sequence = 1
+global DW_LNE_set_address = 2
+global DW_LNE_define_file = 3
+global DW_LNE_set_discriminator = 4
+
+// DWARF Location & Expression Operations (DW_OP_*)
+global DW_OP_addr = 0x03
+global DW_OP_deref = 0x06
+global DW_OP_const1u = 0x08
+global DW_OP_const1s = 0x09
+global DW_OP_const2u = 0x0A
+global DW_OP_const2s = 0x0B
+global DW_OP_const4u = 0x0C
+global DW_OP_const4s = 0x0D
+global DW_OP_const8u = 0x0E
+global DW_OP_const8s = 0x0F
+global DW_OP_constu = 0x10
+global DW_OP_consts = 0x11
+global DW_OP_dup = 0x12
+global DW_OP_drop = 0x13
+global DW_OP_over = 0x14
+global DW_OP_pick = 0x15
+global DW_OP_swap = 0x16
+global DW_OP_rot = 0x17
+global DW_OP_plus = 0x22
+global DW_OP_plus_uconst = 0x23
+global DW_OP_lit0 = 0x30
+global DW_OP_reg0 = 0x50
+global DW_OP_reg6 = 0x56 // RBP in x86_64
+global DW_OP_reg7 = 0x57 // RSP in x86_64
+global DW_OP_breg0 = 0x70
+global DW_OP_breg6 = 0x76 // [rbp + offset]
+global DW_OP_fbreg = 0x91 // Frame-base relative offset
+global DW_OP_call_frame_cfa = 0x9C
+
+// Source Languages (DW_LANG_*)
+global DW_LANG_C89 = 0x0001
+global DW_LANG_C = 0x0002
+global DW_LANG_C99 = 0x000C
+global DW_LANG_C11 = 0x001D
+
+// -----------------------------------------------------------------------------
+// 2. High-Performance Byte Buffer & Binary Serialization
+// -----------------------------------------------------------------------------
+
+struct ByteBuffer:
+    bytes: array
+
+fn byte_buffer_new(): ByteBuffer:
+    return ByteBuffer([])
+
+fn bb_append(buf: ByteBuffer, val: int):
+    buf.bytes.append(val & 0xFF)
+
+fn bb_append_byte(buf: ByteBuffer, val: int):
+    buf.bytes.append(val & 0xFF)
+
+fn dwarf_emit_u8(buf: ByteBuffer, val: int):
+    buf.bytes.append(val & 0xFF)
+
+fn dwarf_emit_u16(buf: ByteBuffer, val: int):
+    buf.bytes.append(val & 0xFF)
+    buf.bytes.append((val >> 8) & 0xFF)
+
+fn dwarf_emit_u32(buf: ByteBuffer, val: int):
+    buf.bytes.append(val & 0xFF)
+    buf.bytes.append((val >> 8) & 0xFF)
+    buf.bytes.append((val >> 16) & 0xFF)
+    buf.bytes.append((val >> 24) & 0xFF)
+
+fn dwarf_emit_u64(buf: ByteBuffer, val: int):
+    buf.bytes.append(val & 0xFF)
+    buf.bytes.append((val >> 8) & 0xFF)
+    buf.bytes.append((val >> 16) & 0xFF)
+    buf.bytes.append((val >> 24) & 0xFF)
+    buf.bytes.append((val >> 32) & 0xFF)
+    buf.bytes.append((val >> 40) & 0xFF)
+    buf.bytes.append((val >> 48) & 0xFF)
+    buf.bytes.append((val >> 56) & 0xFF)
+
+fn dwarf_emit_uleb128(buf: ByteBuffer, val: int):
+    v = val
+    if v < 0:
+        v = 0
+    loop_active = 1
+    while loop_active == 1:
+        byte_val = v & 0x7F
+        v = v >> 7
+        if v != 0:
+            byte_val = byte_val | 0x80
+            buf.bytes.append(byte_val)
+        else:
+            buf.bytes.append(byte_val)
+            loop_active = 0
+
+fn dwarf_emit_sleb128(buf: ByteBuffer, val: int):
+    v = val
+    more = 1
+    while more == 1:
+        byte_val = v & 0x7F
+        v = v >> 7
+        sign_bit = byte_val & 0x40
+        if (v == 0 and sign_bit == 0) or (v == -1 and sign_bit != 0):
+            more = 0
+            buf.bytes.append(byte_val)
+        else:
+            byte_val = byte_val | 0x80
+            buf.bytes.append(byte_val)
+
+fn dwarf_str_len(s: int): int:
+    if s == 0:
+        return 0
+    l = 0
+    while (peek(s + l) & 0xFF) != 0:
+        l = l + 1
+    return l
+
+fn dwarf_str_eq(s1: int, s2: int): int:
+    if s1 == s2:
+        return 1
+    if s1 == 0 or s2 == 0:
+        return 0
+    l1 = dwarf_str_len(s1)
+    l2 = dwarf_str_len(s2)
+    if l1 != l2:
+        return 0
+    i = 0
+    while i < l1:
+        c1 = peek(s1 + i) & 0xFF
+        c2 = peek(s2 + i) & 0xFF
+        if c1 != c2:
+            return 0
+        i = i + 1
+    return 1
+
+fn dwarf_emit_string(buf: ByteBuffer, s: int):
+    if s == 0:
+        buf.bytes.append(0)
+        return
+    i = 0
+    loop_active = 1
+    while loop_active == 1:
+        ch = peek(s + i) & 0xFF
+        buf.bytes.append(ch)
+        if ch == 0:
+            loop_active = 0
+        else:
+            i = i + 1
+
+fn dwarf_emit_bytes(buf: ByteBuffer, arr: array):
+    i = 0
+    n = len(arr)
+    while i < n:
+        buf.bytes.append(arr[i] & 0xFF)
+        i = i + 1
+
+fn dwarf_patch_u8(buf: ByteBuffer, offset: int, val: int):
+    buf.bytes[offset] = val & 0xFF
+
+fn dwarf_patch_u16(buf: ByteBuffer, offset: int, val: int):
+    buf.bytes[offset + 0] = val & 0xFF
+    buf.bytes[offset + 1] = (val >> 8) & 0xFF
+
+fn dwarf_patch_u32(buf: ByteBuffer, offset: int, val: int):
+    buf.bytes[offset + 0] = val & 0xFF
+    buf.bytes[offset + 1] = (val >> 8) & 0xFF
+    buf.bytes[offset + 2] = (val >> 16) & 0xFF
+    buf.bytes[offset + 3] = (val >> 24) & 0xFF
+
+fn dwarf_patch_u64(buf: ByteBuffer, offset: int, val: int):
+    buf.bytes[offset + 0] = val & 0xFF
+    buf.bytes[offset + 1] = (val >> 8) & 0xFF
+    buf.bytes[offset + 2] = (val >> 16) & 0xFF
+    buf.bytes[offset + 3] = (val >> 24) & 0xFF
+    buf.bytes[offset + 4] = (val >> 32) & 0xFF
+    buf.bytes[offset + 5] = (val >> 40) & 0xFF
+    buf.bytes[offset + 6] = (val >> 48) & 0xFF
+    buf.bytes[offset + 7] = (val >> 56) & 0xFF
+
+// -----------------------------------------------------------------------------
+// 3. String Table Pool (.debug_str)
+// -----------------------------------------------------------------------------
+
+struct DwarfStrPool:
+    buf: ByteBuffer
+    strings: array
+    offsets: array
+
+fn dwarf_strpool_new(): DwarfStrPool:
+    return DwarfStrPool(byte_buffer_new(), [], [])
+
+fn dwarf_strpool_add(pool: DwarfStrPool, s: str): int:
+    i = 0
+    cnt = len(pool.strings)
+    while i < cnt:
+        if dwarf_str_eq(pool.strings[i], s) == 1:
+            return pool.offsets[i]
+        i = i + 1
+    offset = len(pool.buf.bytes)
+    pool.strings.append(s)
+    pool.offsets.append(offset)
+    dwarf_emit_string(pool.buf, s)
+    return offset
+
+fn dwarf_strpool_get_bytes(pool: DwarfStrPool): array:
+    return pool.buf.bytes
+
+fn dwarf_strpool_size(pool: DwarfStrPool): int:
+    return len(pool.buf.bytes)
+
+// -----------------------------------------------------------------------------
+// 4. Data Models for DWARF Entities
+// -----------------------------------------------------------------------------
 
 struct DwarfLineEntry:
     address: int
     line: int
     column: int
     file_id: int
+    is_stmt: int
+    prologue_end: int
+
+struct DwarfFileEntry:
+    file_name: str
+    dir_index: int
+    mtime: int
+    file_size: int
+
+struct DwarfVarEntry:
+    name: str
+    type_name: str
+    fbreg_offset: int
+    is_global: int
+    vaddr: int
+    decl_file: int
+    decl_line: int
+
+struct DwarfParamEntry:
+    name: str
+    type_name: str
+    fbreg_offset: int
+    decl_file: int
+    decl_line: int
+
+struct DwarfMemberEntry:
+    name: str
+    type_name: str
+    offset_bytes: int
+
+struct DwarfStructEntry:
+    name: str
+    byte_size: int
+    members: array
+    die_offset: int
+
+struct DwarfBaseTypeEntry:
+    name: str
+    byte_size: int
+    encoding: int
+    die_offset: int
+
+struct DwarfFuncEntry:
+    name: str
+    entry_offset: int
+    end_offset: int
+    decl_file: int
+    decl_line: int
+    return_type: str
+    params: array
+    vars: array
+    is_external: int
 
 struct DwarfContext:
     comp_dir: str
     source_file: str
     producer: str
+    str_pool: DwarfStrPool
+    files: array
+    directories: array
     line_entries: array
+    functions: array
+    global_vars: array
+    base_types: array
+    structs: array
+    low_pc: int
+    high_pc: int
+
+// -----------------------------------------------------------------------------
+// 5. Context Methods & Entity Builders
+// -----------------------------------------------------------------------------
 
 fn dwarf_context_new(source_file: str, comp_dir: str): DwarfContext:
-    give DwarfContext(comp_dir, source_file, "Sovereign NTH Compiler v5.0", [])
+    pool = dwarf_strpool_new()
+    ctx = DwarfContext(comp_dir, source_file, "Sovereign NTH Compiler v5.0 Titan-Omega", pool, [], [], [], [], [], [], [], 0x4000B0, 0x4000B0)
+    // Add default directory and primary source file
+    dwarf_add_directory(ctx, comp_dir)
+    dwarf_add_file(ctx, source_file, 1)
+    return ctx
+
+fn dwarf_add_directory(ctx: DwarfContext, dir_path: str): int:
+    i = 0
+    cnt = len(ctx.directories)
+    while i < cnt:
+        if dwarf_str_eq(ctx.directories[i], dir_path) == 1:
+            return i + 1
+        i = i + 1
+    ctx.directories.append(dir_path)
+    return len(ctx.directories)
+
+fn dwarf_add_file(ctx: DwarfContext, file_path: str, dir_idx: int): int:
+    i = 0
+    cnt = len(ctx.files)
+    while i < cnt:
+        f = ctx.files[i]
+        if dwarf_str_eq(f.file_name, file_path) == 1:
+            return i + 1
+        i = i + 1
+    ctx.files.append(DwarfFileEntry(file_path, dir_idx, 0, 0))
+    return len(ctx.files)
 
 fn dwarf_add_line_entry(ctx: DwarfContext, addr: int, line: int, col: int):
-    ctx.line_entries.append(DwarfLineEntry(addr, line, col, 1))
+    ctx.line_entries.append(DwarfLineEntry(addr, line, col, 1, 1, 0))
+
+fn dwarf_add_line_entry_full(ctx: DwarfContext, addr: int, line: int, col: int, file_id: int, is_stmt: int, prologue_end: int):
+    ctx.line_entries.append(DwarfLineEntry(addr, line, col, file_id, is_stmt, prologue_end))
+
+fn dwarf_add_function(ctx: DwarfContext, name: str, entry_off: int, end_off: int):
+    f = DwarfFuncEntry(name, entry_off, end_off, 1, 1, "int", [], [], 1)
+    ctx.functions.append(f)
+
+fn dwarf_add_function_full(ctx: DwarfContext, name: str, entry_off: int, end_off: int, decl_file: int, decl_line: int, ret_type: str, is_external: int): DwarfFuncEntry:
+    f = DwarfFuncEntry(name, entry_off, end_off, decl_file, decl_line, ret_type, [], [], is_external)
+    ctx.functions.append(f)
+    return f
+
+fn dwarf_add_variable(ctx: DwarfContext, name: str, type_name: str, fbreg_offset: int):
+    v = DwarfVarEntry(name, type_name, fbreg_offset, 0, 0, 1, 1)
+    ctx.global_vars.append(v)
+
+fn dwarf_add_global_variable(ctx: DwarfContext, name: str, type_name: str, vaddr: int, decl_file: int, decl_line: int):
+    v = DwarfVarEntry(name, type_name, 0, 1, vaddr, decl_file, decl_line)
+    ctx.global_vars.append(v)
+
+fn dwarf_func_add_param(f: DwarfFuncEntry, name: str, type_name: str, fbreg_offset: int, decl_file: int, decl_line: int):
+    p = DwarfParamEntry(name, type_name, fbreg_offset, decl_file, decl_line)
+    f.params.append(p)
+
+fn dwarf_func_add_var(f: DwarfFuncEntry, name: str, type_name: str, fbreg_offset: int, decl_file: int, decl_line: int):
+    v = DwarfVarEntry(name, type_name, fbreg_offset, 0, 0, decl_file, decl_line)
+    f.vars.append(v)
+
+fn dwarf_add_base_type(ctx: DwarfContext, name: str, byte_size: int, encoding: int):
+    bt = DwarfBaseTypeEntry(name, byte_size, encoding, 0)
+    ctx.base_types.append(bt)
+
+fn dwarf_add_struct_type(ctx: DwarfContext, name: str, byte_size: int): DwarfStructEntry:
+    st = DwarfStructEntry(name, byte_size, [], 0)
+    ctx.structs.append(st)
+    return st
+
+fn dwarf_struct_add_member(s: DwarfStructEntry, name: str, type_name: str, offset_bytes: int):
+    m = DwarfMemberEntry(name, type_name, offset_bytes)
+    s.members.append(m)
+
+// -----------------------------------------------------------------------------
+// 6. Abbreviation Table (.debug_abbrev) Synthesizer
+// -----------------------------------------------------------------------------
+
+fn craft_dwarf_debug_abbrev(): array:
+    DW_TAG_compile_unit = 0x11
+    DW_TAG_subprogram = 0x2E
+    DW_TAG_formal_parameter = 0x05
+    DW_TAG_variable = 0x34
+    DW_TAG_base_type = 0x24
+    DW_TAG_pointer_type = 0x0F
+    DW_TAG_structure_type = 0x13
+    DW_TAG_member = 0x0D
+    DW_TAG_lexical_block = 0x0B
+    DW_TAG_array_type = 0x01
+    DW_TAG_subrange_type = 0x21
+
+    DW_CHILDREN_yes = 1
+    DW_CHILDREN_no = 0
+
+    DW_AT_location = 0x02
+    DW_AT_name = 0x03
+    DW_AT_byte_size = 0x0B
+    DW_AT_stmt_list = 0x10
+    DW_AT_low_pc = 0x11
+    DW_AT_high_pc = 0x12
+    DW_AT_language = 0x13
+    DW_AT_comp_dir = 0x1B
+    DW_AT_producer = 0x25
+    DW_AT_count = 0x37
+    DW_AT_data_member_location = 0x38
+    DW_AT_decl_file = 0x3A
+    DW_AT_decl_line = 0x3B
+    DW_AT_encoding = 0x3E
+    DW_AT_external = 0x3F
+    DW_AT_frame_base = 0x40
+    DW_AT_type = 0x49
+
+    DW_FORM_addr = 0x01
+    DW_FORM_data1 = 0x0B
+    DW_FORM_data2 = 0x05
+    DW_FORM_data4 = 0x06
+    DW_FORM_strp = 0x0E
+    DW_FORM_sec_offset = 0x17
+    DW_FORM_exprloc = 0x18
+    DW_FORM_ref4 = 0x13
+    DW_FORM_flag_present = 0x19
+
+    buf = byte_buffer_new()
+
+    // -------------------------------------------------------------------------
+    // Abbrev 1: DW_TAG_compile_unit (children = 1)
+    // -------------------------------------------------------------------------
+    dwarf_emit_uleb128(buf, 1)
+    dwarf_emit_uleb128(buf, DW_TAG_compile_unit)
+    bb_append(buf, DW_CHILDREN_yes)
+    dwarf_emit_uleb128(buf, DW_AT_producer)
+    dwarf_emit_uleb128(buf, DW_FORM_strp)
+    dwarf_emit_uleb128(buf, DW_AT_language)
+    dwarf_emit_uleb128(buf, DW_FORM_data2)
+    dwarf_emit_uleb128(buf, DW_AT_name)
+    dwarf_emit_uleb128(buf, DW_FORM_strp)
+    dwarf_emit_uleb128(buf, DW_AT_comp_dir)
+    dwarf_emit_uleb128(buf, DW_FORM_strp)
+    dwarf_emit_uleb128(buf, DW_AT_low_pc)
+    dwarf_emit_uleb128(buf, DW_FORM_addr)
+    dwarf_emit_uleb128(buf, DW_AT_high_pc)
+    dwarf_emit_uleb128(buf, DW_FORM_addr)
+    dwarf_emit_uleb128(buf, DW_AT_stmt_list)
+    dwarf_emit_uleb128(buf, DW_FORM_sec_offset)
+    dwarf_emit_uleb128(buf, 0)
+    dwarf_emit_uleb128(buf, 0) // End attributes
+
+    // -------------------------------------------------------------------------
+    // Abbrev 2: DW_TAG_subprogram (children = 1, function with params/locals)
+    // -------------------------------------------------------------------------
+    dwarf_emit_uleb128(buf, 2)
+    dwarf_emit_uleb128(buf, DW_TAG_subprogram)
+    bb_append(buf, DW_CHILDREN_yes)
+    dwarf_emit_uleb128(buf, DW_AT_name)
+    dwarf_emit_uleb128(buf, DW_FORM_strp)
+    dwarf_emit_uleb128(buf, DW_AT_decl_file)
+    dwarf_emit_uleb128(buf, DW_FORM_data1)
+    dwarf_emit_uleb128(buf, DW_AT_decl_line)
+    dwarf_emit_uleb128(buf, DW_FORM_data2)
+    dwarf_emit_uleb128(buf, DW_AT_low_pc)
+    dwarf_emit_uleb128(buf, DW_FORM_addr)
+    dwarf_emit_uleb128(buf, DW_AT_high_pc)
+    dwarf_emit_uleb128(buf, DW_FORM_addr)
+    dwarf_emit_uleb128(buf, DW_AT_frame_base)
+    dwarf_emit_uleb128(buf, DW_FORM_exprloc)
+    dwarf_emit_uleb128(buf, DW_AT_type)
+    dwarf_emit_uleb128(buf, DW_FORM_ref4)
+    dwarf_emit_uleb128(buf, DW_AT_external)
+    dwarf_emit_uleb128(buf, DW_FORM_flag_present)
+    dwarf_emit_uleb128(buf, 0)
+    dwarf_emit_uleb128(buf, 0)
+
+    // -------------------------------------------------------------------------
+    // Abbrev 3: DW_TAG_subprogram (children = 0, leaf function)
+    // -------------------------------------------------------------------------
+    dwarf_emit_uleb128(buf, 3)
+    dwarf_emit_uleb128(buf, DW_TAG_subprogram)
+    bb_append(buf, DW_CHILDREN_no)
+    dwarf_emit_uleb128(buf, DW_AT_name)
+    dwarf_emit_uleb128(buf, DW_FORM_strp)
+    dwarf_emit_uleb128(buf, DW_AT_decl_file)
+    dwarf_emit_uleb128(buf, DW_FORM_data1)
+    dwarf_emit_uleb128(buf, DW_AT_decl_line)
+    dwarf_emit_uleb128(buf, DW_FORM_data2)
+    dwarf_emit_uleb128(buf, DW_AT_low_pc)
+    dwarf_emit_uleb128(buf, DW_FORM_addr)
+    dwarf_emit_uleb128(buf, DW_AT_high_pc)
+    dwarf_emit_uleb128(buf, DW_FORM_addr)
+    dwarf_emit_uleb128(buf, DW_AT_external)
+    dwarf_emit_uleb128(buf, DW_FORM_flag_present)
+    dwarf_emit_uleb128(buf, 0)
+    dwarf_emit_uleb128(buf, 0)
+
+    // -------------------------------------------------------------------------
+    // Abbrev 4: DW_TAG_formal_parameter (children = 0)
+    // -------------------------------------------------------------------------
+    dwarf_emit_uleb128(buf, 4)
+    dwarf_emit_uleb128(buf, DW_TAG_formal_parameter)
+    bb_append(buf, DW_CHILDREN_no)
+    dwarf_emit_uleb128(buf, DW_AT_name)
+    dwarf_emit_uleb128(buf, DW_FORM_strp)
+    dwarf_emit_uleb128(buf, DW_AT_decl_file)
+    dwarf_emit_uleb128(buf, DW_FORM_data1)
+    dwarf_emit_uleb128(buf, DW_AT_decl_line)
+    dwarf_emit_uleb128(buf, DW_FORM_data2)
+    dwarf_emit_uleb128(buf, DW_AT_type)
+    dwarf_emit_uleb128(buf, DW_FORM_ref4)
+    dwarf_emit_uleb128(buf, DW_AT_location)
+    dwarf_emit_uleb128(buf, DW_FORM_exprloc)
+    dwarf_emit_uleb128(buf, 0)
+    dwarf_emit_uleb128(buf, 0)
+
+    // -------------------------------------------------------------------------
+    // Abbrev 5: DW_TAG_variable (children = 0, local variable)
+    // -------------------------------------------------------------------------
+    dwarf_emit_uleb128(buf, 5)
+    dwarf_emit_uleb128(buf, DW_TAG_variable)
+    bb_append(buf, DW_CHILDREN_no)
+    dwarf_emit_uleb128(buf, DW_AT_name)
+    dwarf_emit_uleb128(buf, DW_FORM_strp)
+    dwarf_emit_uleb128(buf, DW_AT_decl_file)
+    dwarf_emit_uleb128(buf, DW_FORM_data1)
+    dwarf_emit_uleb128(buf, DW_AT_decl_line)
+    dwarf_emit_uleb128(buf, DW_FORM_data2)
+    dwarf_emit_uleb128(buf, DW_AT_type)
+    dwarf_emit_uleb128(buf, DW_FORM_ref4)
+    dwarf_emit_uleb128(buf, DW_AT_location)
+    dwarf_emit_uleb128(buf, DW_FORM_exprloc)
+    dwarf_emit_uleb128(buf, 0)
+    dwarf_emit_uleb128(buf, 0)
+
+    // -------------------------------------------------------------------------
+    // Abbrev 6: DW_TAG_variable (children = 0, global variable)
+    // -------------------------------------------------------------------------
+    dwarf_emit_uleb128(buf, 6)
+    dwarf_emit_uleb128(buf, DW_TAG_variable)
+    bb_append(buf, DW_CHILDREN_no)
+    dwarf_emit_uleb128(buf, DW_AT_name)
+    dwarf_emit_uleb128(buf, DW_FORM_strp)
+    dwarf_emit_uleb128(buf, DW_AT_decl_file)
+    dwarf_emit_uleb128(buf, DW_FORM_data1)
+    dwarf_emit_uleb128(buf, DW_AT_decl_line)
+    dwarf_emit_uleb128(buf, DW_FORM_data2)
+    dwarf_emit_uleb128(buf, DW_AT_type)
+    dwarf_emit_uleb128(buf, DW_FORM_ref4)
+    dwarf_emit_uleb128(buf, DW_AT_external)
+    dwarf_emit_uleb128(buf, DW_FORM_flag_present)
+    dwarf_emit_uleb128(buf, DW_AT_location)
+    dwarf_emit_uleb128(buf, DW_FORM_exprloc)
+    dwarf_emit_uleb128(buf, 0)
+    dwarf_emit_uleb128(buf, 0)
+
+    // -------------------------------------------------------------------------
+    // Abbrev 7: DW_TAG_base_type (children = 0, int, bool, float, etc.)
+    // -------------------------------------------------------------------------
+    dwarf_emit_uleb128(buf, 7)
+    dwarf_emit_uleb128(buf, DW_TAG_base_type)
+    bb_append(buf, DW_CHILDREN_no)
+    dwarf_emit_uleb128(buf, DW_AT_name)
+    dwarf_emit_uleb128(buf, DW_FORM_strp)
+    dwarf_emit_uleb128(buf, DW_AT_byte_size)
+    dwarf_emit_uleb128(buf, DW_FORM_data1)
+    dwarf_emit_uleb128(buf, DW_AT_encoding)
+    dwarf_emit_uleb128(buf, DW_FORM_data1)
+    dwarf_emit_uleb128(buf, 0)
+    dwarf_emit_uleb128(buf, 0)
+
+    // -------------------------------------------------------------------------
+    // Abbrev 8: DW_TAG_pointer_type (children = 0)
+    // -------------------------------------------------------------------------
+    dwarf_emit_uleb128(buf, 8)
+    dwarf_emit_uleb128(buf, DW_TAG_pointer_type)
+    bb_append(buf, DW_CHILDREN_no)
+    dwarf_emit_uleb128(buf, DW_AT_byte_size)
+    dwarf_emit_uleb128(buf, DW_FORM_data1)
+    dwarf_emit_uleb128(buf, DW_AT_type)
+    dwarf_emit_uleb128(buf, DW_FORM_ref4)
+    dwarf_emit_uleb128(buf, 0)
+    dwarf_emit_uleb128(buf, 0)
+
+    // -------------------------------------------------------------------------
+    // Abbrev 9: DW_TAG_structure_type (children = 1, struct container)
+    // -------------------------------------------------------------------------
+    dwarf_emit_uleb128(buf, 9)
+    dwarf_emit_uleb128(buf, DW_TAG_structure_type)
+    bb_append(buf, DW_CHILDREN_yes)
+    dwarf_emit_uleb128(buf, DW_AT_name)
+    dwarf_emit_uleb128(buf, DW_FORM_strp)
+    dwarf_emit_uleb128(buf, DW_AT_byte_size)
+    dwarf_emit_uleb128(buf, DW_FORM_data4)
+    dwarf_emit_uleb128(buf, DW_AT_decl_file)
+    dwarf_emit_uleb128(buf, DW_FORM_data1)
+    dwarf_emit_uleb128(buf, DW_AT_decl_line)
+    dwarf_emit_uleb128(buf, DW_FORM_data2)
+    dwarf_emit_uleb128(buf, 0)
+    dwarf_emit_uleb128(buf, 0)
+
+    // -------------------------------------------------------------------------
+    // Abbrev 10: DW_TAG_member (children = 0, struct member field)
+    // -------------------------------------------------------------------------
+    dwarf_emit_uleb128(buf, 10)
+    dwarf_emit_uleb128(buf, DW_TAG_member)
+    bb_append(buf, DW_CHILDREN_no)
+    dwarf_emit_uleb128(buf, DW_AT_name)
+    dwarf_emit_uleb128(buf, DW_FORM_strp)
+    dwarf_emit_uleb128(buf, DW_AT_type)
+    dwarf_emit_uleb128(buf, DW_FORM_ref4)
+    dwarf_emit_uleb128(buf, DW_AT_data_member_location)
+    dwarf_emit_uleb128(buf, DW_FORM_data4)
+    dwarf_emit_uleb128(buf, 0)
+    dwarf_emit_uleb128(buf, 0)
+
+    // -------------------------------------------------------------------------
+    // Abbrev 11: DW_TAG_lexical_block (children = 1)
+    // -------------------------------------------------------------------------
+    dwarf_emit_uleb128(buf, 11)
+    dwarf_emit_uleb128(buf, DW_TAG_lexical_block)
+    bb_append(buf, DW_CHILDREN_yes)
+    dwarf_emit_uleb128(buf, DW_AT_low_pc)
+    dwarf_emit_uleb128(buf, DW_FORM_addr)
+    dwarf_emit_uleb128(buf, DW_AT_high_pc)
+    dwarf_emit_uleb128(buf, DW_FORM_addr)
+    dwarf_emit_uleb128(buf, 0)
+    dwarf_emit_uleb128(buf, 0)
+
+    // -------------------------------------------------------------------------
+    // Abbrev 12: DW_TAG_array_type (children = 1)
+    // -------------------------------------------------------------------------
+    dwarf_emit_uleb128(buf, 12)
+    dwarf_emit_uleb128(buf, DW_TAG_array_type)
+    bb_append(buf, DW_CHILDREN_yes)
+    dwarf_emit_uleb128(buf, DW_AT_type)
+    dwarf_emit_uleb128(buf, DW_FORM_ref4)
+    dwarf_emit_uleb128(buf, 0)
+    dwarf_emit_uleb128(buf, 0)
+
+    // -------------------------------------------------------------------------
+    // Abbrev 13: DW_TAG_subrange_type (children = 0)
+    // -------------------------------------------------------------------------
+    dwarf_emit_uleb128(buf, 13)
+    dwarf_emit_uleb128(buf, DW_TAG_subrange_type)
+    bb_append(buf, DW_CHILDREN_no)
+    dwarf_emit_uleb128(buf, DW_AT_type)
+    dwarf_emit_uleb128(buf, DW_FORM_ref4)
+    dwarf_emit_uleb128(buf, DW_AT_count)
+    dwarf_emit_uleb128(buf, DW_FORM_data4)
+    dwarf_emit_uleb128(buf, 0)
+    dwarf_emit_uleb128(buf, 0)
+
+    // End of Abbreviation Table (0 terminator)
+    bb_append(buf, 0)
+
+    return buf.bytes
+
+// -----------------------------------------------------------------------------
+// 7. Line Number Table Generator (.debug_line)
+// -----------------------------------------------------------------------------
 
 fn craft_dwarf_debug_line(ctx: DwarfContext): array:
-    // DWARF 4 .debug_line section synthesizer
-    // Header (unit_length, version=4, header_length, min_inst_length=1, default_is_stmt=1, line_base=-5, line_range=14, opcode_base=13)
-    bytes = []
-    // Placeholder 4-byte length
-    bytes.append(0)
-    bytes.append(0)
-    bytes.append(0)
-    bytes.append(0)
+    DW_LNS_copy = 1
+    DW_LNS_advance_pc = 2
+    DW_LNS_advance_line = 3
+    DW_LNS_set_file = 4
+    DW_LNS_set_column = 5
+    DW_LNS_set_prologue_end = 10
+    DW_LNE_end_sequence = 1
+    DW_LNE_set_address = 2
 
-    // Version: 4
-    bytes.append(4)
-    bytes.append(0)
+    buf = byte_buffer_new()
 
-    // Header length placeholder
-    bytes.append(0)
-    bytes.append(0)
-    bytes.append(0)
-    bytes.append(0)
+    // 1. Placeholder 4-byte unit_length
+    dwarf_emit_u32(buf, 0)
 
-    // min_inst_length, max_ops_per_inst, default_is_stmt, line_base, line_range, opcode_base
-    bytes.append(1)
-    bytes.append(1)
-    bytes.append(1)
-    bytes.append(251) // -5 in two's complement
-    bytes.append(14)
-    bytes.append(13)
+    // 2. DWARF Version: 4 (2 bytes)
+    dwarf_emit_u16(buf, 4)
 
-    // Standard opcode lengths (12 bytes)
+    // 3. Placeholder 4-byte header_length
+    hdr_len_pos = len(buf.bytes)
+    dwarf_emit_u32(buf, 0)
+    hdr_start = len(buf.bytes)
+
+    // 4. State machine configuration bytes:
+    bb_append(buf, 1)   // min_inst_length = 1
+    bb_append(buf, 1)   // max_ops_per_inst = 1 (DWARF 4 standard)
+    bb_append(buf, 1)   // default_is_stmt = 1
+    bb_append(buf, 251) // line_base = -5 (two's complement 251)
+    bb_append(buf, 14)  // line_range = 14
+    bb_append(buf, 13)  // opcode_base = 13
+
+    // Standard opcode lengths (12 bytes for opcodes 1 to 12)
+    // Opcode 1 (copy): 0, Opcode 2 (advance_pc): 1, Opcode 3 (advance_line): 1,
+    // Opcode 4 (set_file): 1, Opcode 5 (set_column): 1, Opcode 6 (negate_stmt): 0,
+    // Opcode 7 (set_basic_block): 0, Opcode 8 (const_add_pc): 0, Opcode 9 (fixed_advance_pc): 1,
+    // Opcode 10 (set_prologue_end): 0, Opcode 11 (set_epilogue_begin): 0, Opcode 12 (set_isa): 1
     op_lens = [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]
     k = 0
-    jabtak k < 12:
-        bytes.append(op_lens[k])
+    while k < 12:
+        bb_append(buf, op_lens[k])
         k = k + 1
 
-    // Include directories: 1 entry, terminated by 0
-    dir_str = ctx.comp_dir
-    di = 0
-    jabtak di < len(dir_str):
-        bytes.append(dir_str[di])
-        di = di + 1
-    bytes.append(0) // string null term
-    bytes.append(0) // dir list end
+    // 5. Include Directories Table
+    d_idx = 0
+    d_cnt = len(ctx.directories)
+    while d_idx < d_cnt:
+        dwarf_emit_string(buf, ctx.directories[d_idx])
+        d_idx = d_idx + 1
+    bb_append(buf, 0) // End of directory table
 
-    // File names: 1 entry (source_file, dir_idx 1, mtime 0, len 0)
-    file_str = ctx.source_file
+    // 6. File Names Table (name, dir_idx, mtime, file_size)
+    f_idx = 0
+    f_cnt = len(ctx.files)
+    while f_idx < f_cnt:
+        fe = ctx.files[f_idx]
+        dwarf_emit_string(buf, fe.file_name)
+        dwarf_emit_uleb128(buf, fe.dir_index)
+        dwarf_emit_uleb128(buf, fe.mtime)
+        dwarf_emit_uleb128(buf, fe.file_size)
+        f_idx = f_idx + 1
+    bb_append(buf, 0) // End of file names table
+
+    // Patch header_length
+    hdr_len = len(buf.bytes) - hdr_start
+    dwarf_patch_u32(buf, hdr_len_pos, hdr_len)
+
+    // 7. Line Number Program Execution
+    cur_pc = ctx.low_pc
+    cur_line = 1
+    cur_file = 1
+    cur_col = 0
+
+    // Set initial address: DW_LNE_set_address (0x00, len 9, 0x02, uint64 addr)
+    bb_append(buf, 0)
+    dwarf_emit_uleb128(buf, 9)
+    bb_append(buf, DW_LNE_set_address)
+    dwarf_emit_u64(buf, cur_pc)
+
+    l_cnt = len(ctx.line_entries)
+    if l_cnt > 0:
+        li = 0
+        while li < l_cnt:
+            entry = ctx.line_entries[li]
+            next_pc = entry.address
+            target_line = entry.line
+            if target_line <= 0:
+                target_line = 1
+
+            // Check file switch
+            if entry.file_id != cur_file and entry.file_id > 0:
+                bb_append(buf, DW_LNS_set_file)
+                dwarf_emit_uleb128(buf, entry.file_id)
+                cur_file = entry.file_id
+
+            // Check column switch
+            if entry.column != cur_col and entry.column > 0:
+                bb_append(buf, DW_LNS_set_column)
+                dwarf_emit_uleb128(buf, entry.column)
+                cur_col = entry.column
+
+            // Check prologue end
+            if entry.prologue_end == 1:
+                bb_append(buf, DW_LNS_set_prologue_end)
+
+            pc_delta = 0
+            if next_pc > cur_pc:
+                pc_delta = next_pc - cur_pc
+            line_delta = target_line - cur_line
+
+            // Try DWARF special opcode:
+            // special_opcode = (line_delta - line_base) + (line_range * pc_delta) + opcode_base
+            // line_base is -5, line_range is 14, opcode_base is 13
+            sp_opcode = (line_delta + 5) + (14 * pc_delta) + 13
+            if line_delta >= -5 and line_delta < 9 and sp_opcode >= 13 and sp_opcode <= 255:
+                bb_append(buf, sp_opcode)
+            else:
+                if pc_delta > 0:
+                    bb_append(buf, DW_LNS_advance_pc)
+                    dwarf_emit_uleb128(buf, pc_delta)
+                if line_delta != 0:
+                    bb_append(buf, DW_LNS_advance_line)
+                    dwarf_emit_sleb128(buf, line_delta)
+                bb_append(buf, DW_LNS_copy)
+
+            cur_pc = next_pc
+            cur_line = target_line
+            li = li + 1
+    else:
+        bb_append(buf, DW_LNS_copy)
+
+    // Advance to end of code if high_pc > cur_pc
+    if ctx.high_pc > cur_pc:
+        rem_pc = ctx.high_pc - cur_pc
+        bb_append(buf, DW_LNS_advance_pc)
+        dwarf_emit_uleb128(buf, rem_pc)
+
+    // DW_LNE_end_sequence (0x00, len 1, 0x01)
+    bb_append(buf, 0)
+    dwarf_emit_uleb128(buf, 1)
+    bb_append(buf, DW_LNE_end_sequence)
+
+    // Patch unit_length (total length minus 4 bytes)
+    unit_sz = len(buf.bytes) - 4
+    dwarf_patch_u32(buf, 0, unit_sz)
+
+    return buf.bytes
+
+// -----------------------------------------------------------------------------
+// 8. Compilation Unit DIE Tree (.debug_info) Synthesizer
+// -----------------------------------------------------------------------------
+
+fn craft_dwarf_debug_info(ctx: DwarfContext, entry_vaddr: int, code_size: int): array:
+    DW_ATE_address = 0x01
+    DW_ATE_boolean = 0x02
+    DW_ATE_float = 0x04
+    DW_ATE_signed = 0x05
+    DW_OP_addr = 0x03
+    DW_OP_fbreg = 0x91
+    DW_LANG_C99 = 0x000C
+
+    buf = byte_buffer_new()
+    ctx.low_pc = entry_vaddr
+    ctx.high_pc = entry_vaddr + code_size
+
+    // 1. Placeholder 4-byte unit_length
+    dwarf_emit_u32(buf, 0)
+
+    // 2. DWARF Version: 4
+    dwarf_emit_u16(buf, 4)
+
+    // 3. debug_abbrev_offset: 0
+    dwarf_emit_u32(buf, 0)
+
+    // 4. address_size: 8 (x86_64 target)
+    bb_append(buf, 8)
+
+    // 5. Intern Root Strings in String Pool
+    prod_off = dwarf_strpool_add(ctx.str_pool, ctx.producer)
+    src_off  = dwarf_strpool_add(ctx.str_pool, ctx.source_file)
+    dir_off  = dwarf_strpool_add(ctx.str_pool, ctx.comp_dir)
+
+    // 6. Root Compilation Unit DIE (Abbrev 1)
+    dwarf_emit_uleb128(buf, 1)
+    dwarf_emit_u32(buf, prod_off)     // DW_AT_producer (DW_FORM_strp)
+    dwarf_emit_u16(buf, DW_LANG_C99)  // DW_AT_language (DW_FORM_data2)
+    dwarf_emit_u32(buf, src_off)      // DW_AT_name (DW_FORM_strp)
+    dwarf_emit_u32(buf, dir_off)      // DW_AT_comp_dir (DW_FORM_strp)
+    dwarf_emit_u64(buf, ctx.low_pc)   // DW_AT_low_pc (DW_FORM_addr)
+    dwarf_emit_u64(buf, ctx.high_pc)  // DW_AT_high_pc (DW_FORM_addr)
+    dwarf_emit_u32(buf, 0)            // DW_AT_stmt_list (offset 0 in .debug_line)
+
+    // 7. Base Types (Abbrev 7: name strp, byte_size data1, encoding data1)
+    // 7.1 'int' (8 bytes, signed)
+    int_die_off = len(buf.bytes)
+    name_int_off = dwarf_strpool_add(ctx.str_pool, "int")
+    dwarf_emit_uleb128(buf, 7)
+    dwarf_emit_u32(buf, name_int_off)
+    bb_append(buf, 8)
+    bb_append(buf, DW_ATE_signed)
+
+    // 7.2 'bool' (1 byte, boolean)
+    bool_die_off = len(buf.bytes)
+    name_bool_off = dwarf_strpool_add(ctx.str_pool, "bool")
+    dwarf_emit_uleb128(buf, 7)
+    dwarf_emit_u32(buf, name_bool_off)
+    bb_append(buf, 1)
+    bb_append(buf, DW_ATE_boolean)
+
+    // 7.3 'str' (8 bytes, address pointer)
+    str_die_off = len(buf.bytes)
+    name_str_off = dwarf_strpool_add(ctx.str_pool, "str")
+    dwarf_emit_uleb128(buf, 7)
+    dwarf_emit_u32(buf, name_str_off)
+    bb_append(buf, 8)
+    bb_append(buf, DW_ATE_address)
+
+    // 7.4 'float' (8 bytes, IEEE-754 float)
+    float_die_off = len(buf.bytes)
+    name_flt_off = dwarf_strpool_add(ctx.str_pool, "float")
+    dwarf_emit_uleb128(buf, 7)
+    dwarf_emit_u32(buf, name_flt_off)
+    bb_append(buf, 8)
+    bb_append(buf, DW_ATE_float)
+
+    // 7.5 Pointer Type (Abbrev 8: byte_size 8, type int_die_off)
+    ptr_die_off = len(buf.bytes)
+    dwarf_emit_uleb128(buf, 8)
+    bb_append(buf, 8)
+    dwarf_emit_u32(buf, int_die_off)
+
+    // 8. Custom Base Types Registered in Context
+    ti = 0
+    t_cnt = len(ctx.base_types)
+    while ti < t_cnt:
+        bt = ctx.base_types[ti]
+        bt.die_offset = len(buf.bytes)
+        bt_name_off = dwarf_strpool_add(ctx.str_pool, bt.name)
+        dwarf_emit_uleb128(buf, 7)
+        dwarf_emit_u32(buf, bt_name_off)
+        bb_append(buf, bt.byte_size)
+        bb_append(buf, bt.encoding)
+        ti = ti + 1
+
+    // 9. Structure Types (Abbrev 9) & Members (Abbrev 10)
+    si = 0
+    s_cnt = len(ctx.structs)
+    while si < s_cnt:
+        st = ctx.structs[si]
+        st.die_offset = len(buf.bytes)
+        st_name_off = dwarf_strpool_add(ctx.str_pool, st.name)
+        dwarf_emit_uleb128(buf, 9)
+        dwarf_emit_u32(buf, st_name_off)
+        dwarf_emit_u32(buf, st.byte_size)
+        bb_append(buf, 1) // decl_file
+        dwarf_emit_u16(buf, 1) // decl_line
+
+        // Structure Members
+        mi = 0
+        m_cnt = len(st.members)
+        while mi < m_cnt:
+            mem = st.members[mi]
+            m_name_off = dwarf_strpool_add(ctx.str_pool, mem.name)
+            dwarf_emit_uleb128(buf, 10)
+            dwarf_emit_u32(buf, m_name_off)
+            dwarf_emit_u32(buf, int_die_off) // default member type: int
+            dwarf_emit_u32(buf, mem.offset_bytes)
+            mi = mi + 1
+
+        bb_append(buf, 0) // End of structure members
+        si = si + 1
+
+    // 10. Global Variables (Abbrev 6: name, decl_file, decl_line, type, external, location)
+    vi = 0
+    v_cnt = len(ctx.global_vars)
+    while vi < v_cnt:
+        v = ctx.global_vars[vi]
+        v_name_off = dwarf_strpool_add(ctx.str_pool, v.name)
+        dwarf_emit_uleb128(buf, 6)
+        dwarf_emit_u32(buf, v_name_off)
+        bb_append(buf, v.decl_file)
+        dwarf_emit_u16(buf, v.decl_line)
+        dwarf_emit_u32(buf, int_die_off)
+        // Expression location: DW_OP_addr (0x03) + 8-byte address
+        dwarf_emit_uleb128(buf, 9) // expr length: 9 bytes
+        bb_append(buf, DW_OP_addr)
+        dwarf_emit_u64(buf, v.vaddr)
+        vi = vi + 1
+
+    // 11. Subprograms DIEs (Functions)
+    // 11.1 Main function DIE
+    main_name_off = dwarf_strpool_add(ctx.str_pool, "main")
+    dwarf_emit_uleb128(buf, 3) // Abbrev 3: subprogram without children
+    dwarf_emit_u32(buf, main_name_off)
+    bb_append(buf, 1) // decl_file: 1
+    dwarf_emit_u16(buf, 1) // decl_line: 1
+    dwarf_emit_u64(buf, ctx.low_pc)
+    dwarf_emit_u64(buf, ctx.high_pc)
+
+    // 11.2 User functions from context
     fi = 0
-    jabtak fi < len(file_str):
-        bytes.append(file_str[fi])
+    f_cnt = len(ctx.functions)
+    while fi < f_cnt:
+        fn_entry = ctx.functions[fi]
+        fn_name_off = dwarf_strpool_add(ctx.str_pool, fn_entry.name)
+        fn_low = entry_vaddr + fn_entry.entry_offset
+        fn_high = entry_vaddr + fn_entry.end_offset
+        if fn_high <= fn_low:
+            fn_high = fn_low + 64
+
+        has_locals = 0
+        if len(fn_entry.params) > 0 or len(fn_entry.vars) > 0:
+            has_locals = 1
+
+        if has_locals == 1:
+            // Abbrev 2: subprogram with children
+            dwarf_emit_uleb128(buf, 2)
+            dwarf_emit_u32(buf, fn_name_off)
+            bb_append(buf, fn_entry.decl_file)
+            dwarf_emit_u16(buf, fn_entry.decl_line)
+            dwarf_emit_u64(buf, fn_low)
+            dwarf_emit_u64(buf, fn_high)
+            // Frame base: DW_OP_fbreg (0x91, 0)
+            dwarf_emit_uleb128(buf, 2)
+            bb_append(buf, DW_OP_fbreg)
+            dwarf_emit_sleb128(buf, 0)
+            dwarf_emit_u32(buf, int_die_off) // return type ref
+
+            // Emit formal parameters (Abbrev 4)
+            pi = 0
+            p_cnt = len(fn_entry.params)
+            while pi < p_cnt:
+                param = fn_entry.params[pi]
+                p_name_off = dwarf_strpool_add(ctx.str_pool, param.name)
+                dwarf_emit_uleb128(buf, 4)
+                dwarf_emit_u32(buf, p_name_off)
+                bb_append(buf, param.decl_file)
+                dwarf_emit_u16(buf, param.decl_line)
+                dwarf_emit_u32(buf, int_die_off)
+                // Location expression: DW_OP_fbreg + offset
+                dwarf_emit_uleb128(buf, 2)
+                bb_append(buf, DW_OP_fbreg)
+                dwarf_emit_sleb128(buf, param.fbreg_offset)
+                pi = pi + 1
+
+            // Emit local variables (Abbrev 5)
+            lvi = 0
+            lv_cnt = len(fn_entry.vars)
+            while lvi < lv_cnt:
+                lvar = fn_entry.vars[lvi]
+                lv_name_off = dwarf_strpool_add(ctx.str_pool, lvar.name)
+                dwarf_emit_uleb128(buf, 5)
+                dwarf_emit_u32(buf, lv_name_off)
+                bb_append(buf, lvar.decl_file)
+                dwarf_emit_u16(buf, lvar.decl_line)
+                dwarf_emit_u32(buf, int_die_off)
+                // Location expression: DW_OP_fbreg + offset
+                dwarf_emit_uleb128(buf, 2)
+                bb_append(buf, DW_OP_fbreg)
+                dwarf_emit_sleb128(buf, lvar.fbreg_offset)
+                lvi = lvi + 1
+
+            bb_append(buf, 0) // End of subprogram children
+        else:
+            // Abbrev 3: subprogram without children
+            dwarf_emit_uleb128(buf, 3)
+            dwarf_emit_u32(buf, fn_name_off)
+            bb_append(buf, fn_entry.decl_file)
+            dwarf_emit_u16(buf, fn_entry.decl_line)
+            dwarf_emit_u64(buf, fn_low)
+            dwarf_emit_u64(buf, fn_high)
+
         fi = fi + 1
-    bytes.append(0) // file string null term
-    bytes.append(1) // dir_idx: 1
-    bytes.append(0) // mtime: 0
-    bytes.append(0) // file len: 0
-    bytes.append(0) // file list end
 
-    // Encode line entries
-    li = 0
-    jabtak li < len(ctx.line_entries):
-        entry = ctx.line_entries[li]
-        // DW_LNS_advance_pc
-        bytes.append(2)
-        bytes.append(4) // delta pc
-        // DW_LNS_advance_line
-        bytes.append(3)
-        bytes.append(entry.line & 0x7F)
-        // DW_LNS_copy
-        bytes.append(1)
-        li = li + 1
+    // End of compilation unit children (Null DIE: single 0 byte)
+    bb_append(buf, 0)
 
-    // DW_LNE_end_sequence
-    bytes.append(0)
-    bytes.append(1)
-    bytes.append(1)
+    // Patch unit_length (total length minus 4 bytes)
+    total_sz = len(buf.bytes) - 4
+    dwarf_patch_u32(buf, 0, total_sz)
 
-    give bytes
+    return buf.bytes
+
+// -----------------------------------------------------------------------------
+// 9. Master DWARF Section Crafting & Integration
+// -----------------------------------------------------------------------------
+
+struct DwarfSections:
+    info: array
+    abbrev: array
+    line: array
+    str_pool: array
+
+fn craft_dwarf_debug_str(ctx: DwarfContext): array:
+    return dwarf_strpool_get_bytes(ctx.str_pool)
+
+fn craft_dwarf_all_sections(ctx: DwarfContext, entry_vaddr: int, code_size: int): DwarfSections:
+    abbrev_bytes = craft_dwarf_debug_abbrev()
+    line_bytes   = craft_dwarf_debug_line(ctx)
+    info_bytes   = craft_dwarf_debug_info(ctx, entry_vaddr, code_size)
+    str_bytes    = craft_dwarf_debug_str(ctx)
+
+    return DwarfSections(info_bytes, abbrev_bytes, line_bytes, str_bytes)
 
 fn emit_dwarf_debug_line(ctx: DwarfContext, out_path: str): int:
     bytes = craft_dwarf_debug_line(ctx)
     file.write_bytes(out_path, bytes)
-    give 0
+    return 0
+
+fn emit_dwarf_debug_info(ctx: DwarfContext, entry_vaddr: int, code_size: int, out_path: str): int:
+    bytes = craft_dwarf_debug_info(ctx, entry_vaddr, code_size)
+    file.write_bytes(out_path, bytes)
+    return 0
+
+fn emit_dwarf_debug_abbrev(out_path: str): int:
+    bytes = craft_dwarf_debug_abbrev()
+    file.write_bytes(out_path, bytes)
+    return 0
+
+fn emit_dwarf_debug_str(ctx: DwarfContext, out_path: str): int:
+    bytes = craft_dwarf_debug_str(ctx)
+    file.write_bytes(out_path, bytes)
+    return 0
+
+fn dwarf_dump_summary(ctx: DwarfContext):
+    print("=== Sovereign DWARF 4 Generation Summary ===")
+    print("  • Source File   : ", ctx.source_file)
+    print("  • Comp Directory: ", ctx.comp_dir)
+    print("  • Line Entries  : ", len(ctx.line_entries))
+    print("  • Functions     : ", len(ctx.functions))
+    print("  • Global Vars   : ", len(ctx.global_vars))
+    print("  • String Pool   : ", dwarf_strpool_size(ctx.str_pool), " bytes")

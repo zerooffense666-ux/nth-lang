@@ -1,8 +1,8 @@
 x = 1.5 + 2.5
-dikhao(x)
+print(x)
 y = 10.0 - 2.5
-dikhao(y)
+print(y)
 z = 2.0 * 3.5
-dikhao(z)
+print(z)
 w = 9.0 / 2.0
-dikhao(w)
+print(w)

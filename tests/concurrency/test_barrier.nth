@@ -1,0 +1,87 @@
+// =============================================================================
+// TEST: test_barrier.nth
+// FEATURE: R5 - Multi-Core Worker Rendezvous Barrier
+// MILESTONE: M5
+// EXPECT_EXIT: 0
+// EXPECT_STDOUT_CONTAINS: [PASS] test_barrier verified
+// =============================================================================
+
+import "lib/channel.nth"
+
+struct BarrierTaskConfig:
+    barrier: Barrier
+    waitgroup: WaitGroup
+    shared_buf: int
+    worker_id: int
+
+fn barrier_worker(cfg):
+    b = cfg.barrier
+    wg = cfg.waitgroup
+    buf = cfg.shared_buf
+    wid = cfg.worker_id
+
+    // Phase 1: Write local phase-1 value
+    poke64(buf + wid * 8, wid * 10)
+    
+    // Rendezvous at Barrier: wait for all 4 threads to complete Phase 1
+    barrier_wait(b)
+    
+    // Phase 2: Verify all 4 threads have completed Phase 1
+    v0 = peek64(buf + 0 * 8)
+    v1 = peek64(buf + 1 * 8)
+    v2 = peek64(buf + 2 * 8)
+    v3 = peek64(buf + 3 * 8)
+    assert(v0 == 0, "Phase 1 worker 0 verified")
+    assert(v1 == 10, "Phase 1 worker 1 verified")
+    assert(v2 == 20, "Phase 1 worker 2 verified")
+    assert(v3 == 30, "Phase 1 worker 3 verified")
+    
+    // Add Phase 2 bonus
+    poke64(buf + wid * 8, peek64(buf + wid * 8) + 100)
+    
+    // Rendezvous again for Phase 2 completion
+    barrier_wait(b)
+    
+    // Signal completion
+    wg_done(wg)
+
+NUM_WORKERS = 4
+b = barrier_make(NUM_WORKERS)
+wg = wg_make()
+wg_add(wg, NUM_WORKERS)
+
+buf = raw.alloc(NUM_WORKERS * 8)
+i = 0
+while i < NUM_WORKERS:
+    poke64(buf + i * 8, -1)
+    i = i + 1
+
+c0 = BarrierTaskConfig(b, wg, buf, 0)
+c1 = BarrierTaskConfig(b, wg, buf, 1)
+c2 = BarrierTaskConfig(b, wg, buf, 2)
+c3 = BarrierTaskConfig(b, wg, buf, 3)
+
+spawn(barrier_worker, c0)
+spawn(barrier_worker, c1)
+spawn(barrier_worker, c2)
+barrier_worker(c3) // Main thread acts as 4th participant
+
+// Wait for all workers to finish their task function
+wg_wait(wg)
+
+// Verify final Phase 2 results
+res0 = peek64(buf + 0 * 8)
+res1 = peek64(buf + 1 * 8)
+res2 = peek64(buf + 2 * 8)
+res3 = peek64(buf + 3 * 8)
+
+assert(res0 == 100, "Worker 0 final result")
+assert(res1 == 110, "Worker 1 final result")
+assert(res2 == 120, "Worker 2 final result")
+assert(res3 == 130, "Worker 3 final result")
+
+barrier_free(b)
+wg_free(wg)
+raw.free(buf)
+
+print("[PASS] test_barrier verified")

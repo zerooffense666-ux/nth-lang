@@ -6,8 +6,32 @@
 # EXPECT_STDOUT_CONTAINS: [PASS] trait Stream declared
 
 trait Stream:
-    fn read(buf: ptr, sz: int): int
-    fn write(buf: ptr, sz: int): int
-    fn flush(): void
+    fn read(self, sz: int): int
+    fn write(self, sz: int): int
+    fn flush(self): int
+
+struct MemStream:
+    bytes_avail: int
+    bytes_written: int
+
+impl Stream for MemStream:
+    fn read(self, sz: int): int:
+        self.bytes_avail = self.bytes_avail - sz
+        return sz
+    fn write(self, sz: int): int:
+        self.bytes_written = self.bytes_written + sz
+        return sz
+    fn flush(self): int:
+        return self.bytes_written
+
+s = MemStream(1024, 0)
+r = s.read(128)
+assert(r == 128, "read 128")
+assert(s.bytes_avail == 896, "avail 896")
+w = s.write(64)
+assert(w == 64, "write 64")
+assert(s.bytes_written == 64, "written 64")
+fl = s.flush()
+assert(fl == 64, "flush 64")
 
 print("[PASS] trait Stream declared")

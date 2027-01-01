@@ -1,9 +1,9 @@
-banao foo(x):
-    give x + 10
+fn foo(x):
+    return x + 10
 
-banao bar(y):
-    give y * 2
+fn bar(y):
+    return y * 2
 
 a = foo(5)
 b = bar(a)
-dikhao(b)
+print(b)

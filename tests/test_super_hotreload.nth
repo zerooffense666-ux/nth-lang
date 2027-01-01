@@ -1,9 +1,9 @@
 // Live In-RAM Hot-Reloading Test
 mk calc(x):
-    give x + 10
+    return x + 10
 
 mk calc_v2(x):
-    give x + 500
+    return x + 500
 
 // Before hot-reload
 ans1 = calc(5)

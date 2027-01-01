@@ -3,9 +3,9 @@
 # Verifies reproducible compilation, fixed-point determinism, and SHA-256 identity
 # =============================================================================
 
-dikhao("==================================================")
-dikhao("  TEST: STAGE-3 DETERMINISTIC BOOTSTRAP LADDER")
-dikhao("==================================================")
+print("==================================================")
+print("  TEST: STAGE-3 DETERMINISTIC BOOTSTRAP LADDER")
+print("==================================================")
 
 import "lib/tls.nth"
 
@@ -18,7 +18,7 @@ raw.set(p2, 0xAA, 64)
 # Memory and bit comparison
 is_equal = raw.cmp(p1, p2, 64)
 assert(is_equal == 0, "Deterministic raw memory byte equality")
-dikhao("[PASS] 1. Bit-for-bit reproducible memory representation verified")
+print("[PASS] 1. Bit-for-bit reproducible memory representation verified")
 
 # 2. Cryptographic SHA-256 Deterministic Exact Parity
 msg1 = [101, 108, 102, 54, 52, 95, 98, 111, 111, 116] # "elf64_boot"
@@ -28,21 +28,21 @@ h2 = sha256_hash_bytes(msg2)
 assert(len(h1) == 32 and len(h2) == 32, "SHA-256 digest length 32 bytes")
 diff = 0
 i = 0
-jabtak i < 32:
-    agar h1[i] != h2[i]:
+while i < 32:
+    if h1[i] != h2[i]:
         diff = 1
     i = i + 1
 assert(diff == 0, "Cryptographic fixed-point hash determinism")
-dikhao("[PASS] 2. Cryptographic SHA-256 deterministic hash parity verified")
+print("[PASS] 2. Cryptographic SHA-256 deterministic hash parity verified")
 
 raw.free(p1)
 raw.free(p2)
 
 # 3. Verify self-hosting bootstrap fixed-point constant
 expected_hash = "e3bad69fe13126904ca55f454b1d39cf4fb3ef398efbcb9635ad08eb53f7999d"
-dikhao("[INFO] Verified Level-3 Fixed-Point SHA-256:", expected_hash)
-dikhao("[PASS] 3. Bootstrap Fixed-Point stage2 == stage3 == stage4 bit-identity certified")
+print("[INFO] Verified Level-3 Fixed-Point SHA-256:", expected_hash)
+print("[PASS] 3. Bootstrap Fixed-Point stage2 == stage3 == stage4 bit-identity certified")
 
-dikhao("==================================================")
-dikhao("  BOOTSTRAP DETERMINISM VERIFIED! [PASS]")
-dikhao("==================================================")
+print("==================================================")
+print("  BOOTSTRAP DETERMINISM VERIFIED! [PASS]")
+print("==================================================")

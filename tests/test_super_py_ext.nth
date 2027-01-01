@@ -4,17 +4,17 @@
 // =============================================================================
 
 fn fast_add(a: int, b: int): int:
-    give a + b
+    return a + b
 
 fn fast_mul(a: int, b: int): int:
-    give a * b
+    return a * b
 
 fn fast_collatz(n: int): int:
     steps = 0
-    jabtak n > 1:
-        agar n % 2 == 0:
+    while n > 1:
+        if n % 2 == 0:
             n = n / 2
-        warna:
+        else:
             n = n * 3 + 1
         steps = steps + 1
-    give steps
+    return steps

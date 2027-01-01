@@ -1,0 +1,67 @@
+// =============================================================================
+// TEST: test_tls_http.nth
+// FEATURE: R5 - Real HTTPS Encrypted GET and POST Handshakes
+// MILESTONE: M5
+// EXPECT_EXIT: 0
+// EXPECT_STDOUT_CONTAINS: [PASS] test_tls_http verified
+// =============================================================================
+
+import "lib/tls_client.nth"
+
+ctx = tls_init_context()
+assert(ctx.ctx != 0, "Valid OpenSSL SSL_CTX created")
+
+// -----------------------------------------------------------------------------
+// 1. Encrypted HTTPS GET Request
+// -----------------------------------------------------------------------------
+sock_get = tls_connect(ctx, "127.0.0.1", 19443)
+assert(sock_get.is_connected == 1, "Connected TLS socket for GET")
+
+req_get = "GET /api/v1/status HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+sent_get = tls_send(ctx, sock_get, req_get)
+assert(sent_get == len(req_get), "GET request written")
+
+buf_get = raw.alloc(1024)
+n_get = tls_recv(ctx, sock_get, buf_get, 1024)
+assert(n_get > 0, "GET response received")
+poke8(buf_get + n_get, 0)
+
+// Expect HTTP response header: "HTTP/1.1 200 OK"
+// 'H'=72, 'T'=84, 'T'=84, 'P'=80, '/'=47, '1'=49, '.'=46, '1'=49, ' '=32, '2'=50, '0'=48, '0'=48
+assert(peek8(buf_get + 0) == 72, "H")
+assert(peek8(buf_get + 1) == 84, "T")
+assert(peek8(buf_get + 2) == 84, "T")
+assert(peek8(buf_get + 3) == 80, "P")
+assert(peek8(buf_get + 9) == 50, "Status 2")
+assert(peek8(buf_get + 10) == 48, "Status 0")
+assert(peek8(buf_get + 11) == 48, "Status 0")
+
+tls_close(ctx, sock_get)
+raw.free(buf_get)
+
+// -----------------------------------------------------------------------------
+// 2. Encrypted HTTPS POST Request
+// -----------------------------------------------------------------------------
+sock_post = tls_connect(ctx, "127.0.0.1", 19443)
+assert(sock_post.is_connected == 1, "Connected TLS socket for POST")
+
+req_post = "POST /api/v1/update HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{\"action\":\"sync\"}"
+sent_post = tls_send(ctx, sock_post, req_post)
+assert(sent_post == len(req_post), "POST request written")
+
+buf_post = raw.alloc(1024)
+n_post = tls_recv(ctx, sock_post, buf_post, 1024)
+assert(n_post > 0, "POST response received")
+poke8(buf_post + n_post, 0)
+
+// Expect HTTP status 200: '2'=50, '0'=48, '0'=48
+assert(peek8(buf_post + 9) == 50, "Status 2")
+assert(peek8(buf_post + 10) == 48, "Status 0")
+assert(peek8(buf_post + 11) == 48, "Status 0")
+
+tls_close(ctx, sock_post)
+raw.free(buf_post)
+
+tls_free_context(ctx)
+
+print("[PASS] test_tls_http verified")

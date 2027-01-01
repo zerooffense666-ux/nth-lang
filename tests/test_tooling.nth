@@ -1,1 +1,17 @@
-// Empty test to check if it passes
+// =============================================================================
+// NTH TOOLING VERIFICATION TEST (tests/test_tooling.nth)
+// =============================================================================
+
+fn test_tooling_features(): int:
+    a = 10
+    b = 20
+    c = a + b
+    assert(c == 30, "Arithmetic check in tooling")
+    print("[Tooling Test] Features and assertions verified: c = ", c)
+    return 0
+
+fn main(): int:
+    test_tooling_features()
+    return 0
+
+main()

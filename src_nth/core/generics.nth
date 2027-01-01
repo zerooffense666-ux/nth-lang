@@ -13,7 +13,7 @@ struct GenericStructDef:
     tok_end: int
 
 fn generic_struct_def_new(name: str, type_params: array, tok_start: int, tok_end: int): GenericStructDef:
-    give GenericStructDef(name, type_params, tok_start, tok_end)
+    return GenericStructDef(name, type_params, tok_start, tok_end)
 
 struct GenericFuncDef:
     name: str
@@ -22,7 +22,7 @@ struct GenericFuncDef:
     tok_end: int
 
 fn generic_func_def_new(name: str, type_params: array, tok_start: int, tok_end: int): GenericFuncDef:
-    give GenericFuncDef(name, type_params, tok_start, tok_end)
+    return GenericFuncDef(name, type_params, tok_start, tok_end)
 
 struct GenericsRegistry:
     structs: array
@@ -30,7 +30,7 @@ struct GenericsRegistry:
     specializations: array
 
 fn generics_registry_new(): GenericsRegistry:
-    give GenericsRegistry([], [], [])
+    return GenericsRegistry([], [], [])
 
 fn generics_add_struct(reg: GenericsRegistry, gst: GenericStructDef):
     reg.structs.append(gst)
@@ -38,12 +38,12 @@ fn generics_add_struct(reg: GenericsRegistry, gst: GenericStructDef):
 fn generics_find_struct(reg: GenericsRegistry, name: str): GenericStructDef:
     count = len(reg.structs)
     i = 0
-    jabtak i < count:
+    while i < count:
         s = reg.structs[i]
-        agar s.name == name:
-            give s
+        if nth_str_eq(s.name, name) == 1:
+            return s
         i = i + 1
-    give GenericStructDef("", [], 0, 0)
+    return GenericStructDef("", [], 0, 0)
 
 fn generics_add_func(reg: GenericsRegistry, gfn: GenericFuncDef):
     reg.funcs.append(gfn)
@@ -51,34 +51,39 @@ fn generics_add_func(reg: GenericsRegistry, gfn: GenericFuncDef):
 fn generics_find_func(reg: GenericsRegistry, name: str): GenericFuncDef:
     count = len(reg.funcs)
     i = 0
-    jabtak i < count:
+    while i < count:
         f = reg.funcs[i]
-        agar f.name == name:
-            give f
+        if nth_str_eq(f.name, name) == 1:
+            return f
         i = i + 1
-    give GenericFuncDef("", [], 0, 0)
+    return GenericFuncDef("", [], 0, 0)
+
+fn generics_as_str(s: str): str:
+    return s
 
 fn generics_mangled_name(base: str, type_args: array): str:
     mangled_str = base
     arg_count = len(type_args)
     i = 0
-    jabtak i < arg_count:
-        arg = type_args[i]
-        agar i == 0:
-            mangled_str = mangled_str + "__" + arg
-        warna:
-            mangled_str = mangled_str + "_" + arg
+    while i < arg_count:
+        arg = generics_as_str(type_args[i])
+        if i == 0:
+            s1 = mangled_str + "__"
+            mangled_str = s1 + arg
+        else:
+            s1 = mangled_str + "_"
+            mangled_str = s1 + arg
         i = i + 1
-    give mangled_str
+    return mangled_str
 
 fn generics_is_specialized(reg: GenericsRegistry, mangled_name: str): int:
     count = len(reg.specializations)
     i = 0
-    jabtak i < count:
-        agar reg.specializations[i] == mangled_name:
-            give 1
+    while i < count:
+        if nth_str_eq(reg.specializations[i], mangled_name) == 1:
+            return 1
         i = i + 1
-    give 0
+    return 0
 
 fn generics_register_specialization(reg: GenericsRegistry, mangled_name: str):
     reg.specializations.append(mangled_name)
@@ -87,24 +92,24 @@ fn generics_substitute_tokens(tokens: array, tok_start: int, tok_end: int, type_
     subst_tokens = []
     param_count = len(type_params)
     i = tok_start
-    jabtak i < tok_end:
+    while i < tok_end:
         tok = tokens[i]
-        agar tok.type == TOK_IDENT:
+        if tok.type == TOK_IDENT:
             matched = 0
             p_idx = 0
-            jabtak p_idx < param_count:
-                agar tok.text == type_params[p_idx]:
+            while p_idx < param_count:
+                if nth_str_eq(tok.text, type_params[p_idx]) == 1:
                     concrete_type = type_args[p_idx]
                     new_tok = token_new(TOK_IDENT, concrete_type, tok.line, tok.col)
                     subst_tokens.append(new_tok)
                     matched = 1
-                    ruk
+                    break
                 p_idx = p_idx + 1
 
-            agar matched == 0:
+            if matched == 0:
                 subst_tokens.append(tok)
-        warna:
+        else:
             subst_tokens.append(tok)
         i = i + 1
 
-    give subst_tokens
+    return subst_tokens

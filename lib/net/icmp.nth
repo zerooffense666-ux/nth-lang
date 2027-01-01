@@ -1,0 +1,129 @@
+// =============================================================================
+// NTH SOVEREIGN SYSTEMS LIBRARY: ICMPv4 PROTOCOL ENGINE (lib/net/icmp.nth)
+// Pure-NTH Kernel-Bypass Internet Control Message Protocol (RFC 792)
+// 100% Sovereign Implementation | Zero C / Zero External Network Daemons
+// =============================================================================
+
+import "lib/net/raw_packets.nth"
+import "lib/net/tcp_stack.nth"
+
+// ICMP Types (RFC 792)
+global ICMP_ECHO_REPLY = 0
+global ICMP_DEST_UNREACHABLE = 3
+global ICMP_ECHO_REQUEST = 8
+global ICMP_TIME_EXCEEDED = 11
+
+struct IcmpPacket:
+    type: int
+    code: int
+    checksum: int
+    identifier: int
+    seq_num: int
+    payload: array
+
+// -----------------------------------------------------------------------------
+// ICMP 16-bit Ones-Complement Checksum (RFC 792 / RFC 1071)
+// -----------------------------------------------------------------------------
+fn icmp_checksum(payload: array): int:
+    return net_checksum_16(payload, len(payload))
+
+// -----------------------------------------------------------------------------
+// ICMP Echo Request (Ping) Crafter
+// -----------------------------------------------------------------------------
+fn icmp_craft_echo_request(id: int, seq: int, data: array): array:
+    global ICMP_ECHO_REQUEST
+    pkt = []
+    pkt.append(ICMP_ECHO_REQUEST)
+    pkt.append(0) // Code = 0
+    pkt.append(0) // Checksum placeholder
+    pkt.append(0)
+    pkt.append((id >> 8) & 255)
+    pkt.append(id & 255)
+    pkt.append((seq >> 8) & 255)
+    pkt.append(seq & 255)
+
+    i = 0
+    d_len = len(data)
+    while i < d_len:
+        pkt.append(data[i])
+        i = i + 1
+
+    cksum = icmp_checksum(pkt)
+    pkt[2] = (cksum >> 8) & 255
+    pkt[3] = cksum & 255
+    return pkt
+
+// -----------------------------------------------------------------------------
+// ICMP Echo Reply Crafter
+// -----------------------------------------------------------------------------
+fn icmp_craft_echo_reply(id: int, seq: int, data: array): array:
+    global ICMP_ECHO_REPLY
+    pkt = []
+    pkt.append(ICMP_ECHO_REPLY)
+    pkt.append(0) // Code = 0
+    pkt.append(0) // Checksum placeholder
+    pkt.append(0)
+    pkt.append((id >> 8) & 255)
+    pkt.append(id & 255)
+    pkt.append((seq >> 8) & 255)
+    pkt.append(seq & 255)
+
+    i = 0
+    d_len = len(data)
+    while i < d_len:
+        pkt.append(data[i])
+        i = i + 1
+
+    cksum = icmp_checksum(pkt)
+    pkt[2] = (cksum >> 8) & 255
+    pkt[3] = cksum & 255
+    return pkt
+
+// -----------------------------------------------------------------------------
+// ICMP Packet Parser
+// -----------------------------------------------------------------------------
+fn icmp_parse(bytes: array): IcmpPacket:
+    offset = 0
+    // Check if Ethernet + IPv4 ICMP packet
+    if len(bytes) >= 34 and bytes[12] == 8 and bytes[13] == 0:
+        ihl = bytes[14] & 15
+        if bytes[23] == 1:
+            offset = 14 + (ihl * 4)
+
+    // Check if raw IPv4 ICMP packet
+    elif len(bytes) >= 20 and (bytes[0] >> 4) == 4 and bytes[9] == 1:
+        ihl = bytes[0] & 15
+        offset = ihl * 4
+
+    if len(bytes) < offset + 8:
+        empty = []
+        return IcmpPacket(0, 0, 0, 0, 0, empty)
+
+    t = bytes[offset + 0]
+    c = bytes[offset + 1]
+    cksum = (bytes[offset + 2] << 8) | bytes[offset + 3]
+    ident = (bytes[offset + 4] << 8) | bytes[offset + 5]
+    seq = (bytes[offset + 6] << 8) | bytes[offset + 7]
+
+    payload = []
+    i = offset + 8
+    n = len(bytes)
+    while i < n:
+        payload.append(bytes[i])
+        i = i + 1
+
+    return IcmpPacket(t, c, cksum, ident, seq, payload)
+
+// -----------------------------------------------------------------------------
+// Sovereign Ping Transmission (Direct Raw Socket + Layer 2 Ethernet Frame)
+// -----------------------------------------------------------------------------
+fn icmp_send_ping(raw_sock: RawSocket, src_ip: array, dst_ip: array, src_mac: array, dst_mac: array, id: int, seq: int): int:
+    global IPPROTO_ICMP
+    ping_data = [80, 73, 78, 71, 95, 78, 84, 72] // "PING_NTH"
+    icmp_pkt = icmp_craft_echo_request(id, seq, ping_data)
+    ip_pkt = tcp_ipv4_craft(src_ip, dst_ip, IPPROTO_ICMP, icmp_pkt)
+    eth_frame = ethernet_frame_craft(dst_mac, src_mac, 2048, ip_pkt)
+    res = raw_packet_inject(raw_sock, eth_frame)
+    if res < 0:
+        return res
+    return 0

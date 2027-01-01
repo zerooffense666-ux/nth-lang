@@ -1,5 +1,5 @@
 pi = 3.14159
-dikhao(pi)
+print(pi)
 r = 2.0
 area = pi * r
-dikhao(area)
+print(area)

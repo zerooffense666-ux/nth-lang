@@ -1,0 +1,9 @@
+arr = [10, 20, 30]
+print("Length: ")
+print(len(arr))
+print("Element 1: ")
+print(arr[1])
+arr[1] = 99
+print("Mutated element 1: ")
+print(arr[1])
+return 0

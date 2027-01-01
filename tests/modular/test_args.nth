@@ -1,0 +1,5 @@
+print("args len: ", len(args))
+i = 0
+while i < len(args):
+    print("arg: ", args[i])
+    i = i + 1

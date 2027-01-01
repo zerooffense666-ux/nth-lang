@@ -1,0 +1,43 @@
+# =============================================================================
+# TEST: test_ffi_overflow.nth
+# FEATURE: R3 - Host C Shared-Library FFI Stack Overflow & 16-Byte Alignment
+# MILESTONE: M3
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] test_ffi_overflow verified
+# =============================================================================
+
+extern "tests/ffi/libc_test_lib.so":
+    fn c_sum8_ints(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, a8: i64) -> i64
+    fn c_sum10_ints(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, a8: i64, a9: i64, a10: i64) -> i64
+    fn c_sum9_floats(f1: f64, f2: f64, f3: f64, f4: f64, f5: f64, f6: f64, f7: f64, f8: f64, f9: f64) -> f64
+    fn c_sum12_floats(f1: f64, f2: f64, f3: f64, f4: f64, f5: f64, f6: f64, f7: f64, f8: f64, f9: f64, f10: f64, f11: f64, f12: f64) -> f64
+    fn c_mixed_overflow(i1: i64, f1: f64, i2: i64, f2: f64, i3: i64, f3: f64, i4: i64, f4: f64, i5: i64, f5: f64, i6: i64, f6: f64, i7: i64, f7: f64, i8: i64, f8: f64, i9: i64, f9: f64) -> f64
+
+# 1. 8 integer arguments (>6 GP registers: 6 in RDI..R9, 2 overflow onto stack)
+# 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 = 36
+s8 = c_sum8_ints(1, 2, 3, 4, 5, 6, 7, 8)
+assert(s8 == 36, "c_sum8_ints")
+
+# 2. 10 integer arguments (>6 GP registers: 6 in RDI..R9, 4 overflow onto stack)
+# 10 + 20 + 30 + 40 + 50 + 60 + 70 + 80 + 90 + 100 = 550
+s10 = c_sum10_ints(10, 20, 30, 40, 50, 60, 70, 80, 90, 100)
+assert(s10 == 550, "c_sum10_ints")
+
+# 3. 9 float arguments (>8 XMM registers: 8 in XMM0..XMM7, 1 overflow onto stack)
+# 1.0 * 8 + 9.5 = 17.5
+s9f = c_sum9_floats(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 9.5)
+assert(s9f == 17.5, "c_sum9_floats")
+
+# 4. 12 float arguments (>8 XMM registers: 8 in XMM0..XMM7, 4 overflow onto stack)
+# 1.0 * 8 + 2.0 + 3.0 + 4.0 + 5.0 = 8.0 + 14.0 = 22.0
+s12f = c_sum12_floats(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 3.0, 4.0, 5.0)
+assert(s12f == 22.0, "c_sum12_floats")
+
+# 5. Mixed integer and float overflow (18 total args: 9 GP + 9 FP interleaved)
+# Integer sum: 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 = 45
+# Float sum: 1.0 + 2.0 + 3.0 + 4.0 + 5.0 + 6.0 + 7.0 + 8.0 + 9.0 = 45.0
+# Total: 90.0
+s_mixed = c_mixed_overflow(1, 1.0, 2, 2.0, 3, 3.0, 4, 4.0, 5, 5.0, 6, 6.0, 7, 7.0, 8, 8.0, 9, 9.0)
+assert(s_mixed == 90.0, "c_mixed_overflow")
+
+print("[PASS] test_ffi_overflow verified")

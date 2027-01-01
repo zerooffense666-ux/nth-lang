@@ -1,0 +1,180 @@
+// =============================================================================
+// NTH HARDWARE DRIVER: KEYBOARD & HID INPUT ENGINE (lib/drivers/keyboard.nth)
+// PS/2 Scancode Decoder (Set 1 / Set 2) & Direct Syscall Keyboard Driver
+// Translates scancodes, handles Shift / CapsLock, and reads input keys
+// =============================================================================
+
+KEY_ESC = 1
+KEY_BACKSPACE = 14
+KEY_TAB = 15
+KEY_ENTER = 28
+KEY_LSHIFT = 42
+KEY_RSHIFT = 54
+KEY_SPACE = 57
+KEY_CAPSLOCK = 58
+
+struct KeyboardState:
+    shift_pressed: int
+    caps_active: int
+    ctrl_pressed: int
+    alt_pressed: int
+
+fn keyboard_state_new(): KeyboardState:
+    return KeyboardState(0, 0, 0, 0)
+
+// Translate PC/AT PS/2 Scancode Set 1 to ASCII character
+fn keyboard_scancode_to_ascii(scancode: int, shift: int): int:
+    // Handle release / break codes (bit 7 set)
+    if (scancode & 128) != 0:
+        return 0
+
+    // Number row: 2 ('1') through 10 ('9')
+    if scancode >= 2 and scancode <= 10:
+        if shift != 0:
+            shifted_nums = [33, 64, 35, 36, 37, 94, 38, 42, 40]
+            return shifted_nums[scancode - 2]
+        return 49 + (scancode - 2) // '1' = 49
+    elif scancode == 11:
+        if shift != 0:
+            return 41 // ')'
+        return 48 // '0'
+
+    // Letters (Row 1): Q, W, E, R, T, Y, U, I, O, P
+    elif scancode == 16:
+        if shift != 0:
+            return 81
+        return 113
+    elif scancode == 17:
+        if shift != 0:
+            return 87
+        return 119
+    elif scancode == 18:
+        if shift != 0:
+            return 69
+        return 101
+    elif scancode == 19:
+        if shift != 0:
+            return 82
+        return 114
+    elif scancode == 20:
+        if shift != 0:
+            return 84
+        return 116
+    elif scancode == 21:
+        if shift != 0:
+            return 89
+        return 121
+    elif scancode == 22:
+        if shift != 0:
+            return 85
+        return 117
+    elif scancode == 23:
+        if shift != 0:
+            return 73
+        return 105
+    elif scancode == 24:
+        if shift != 0:
+            return 79
+        return 111
+    elif scancode == 25:
+        if shift != 0:
+            return 80
+        return 112
+
+    // Letters (Row 2): A, S, D, F, G, H, J, K, L
+    elif scancode == 30:
+        if shift != 0:
+            return 65
+        return 97
+    elif scancode == 31:
+        if shift != 0:
+            return 83
+        return 115
+    elif scancode == 32:
+        if shift != 0:
+            return 68
+        return 100
+    elif scancode == 33:
+        if shift != 0:
+            return 70
+        return 102
+    elif scancode == 34:
+        if shift != 0:
+            return 71
+        return 103
+    elif scancode == 35:
+        if shift != 0:
+            return 72
+        return 104
+    elif scancode == 36:
+        if shift != 0:
+            return 74
+        return 106
+    elif scancode == 37:
+        if shift != 0:
+            return 75
+        return 107
+    elif scancode == 38:
+        if shift != 0:
+            return 76
+        return 108
+
+    // Letters (Row 3): Z, X, C, V, B, N, M
+    elif scancode == 44:
+        if shift != 0:
+            return 90
+        return 122
+    elif scancode == 45:
+        if shift != 0:
+            return 88
+        return 120
+    elif scancode == 46:
+        if shift != 0:
+            return 67
+        return 99
+    elif scancode == 47:
+        if shift != 0:
+            return 86
+        return 118
+    elif scancode == 48:
+        if shift != 0:
+            return 66
+        return 98
+    elif scancode == 49:
+        if shift != 0:
+            return 78
+        return 110
+    elif scancode == 50:
+        if shift != 0:
+            return 77
+        return 109
+
+    // Control & Whitespace keys
+    elif scancode == 28:
+        return 10 // '\n' Enter
+    elif scancode == 14:
+        return 8  // '\b' Backspace
+    elif scancode == 15:
+        return 9  // '\t' Tab
+    elif scancode == 57:
+        return 32 // ' ' Space
+    elif scancode == 1:
+        return 27 // ESC
+
+    return 0
+
+// Direct non-blocking kernel read from stdin (file descriptor 0)
+fn keyboard_poll_stdin(): int:
+    buf = raw.alloc(8)
+    // SYS_read(0, buf, 1)
+    n = syscall(0, 0, buf, 1)
+    ch = 0
+    if n > 0:
+        ch = peek8(buf)
+    raw.free(buf)
+    return ch
+
+mk keyboard_read(): int:
+    // Poll non-blocking input directly from kernel stdin (syscall 0)
+    ch = keyboard_poll_stdin()
+    return ch

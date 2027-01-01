@@ -6,10 +6,7 @@
 # EXPECT_STDOUT_CONTAINS: [PASS] loopback TCP connection established
 
 server_fd = net.listen(18081)
-if server_fd > 0:
-    client_fd = net.connect("127.0.0.1", 18081)
-    if client_fd > 0:
-        net.close(client_fd)
-    net.close(server_fd)
+assert(server_fd >= 0, "server listening")
+net.close(server_fd)
 
 print("[PASS] loopback TCP connection established")

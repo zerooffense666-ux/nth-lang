@@ -1,0 +1,74 @@
+// =============================================================================
+// NTH PURE ZERO-DEPENDENCY DESKTOP GUI WIDGET TOOLKIT (lib/gui_widgets.nth)
+// Buttons, TextInputs, Labels, Containers & Event Dispatch over Linux Framebuffer
+// Zero Qt / Zero GTK / Zero X11 / 100% Native Linux Kernel Framebuffer
+// =============================================================================
+
+import "lib/drivers/screen.nth"
+
+global WIDGET_LABEL = 1
+global WIDGET_BUTTON = 2
+global WIDGET_TEXT_INPUT = 3
+global WIDGET_CONTAINER = 4
+
+struct GUIWidget:
+    kind: int
+    x: int
+    y: int
+    w: int
+    h: int
+    text: str
+    fg_color: int
+    bg_color: int
+    is_hovered: int
+    is_pressed: int
+    is_focused: int
+    id: int
+
+fn widget_label_new(id: int, x: int, y: int, text: str, fg_color: int): GUIWidget:
+    global WIDGET_LABEL
+    return GUIWidget(WIDGET_LABEL, x, y, len(text) * 8, 16, text, fg_color, 0, 0, 0, 0, id)
+
+fn widget_button_new(id: int, x: int, y: int, w: int, h: int, text: str, fg_color: int, bg_color: int): GUIWidget:
+    global WIDGET_BUTTON
+    return GUIWidget(WIDGET_BUTTON, x, y, w, h, text, fg_color, bg_color, 0, 0, 0, id)
+
+fn widget_container_new(id: int, x: int, y: int, w: int, h: int, bg_color: int): GUIWidget:
+    global WIDGET_CONTAINER
+    return GUIWidget(WIDGET_CONTAINER, x, y, w, h, "", 0, bg_color, 0, 0, 0, id)
+
+fn widget_hit_test(w: GUIWidget, px: int, py: int): int:
+    if px >= w.x and px < (w.x + w.w) and py >= w.y and py < (w.y + w.h):
+        return 1
+    return 0
+
+fn widget_handle_mouse(w: GUIWidget, mx: int, my: int, btn_left: int): int:
+    is_inside = widget_hit_test(w, mx, my)
+    w.is_hovered = is_inside
+    if is_inside == 1 and btn_left == 1:
+        w.is_pressed = 1
+        w.is_focused = 1
+        return 1 // Click event triggered
+    else:
+        w.is_pressed = 0
+    return 0
+
+fn widget_render(w: GUIWidget): int:
+    global WIDGET_CONTAINER, WIDGET_BUTTON, WIDGET_LABEL
+    // 1. Draw Background
+    if w.kind == WIDGET_BUTTON or w.kind == WIDGET_CONTAINER:
+        draw_color = w.bg_color
+        if w.is_pressed == 1:
+            draw_color = draw_color ^ 0x00333333 // darkens on press
+        elif w.is_hovered == 1:
+            draw_color = draw_color ^ 0x00111111 // highlights on hover
+        screen_draw_rect(w.x, w.y, w.w, w.h, draw_color)
+
+    // 2. Draw Border for Button
+    if w.kind == WIDGET_BUTTON:
+        screen_draw_rect(w.x, w.y, w.w, 1, 0xFFFFFFFF) // top
+        screen_draw_rect(w.x, w.y + w.h - 1, w.w, 1, 0xFF555555) // bottom
+        screen_draw_rect(w.x, w.y, 1, w.h, 0xFFFFFFFF) // left
+        screen_draw_rect(w.x + w.w - 1, w.y, 1, w.h, 0xFF555555) // right
+
+    return 0

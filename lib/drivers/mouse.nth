@@ -1,0 +1,109 @@
+// =============================================================================
+// NTH HARDWARE DRIVER: PS/2 & HID MOUSE ENGINE (lib/drivers/mouse.nth)
+// PS/2 3-Byte Packet Decoder & Kernel Input Stream Parser
+// Decodes X/Y displacement, left/right/middle click state, and bounds tracking
+// =============================================================================
+
+MOUSE_PORT = 96 // 0x60 PS/2 data port
+
+struct MousePacket:
+    valid: int
+    btn_left: int
+    btn_right: int
+    btn_middle: int
+    dx: int
+    dy: int
+
+struct MouseDevice:
+    x: int
+    y: int
+    max_x: int
+    max_y: int
+    btn_state: int
+
+fn mouse_device_new(max_x: int, max_y: int): MouseDevice:
+    return MouseDevice(max_x / 2, max_y / 2, max_x, max_y, 0)
+
+// Parse standard 3-byte PS/2 packet
+fn mouse_parse_packet(b0: int, b1: int, b2: int): MousePacket:
+    // Bit 3 of byte 0 must always be 1 in standard PS/2 mouse packet
+    if (b0 & 8) == 0:
+        return MousePacket(0, 0, 0, 0, 0, 0)
+
+    btn_l = b0 & 1
+    btn_r = (b0 >> 1) & 1
+    btn_m = (b0 >> 2) & 1
+
+    // Sign extension for 9-bit relative displacement
+    dx = b1
+    if (b0 & 16) != 0: // X sign bit
+        dx = b1 - 256
+
+    dy = b2
+    if (b0 & 32) != 0: // Y sign bit
+        dy = b2 - 256
+
+    return MousePacket(1, btn_l, btn_r, btn_m, dx, dy)
+
+fn mouse_update(dev: MouseDevice, pkt: MousePacket): int:
+    if pkt.valid == 0:
+        return 0
+
+    dev.x = dev.x + pkt.dx
+    if dev.x < 0:
+        dev.x = 0
+    elif dev.x >= dev.max_x:
+        dev.x = dev.max_x - 1
+
+    dev.y = dev.y + pkt.dy
+    if dev.y < 0:
+        dev.y = 0
+    elif dev.y >= dev.max_y:
+        dev.y = dev.max_y - 1
+
+    dev.btn_state = pkt.btn_left | (pkt.btn_right << 1) | (pkt.btn_middle << 2)
+    return 1
+
+// Direct read from Linux mouse interface (/dev/input/mice)
+fn mouse_read_fd(fd: int): MousePacket:
+    buf = raw.alloc(8)
+    // SYS_read(fd, buf, 3)
+    n = syscall(0, fd, buf, 3)
+    if n < 3:
+        raw.free(buf)
+        return MousePacket(0, 0, 0, 0, 0, 0)
+
+    b0 = peek8(buf + 0)
+    b1 = peek8(buf + 1)
+    b2 = peek8(buf + 2)
+    raw.free(buf)
+    return mouse_parse_packet(b0, b1, b2)
+
+global MOUSE_FD = -1
+
+fn mouse_open_device(): int:
+    global MOUSE_FD
+    if MOUSE_FD >= 0:
+        return MOUSE_FD
+    p = raw.alloc(32)
+    dev_str = "/dev/input/mice"
+    i = 0
+    slen = len(dev_str)
+    while i < slen:
+        poke8(p + i, dev_str[i])
+        i = i + 1
+    poke8(p + slen, 0)
+    fd = syscall(2, p, 2048, 0)
+    raw.free(p)
+    if fd >= 0:
+        MOUSE_FD = fd
+        return fd
+    return -1
+
+mk mouse_read(): int:
+    global MOUSE_FD
+    fd = mouse_open_device()
+    if fd >= 0:
+        pkt = mouse_read_fd(fd)
+        return pkt.valid
+    return 0

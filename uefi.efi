@@ -1,7 +1,0 @@
-// NTH UEFI BOOTLOADER (PE32+)
-// Magic: MZ
-// Subsystem: 10 (EFI_APPLICATION)
-struct EFI_HEADER {
-    magic: u16 = 0x5A4D;
-    subsystem: u16 = 10;
-};

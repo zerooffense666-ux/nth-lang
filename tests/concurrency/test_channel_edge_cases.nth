@@ -1,0 +1,71 @@
+// =============================================================================
+// TEST: test_channel_edge_cases.nth
+// FEATURE: R5 - Channel Edge Cases, Sentinels, Zero Payloads & Large Ints
+// =============================================================================
+
+import "lib/channel.nth"
+
+print("Testing Channel Edge Cases & Value Semantics...")
+
+// -----------------------------------------------------------------------------
+// Test 1: Zero (0) as a valid payload
+// -----------------------------------------------------------------------------
+ch = chan_make(4)
+chan_send(ch, 0)
+assert(chan_len(ch) == 1, "Length is 1 after sending 0")
+
+val0 = chan_recv(ch)
+assert(val0 == 0, "chan_recv returns 0 payload")
+assert(chan_len(ch) == 0, "Length is 0 after receive")
+
+// Test blocking receive of 0
+chan_send(ch, 0)
+val0_b = chan_recv_blocking(ch)
+assert(val0_b == 0, "chan_recv_blocking correctly returns 0 (0 >= 0)")
+
+chan_free(ch)
+print("  Zero payload support: PASSED")
+
+// -----------------------------------------------------------------------------
+// Test 2: Large 64-bit Values
+// -----------------------------------------------------------------------------
+ch_large = chan_make(2)
+max_i64 = 9223372036854775807 // 2^63 - 1
+chan_send(ch_large, max_i64)
+assert(chan_recv(ch_large) == max_i64, "Large 64-bit integer preserved bit-for-bit")
+chan_free(ch_large)
+print("  Large 64-bit integer support: PASSED")
+
+// -----------------------------------------------------------------------------
+// Test 3: Rapid Alloc/Free Lifecycle
+// -----------------------------------------------------------------------------
+loop_cnt = 0
+while loop_cnt < 200:
+    temp_ch = chan_make(8)
+    chan_send(temp_ch, 123)
+    chan_send(temp_ch, 456)
+    v1 = chan_recv(temp_ch)
+    v2 = chan_recv(temp_ch)
+    assert(v1 == 123, "Lifecycle v1 match")
+    assert(v2 == 456, "Lifecycle v2 match")
+    chan_close(temp_ch)
+    chan_free(temp_ch)
+    loop_cnt = loop_cnt + 1
+
+print("  200 rapid channel alloc/free cycles: PASSED")
+
+// -----------------------------------------------------------------------------
+// Test 4: Sentinel Behavior Documentation (-1 and -2)
+// In lib/channel.nth:
+// -1 = CHAN_EMPTY sentinel for non-blocking recv
+// -2 = CHAN_CLOSED sentinel for recv
+// Payloads in NTH channels are non-negative integers (>= 0).
+// -----------------------------------------------------------------------------
+ch_sentinel = chan_make(2)
+assert(chan_recv(ch_sentinel) == -1, "Empty channel returns -1")
+chan_close(ch_sentinel)
+assert(chan_recv(ch_sentinel) == -2, "Closed and empty channel returns -2")
+chan_free(ch_sentinel)
+print("  Sentinel behavior (-1 empty, -2 closed): PASSED")
+
+print("[PASS] test_channel_edge_cases verified successfully")

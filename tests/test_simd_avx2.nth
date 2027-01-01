@@ -2,12 +2,12 @@
 # NTH HARDWARE SIMD & AVX2 / AVX-512 VERIFICATION SUITE
 # =============================================================================
 
-dikhao("==================================================")
-dikhao("  TEST: NTH HARDWARE SIMD & AVX2 / AVX-512 INTRINSICS")
-dikhao("==================================================")
+print("==================================================")
+print("  TEST: NTH HARDWARE SIMD & AVX2 / AVX-512 INTRINSICS")
+print("==================================================")
 
 simd_ok = simd.available()
-dikhao("[INFO] AVX2 Hardware SIMD Support:", simd_ok)
+print("[INFO] AVX2 Hardware SIMD Support:", simd_ok)
 assert(simd_ok == 1, "AVX2 SIMD should be available on host CPU")
 
 # 1. 128-bit Vector Operations: f32x4_add, f32x4_sub, f32x4_mul, f32x4_div
@@ -34,7 +34,7 @@ poke32(b + 12, 1065353216)
 simd.f32x4_add(dst, a, b)
 res0 = peek32(dst + 0)
 assert(res0 == 1073741824, "f32x4_add: 1.0 + 1.0 == 2.0")
-dikhao("[PASS] 1. simd.f32x4_add operational (1.0 + 1.0 = 2.0)")
+print("[PASS] 1. simd.f32x4_add operational (1.0 + 1.0 = 2.0)")
 
 # Test f32x4_sub: [1,2,3,4] - [1,1,1,1] = [0,1,2,3]
 simd.f32x4_sub(dst, a, b)
@@ -42,24 +42,24 @@ res0_sub = peek32(dst + 0)
 assert(res0_sub == 0, "f32x4_sub: 1.0 - 1.0 == 0.0")
 res1_sub = peek32(dst + 4)
 assert(res1_sub == 1065353216, "f32x4_sub: 2.0 - 1.0 == 1.0")
-dikhao("[PASS] 2. simd.f32x4_sub operational (1.0 - 1.0 = 0.0, 2.0 - 1.0 = 1.0)")
+print("[PASS] 2. simd.f32x4_sub operational (1.0 - 1.0 = 0.0, 2.0 - 1.0 = 1.0)")
 
 # Test f32x4_mul: [1,2,3,4] * [1,1,1,1] = [1,2,3,4]
 simd.f32x4_mul(dst, a, b)
 res0_mul = peek32(dst + 0)
 assert(res0_mul == 1065353216, "f32x4_mul: 1.0 * 1.0 == 1.0")
-dikhao("[PASS] 3. simd.f32x4_mul operational (1.0 * 1.0 = 1.0)")
+print("[PASS] 3. simd.f32x4_mul operational (1.0 * 1.0 = 1.0)")
 
 # Test f32x4_div: [1,2,3,4] / [1,1,1,1] = [1,2,3,4]
 simd.f32x4_div(dst, a, b)
 res1_div = peek32(dst + 4)
 assert(res1_div == 1073741824, "f32x4_div: 2.0 / 1.0 == 2.0")
-dikhao("[PASS] 4. simd.f32x4_div operational (2.0 / 1.0 = 2.0)")
+print("[PASS] 4. simd.f32x4_div operational (2.0 / 1.0 = 2.0)")
 
 # Test f32x4_dot: [1,2,3,4] . [1,1,1,1] = 1+2+3+4 = 10.0
 # Returns float (double in RAX)
 dot_val = simd.f32x4_dot(a, b)
-dikhao("[PASS] 5. simd.f32x4_dot operational. Dot product =", dot_val)
+print("[PASS] 5. simd.f32x4_dot operational. Dot product =", dot_val)
 assert(dot_val == 10.0, "simd.f32x4_dot calculation must equal 10.0")
 
 raw.free(dst)
@@ -76,8 +76,8 @@ simd.i64x4_add(v_out, v_a, v_b)
 raw.free(v_out)
 raw.free(v_a)
 raw.free(v_b)
-dikhao("[PASS] 6. simd.i64x4_add 256-bit AVX2 operational")
+print("[PASS] 6. simd.i64x4_add 256-bit AVX2 operational")
 
-dikhao("==================================================")
-dikhao("  ALL SIMD VECTOR & AVX2 INTRINSICS VERIFIED! [PASS]")
-dikhao("==================================================")
+print("==================================================")
+print("  ALL SIMD VECTOR & AVX2 INTRINSICS VERIFIED! [PASS]")
+print("==================================================")

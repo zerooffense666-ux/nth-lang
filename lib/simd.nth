@@ -4,17 +4,17 @@
 // =============================================================================
 
 fn simd_is_available(): int:
-    give simd.available()
+    return simd.available()
 
 fn simd_is_avx512_available(): int:
-    give simd.avx512_available()
+    return simd.avx512_available()
 
 // -----------------------------------------------------------------------------
 // 128-bit Vector Operations (4 x 32-bit single-precision floats)
 // -----------------------------------------------------------------------------
 
 fn vec4f_alloc(): int:
-    give raw.alloc(16)
+    return raw.alloc(16)
 
 fn vec4f_init(x: int, y: int, z: int, w: int): int:
     v = raw.alloc(16)
@@ -22,28 +22,28 @@ fn vec4f_init(x: int, y: int, z: int, w: int): int:
     poke32(v + 4, y)
     poke32(v + 8, z)
     poke32(v + 12, w)
-    give v
+    return v
 
 fn vec4f_get(v: int, idx: int): int:
-    give peek32(v + (idx * 4))
+    return peek32(v + (idx * 4))
 
 fn vec4f_set(v: int, idx: int, val: int):
     poke32(v + (idx * 4), val)
 
 fn vec4f_add(dst: int, a: int, b: int): int:
-    give simd.f32x4_add(dst, a, b)
+    return simd.f32x4_add(dst, a, b)
 
 fn vec4f_sub(dst: int, a: int, b: int): int:
-    give simd.f32x4_sub(dst, a, b)
+    return simd.f32x4_sub(dst, a, b)
 
 fn vec4f_mul(dst: int, a: int, b: int): int:
-    give simd.f32x4_mul(dst, a, b)
+    return simd.f32x4_mul(dst, a, b)
 
 fn vec4f_div(dst: int, a: int, b: int): int:
-    give simd.f32x4_div(dst, a, b)
+    return simd.f32x4_div(dst, a, b)
 
 fn vec4f_dot(a: int, b: int): float:
-    give simd.f32x4_dot(a, b)
+    return simd.f32x4_dot(a, b)
 
 fn vec4f_free(v: int):
     raw.free(v)
@@ -53,7 +53,7 @@ fn vec4f_free(v: int):
 // -----------------------------------------------------------------------------
 
 fn vec8f_alloc(): int:
-    give raw.alloc(32)
+    return raw.alloc(32)
 
 fn vec8f_init(v0: int, v1: int, v2: int, v3: int, v4: int, v5: int, v6: int, v7: int): int:
     v = raw.alloc(32)
@@ -65,31 +65,31 @@ fn vec8f_init(v0: int, v1: int, v2: int, v3: int, v4: int, v5: int, v6: int, v7:
     poke32(v + 20, v5)
     poke32(v + 24, v6)
     poke32(v + 28, v7)
-    give v
+    return v
 
 fn vec8f_get(v: int, idx: int): int:
-    give peek32(v + (idx * 4))
+    return peek32(v + (idx * 4))
 
 fn vec8f_set(v: int, idx: int, val: int):
     poke32(v + (idx * 4), val)
 
 fn vec8f_add(dst: int, a: int, b: int): int:
-    give simd.f32x8_add(dst, a, b)
+    return simd.f32x8_add(dst, a, b)
 
 fn vec8f_sub(dst: int, a: int, b: int): int:
-    give simd.f32x8_sub(dst, a, b)
+    return simd.f32x8_sub(dst, a, b)
 
 fn vec8f_mul(dst: int, a: int, b: int): int:
-    give simd.f32x8_mul(dst, a, b)
+    return simd.f32x8_mul(dst, a, b)
 
 fn vec8f_div(dst: int, a: int, b: int): int:
-    give simd.f32x8_div(dst, a, b)
+    return simd.f32x8_div(dst, a, b)
 
 fn vec8f_free(v: int):
     raw.free(v)
 
 fn vec4i64_add(dst: int, a: int, b: int): int:
-    give simd.i64x4_add(dst, a, b)
+    return simd.i64x4_add(dst, a, b)
 
 // -----------------------------------------------------------------------------
 // 4x4 Matrix Mathematics (Column-Major 16 x float32 in 64 bytes)
@@ -98,7 +98,7 @@ fn vec4i64_add(dst: int, a: int, b: int): int:
 fn mat4_alloc(): int:
     m = raw.alloc(64)
     raw.set(m, 0, 64)
-    give m
+    return m
 
 fn mat4_identity(m: int):
     raw.set(m, 0, 64)

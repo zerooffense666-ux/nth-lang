@@ -1,0 +1,39 @@
+// Standalone real HTTP server demo in pure NTH
+import "lib/http_server.nth"
+
+fn run_single_request_server(): int:
+    port = 9876
+    print("[NTH HTTP SERVER] Starting real server on port ", port, "...")
+    srv = http_server_create(port)
+    if srv.is_listening == 0:
+        print("[-] Failed to bind/listen on port ", port)
+        return 1
+
+    print("[NTH HTTP SERVER] Listening... Waiting for real incoming HTTP request...")
+    
+    // Accept single incoming connection
+    client_fd = http_server_accept(srv)
+    if client_fd <= 0:
+        print("[-] Accept failed")
+        http_server_close(srv)
+        return 1
+
+    print("[NTH HTTP SERVER] Client connected! Reading HTTP request bytes...")
+    buf = raw.alloc(2048)
+    n = http_server_read(client_fd, buf, 2047)
+    print("[NTH HTTP SERVER] Received HTTP Request (bytes: ", n, ")")
+    raw.free(buf)
+
+    // Respond with real HTTP 200 OK + JSON
+    response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 53\r\nConnection: close\r\n\r\n{\"status\": \"active\", \"language\": \"pure_nth\", \"real\": 1}"
+    bytes_sent = http_server_send_response(client_fd, response)
+    print("[NTH HTTP SERVER] Successfully sent ", bytes_sent, " bytes HTTP response.")
+
+    http_server_close(srv)
+    print("[NTH HTTP SERVER] Server gracefully shut down.")
+    return 0
+
+fn main():
+    run_single_request_server()
+
+main()

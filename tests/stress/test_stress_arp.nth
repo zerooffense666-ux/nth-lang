@@ -1,0 +1,142 @@
+// =============================================================================
+// NTH STRESS TEST SUITE: LAYER-2 ARP SENTINEL & HARDWARE DISCOVERY
+// Feature 4 Verification: RFC 826 Framing, Cache Lookup & Anti-Spoofing Sentinel
+// =============================================================================
+
+import "lib/net/arp.nth"
+
+fn test_stress_arp_framing(): int:
+    global ARP_OP_REQUEST, ARP_OP_REPLY
+    src_mac = [0x52, 0x54, 0x00, 0x12, 0x34, 0x56]
+    src_ip = [192, 168, 1, 50]
+    target_ip = [192, 168, 1, 1]
+
+    req_pkt = arp_request_craft(src_mac, src_ip, target_ip)
+    if len(req_pkt) != 28:
+        print("[FAIL] ARP Request length must be 28 bytes, got: ", len(req_pkt))
+        return 0
+
+    dissected_req = arp_packet_dissect(req_pkt)
+    if dissected_req.opcode != ARP_OP_REQUEST or dissected_req.htype != 1 or dissected_req.ptype != 0x0800:
+        print("[FAIL] Dissected ARP Request opcode or protocol mismatch")
+        return 0
+
+    if net_mac_equals(dissected_req.src_mac, src_mac) == 0:
+        print("[FAIL] Dissected Sender MAC mismatch")
+        return 0
+
+    target_mac = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55]
+    reply_pkt = arp_reply_craft(target_mac, target_ip, src_mac, src_ip)
+    if len(reply_pkt) != 28:
+        print("[FAIL] ARP Reply length must be 28 bytes, got: ", len(reply_pkt))
+        return 0
+
+    dissected_rep = arp_packet_dissect(reply_pkt)
+    if dissected_rep.opcode != ARP_OP_REPLY:
+        print("[FAIL] Dissected ARP Reply opcode mismatch")
+        return 0
+
+    print("[PASS] RFC 826 ARP Request & Reply 28-Byte Frame Formatting & Dissection Verified")
+    return 1
+
+fn test_stress_anti_spoofing_sentinel(): int:
+    sentinel = arp_sentinel_new()
+    gateway_ip = [192, 168, 1, 1]
+    genuine_mac = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55]
+    attacker_mac = [0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01]
+
+    // 1. Initial legitimate registration
+    res1 = arp_sentinel_update(sentinel, gateway_ip, genuine_mac, 100)
+    if res1 != 0:
+        print("[FAIL] Fresh ARP registration failed")
+        return 0
+
+    // 2. Legitimate refresh from same MAC
+    res2 = arp_sentinel_update(sentinel, gateway_ip, genuine_mac, 105)
+    if res2 != 1:
+        print("[FAIL] Legitimate ARP refresh failed")
+        return 0
+
+    // 3. ARP Cache lookup check
+    found_mac = arp_sentinel_lookup(sentinel, gateway_ip)
+    if net_mac_equals(found_mac, genuine_mac) == 0:
+        print("[FAIL] ARP Cache lookup mismatch")
+        return 0
+
+    // 4. Malicious Spoof Attempt: Attacker claims gateway IP!
+    res3 = arp_sentinel_update(sentinel, gateway_ip, attacker_mac, 110)
+    if res3 != -1 or sentinel.spoof_detected_count != 1:
+        print("[FAIL] ARP Poisoning attack went undetected!")
+        return 0
+
+    print("[PASS] ARP Anti-Poisoning Sentinel Caught Spoof Attack with 100% Accuracy")
+    return 1
+
+fn test_stress_network_scale_5000(): int:
+    print("[Stress Test] Simulating 1,000 network hosts with 5,000 updates and 500 spoof attacks...")
+    sentinel = arp_sentinel_new()
+
+    // Populate 1,000 unique host IP-to-MAC bindings
+    h = 0
+    while h < 1000:
+        ip = [10, 0, (h >> 8) & 255, h & 255]
+        mac = [0x00, 0x50, 0x56, (h >> 16) & 255, (h >> 8) & 255, h & 255]
+        arp_sentinel_update(sentinel, ip, mac, 1)
+        h = h + 1
+
+    if len(sentinel.entries) != 1000:
+        print("[FAIL] Host registration count mismatch: ", len(sentinel.entries))
+        return 0
+
+    // Run 5,000 legitimate refreshes
+    legit_passes = 0
+    r = 0
+    while r < 5000:
+        host_idx = r % 1000
+        ip = [10, 0, (host_idx >> 8) & 255, host_idx & 255]
+        mac = [0x00, 0x50, 0x56, (host_idx >> 16) & 255, (host_idx >> 8) & 255, host_idx & 255]
+        res = arp_sentinel_update(sentinel, ip, mac, r + 10)
+        if res == 1:
+            legit_passes = legit_passes + 1
+        r = r + 1
+
+    if legit_passes != 5000:
+        print("[FAIL] Legitimate refresh passes mismatch: ", legit_passes)
+        return 0
+
+    // Inject 500 adversarial ARP poisoning attacks
+    rogue_mac = [0xFF, 0xEE, 0xDD, 0xCC, 0xBB, 0xAA]
+    spoof_count = 0
+    s = 0
+    while s < 500:
+        target_idx = s * 2
+        ip = [10, 0, (target_idx >> 8) & 255, target_idx & 255]
+        res = arp_sentinel_update(sentinel, ip, rogue_mac, s + 5000)
+        if res == -1:
+            spoof_count = spoof_count + 1
+        s = s + 1
+
+    if spoof_count != 500 or sentinel.spoof_detected_count != 500:
+        print("[FAIL] Spoof detection count mismatch: caught=", spoof_count)
+        return 0
+
+    print("[PASS] 1,000 Hosts, 5,000 Refreshes & 500 / 500 Attacks Flagged with 0 False Positives")
+    return 1
+
+fn main():
+    print("==================================================================")
+    print("  FEATURE 4: LAYER-2 ARP SENTINEL & DISCOVERY STRESS TEST         ")
+    print("==================================================================")
+
+    ok1 = test_stress_arp_framing()
+    ok2 = test_stress_anti_spoofing_sentinel()
+    ok3 = test_stress_network_scale_5000()
+
+    if ok1 == 1 and ok2 == 1 and ok3 == 1:
+        print("==================================================================")
+        print("  [FEATURE 4 SUCCESS] ARP SENTINEL ENGINE 100% ROCK SOLID!        ")
+        print("==================================================================")
+    else:
+        print("[FATAL] Feature 4 validation failed.")
+
+main()

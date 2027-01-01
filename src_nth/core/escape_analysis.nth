@@ -22,28 +22,28 @@ struct AllocSite:
 
 fn alloc_site_new(site_id: int, vreg: int, var_name: str, size: int): AllocSite:
     global ESCAPE_NONE
-    give AllocSite(site_id, vreg, var_name, size, ESCAPE_NONE, -1)
+    return AllocSite(site_id, vreg, var_name, size, ESCAPE_NONE, -1)
 
 struct EscapeContext:
     sites: array
     fn_name: str
 
 fn escape_context_new(fn_name: str): EscapeContext:
-    give EscapeContext([], fn_name)
+    return EscapeContext([], fn_name)
 
 fn escape_register_site(ctx: EscapeContext, vreg: int, var_name: str, size: int): AllocSite:
     sid = len(ctx.sites)
     site = alloc_site_new(sid, vreg, var_name, size)
     ctx.sites.append(site)
-    give site
+    return site
 
 fn escape_mark_state(ctx: EscapeContext, vreg: int, state: int):
     count = len(ctx.sites)
     i = 0
-    jabtak i < count:
+    while i < count:
         site = ctx.sites[i]
-        agar site.vreg == vreg:
-            agar state > site.escape_state:
+        if site.vreg == vreg:
+            if state > site.escape_state:
                 site.escape_state = state
         i = i + 1
 
@@ -51,33 +51,33 @@ fn escape_analyze_program(prog: NthIRProgram): array:
     global IR_RAW_ALLOC, IR_OS_ALLOC, IR_RET, ESCAPE_RETURN
     sites = []
     i = 0
-    jabtak i < prog.count:
+    while i < prog.count:
         inst = prog.insts[i]
         // Check for heap allocations
-        agar inst.op == IR_RAW_ALLOC or inst.op == IR_OS_ALLOC:
+        if inst.op == IR_RAW_ALLOC or inst.op == IR_OS_ALLOC:
             site = alloc_site_new(len(sites), inst.dest, inst.label, inst.imm)
             sites.append(site)
         // Check if vreg escapes via return
         elif inst.op == IR_RET and inst.src1 >= 0:
             s_idx = 0
             s_count = len(sites)
-            jabtak s_idx < s_count:
-                agar sites[s_idx].vreg == inst.src1:
+            while s_idx < s_count:
+                if sites[s_idx].vreg == inst.src1:
                     sites[s_idx].escape_state = ESCAPE_RETURN
                 s_idx = s_idx + 1
         i = i + 1
-    give sites
+    return sites
 
 fn escape_promote_stack_allocs(prog: NthIRProgram, sites: array): int:
     global ESCAPE_NONE
     promoted_count = 0
     count = len(sites)
     i = 0
-    jabtak i < count:
+    while i < count:
         site = sites[i]
-        agar site.escape_state == ESCAPE_NONE:
+        if site.escape_state == ESCAPE_NONE:
             // Promote heap allocation to stack address calculation
             site.promoted_offset = (i + 1) * 32
             promoted_count = promoted_count + 1
         i = i + 1
-    give promoted_count
+    return promoted_count

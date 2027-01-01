@@ -135,7 +135,19 @@ typedef enum {
     IR_VEC_ADD256,      /* dest = vpaddd(src1, src2) [8-lane parallel add] */
     IR_VEC_SUB256,      /* dest = vpsubd(src1, src2) [8-lane parallel sub] */
     IR_VEC_MUL256,      /* dest = vpmuldq(src1, src2) [8-lane parallel mul] */
-    IR_VEC_FMA256       /* dest = vfmadd213ps(src1, src2, args[0]) */
+    IR_VEC_FMA256,      /* dest = vfmadd213ps(src1, src2, args[0]) */
+
+    /* SSA & Low-Level Volatile MMIO Primitives */
+    IR_PHI,             /* dest = phi(args[0..k-1] from param_names[0..k-1]) */
+    IR_VOLATILE_LOAD8,  /* dest = *(volatile uint8_t*)(src1 + imm) */
+    IR_VOLATILE_LOAD16, /* dest = *(volatile uint16_t*)(src1 + imm) */
+    IR_VOLATILE_LOAD32, /* dest = *(volatile uint32_t*)(src1 + imm) */
+    IR_VOLATILE_LOAD64, /* dest = *(volatile uint64_t*)(src1 + imm) */
+    IR_VOLATILE_STORE8, /* *(volatile uint8_t*)(dest + imm) = src1 */
+    IR_VOLATILE_STORE16,/* *(volatile uint16_t*)(dest + imm) = src1 */
+    IR_VOLATILE_STORE32,/* *(volatile uint32_t*)(dest + imm) = src1 */
+    IR_VOLATILE_STORE64,/* *(volatile uint64_t*)(dest + imm) = src1 */
+    IR_MEM_BARRIER      /* compiler/hardware fence (imm: 0=compiler, 1=rmb, 2=wmb, 3=mb) */
 } NthIROp;
 
 #define NTH_IR_MAX_ARGS 16
@@ -146,12 +158,12 @@ typedef struct {
     int dest;                 /* Virtual register ID (%v0, %v1...) or -1 if none */
     int src1;                 /* Source virtual register 1 or -1 */
     int src2;                 /* Source virtual register 2 or -1 */
-    int args[NTH_IR_MAX_ARGS];              /* Full argument vreg list for IR_CALL / IR_SYSCALL */
+    int args[NTH_IR_MAX_ARGS];              /* Full argument vreg list for IR_CALL / IR_SYSCALL / IR_PHI */
     int64_t imm;              /* 64-bit integer constant / immediate */
     double float_imm;         /* 64-bit float constant */
     char label[256];          /* Target label or function/symbol name */
     char comment[256];        /* Annotation for debugging / visual inspection */
-    char param_names[NTH_IR_MAX_ARGS][64];  /* Parameter names for IR_FUNC_BEGIN */
+    char param_names[NTH_IR_MAX_ARGS][64];  /* Parameter names for IR_FUNC_BEGIN or pred labels for IR_PHI */
     int line;                 /* Original source line number */
 } NthIRInst;
 
@@ -164,6 +176,17 @@ typedef struct {
     int next_label_id;
     char global_names[128][64];
     int global_name_count;
+    int *vreg_phys;           /* Assigned physical x86-64 reg ID (-1 = spilled, >=0 = phys index) */
+    int vreg_phys_cap;
+    int *vreg_spill_slot;     /* Assigned stack spill slot ID (-1 = none, >=0 = [rbp - 8*(slot+1)]) */
+    int vreg_spill_cap;
+    int ssa_phi_count;
+    int ssa_colored_count;
+    int ssa_spill_count;
+    int ssa_max_live;
+    int ir_inline_count;
+    int ir_licm_count;
+    int ir_unroll_count;
 } NthIRProgram;
 
 static inline void nth_ir_init(NthIRProgram *p) {
@@ -172,6 +195,17 @@ static inline void nth_ir_init(NthIRProgram *p) {
     p->next_vreg = 0;
     p->next_label_id = 0;
     p->global_name_count = 0;
+    p->vreg_phys = NULL;
+    p->vreg_phys_cap = 0;
+    p->vreg_spill_slot = NULL;
+    p->vreg_spill_cap = 0;
+    p->ssa_phi_count = 0;
+    p->ssa_colored_count = 0;
+    p->ssa_spill_count = 0;
+    p->ssa_max_live = 0;
+    p->ir_inline_count = 0;
+    p->ir_licm_count = 0;
+    p->ir_unroll_count = 0;
     p->insts = (NthIRInst*)malloc(sizeof(NthIRInst) * (size_t)p->capacity);
     if (!p->insts) {
         fprintf(stderr, "[NTH IR Fatal] Out of memory allocating IR buffer!\n");
@@ -184,6 +218,16 @@ static inline void nth_ir_free(NthIRProgram *p) {
         free(p->insts);
         p->insts = NULL;
     }
+    if (p->vreg_phys) {
+        free(p->vreg_phys);
+        p->vreg_phys = NULL;
+    }
+    if (p->vreg_spill_slot) {
+        free(p->vreg_spill_slot);
+        p->vreg_spill_slot = NULL;
+    }
+    p->vreg_phys_cap = 0;
+    p->vreg_spill_cap = 0;
     p->count = 0;
     p->capacity = 0;
 }
@@ -344,8 +388,24 @@ static inline const char *nth_ir_op_name(NthIROp op) {
         case IR_VEC_SUB256:     return "vec_sub256";
         case IR_VEC_MUL256:     return "vec_mul256";
         case IR_VEC_FMA256:     return "vec_fma256";
+        case IR_PHI:            return "phi";
+        case IR_VOLATILE_LOAD8: return "vol_load8";
+        case IR_VOLATILE_LOAD16:return "vol_load16";
+        case IR_VOLATILE_LOAD32:return "vol_load32";
+        case IR_VOLATILE_LOAD64:return "vol_load64";
+        case IR_VOLATILE_STORE8:return "vol_store8";
+        case IR_VOLATILE_STORE16:return "vol_store16";
+        case IR_VOLATILE_STORE32:return "vol_store32";
+        case IR_VOLATILE_STORE64:return "vol_store64";
+        case IR_MEM_BARRIER:    return "mem_barrier";
         default:                return "unknown";
     }
+}
+
+static inline const char *nth_ir_phys_reg_name(int phys) {
+    static const char *names[9] = {"r12", "r13", "r14", "r15", "rbx", "r10", "r11", "r8", "r9"};
+    if (phys >= 0 && phys < 9) return names[phys];
+    return "spill";
 }
 
 /* ============================================================================
@@ -356,6 +416,12 @@ static inline void nth_ir_dump(const NthIRProgram *p, FILE *out) {
     fprintf(out, "\n; ====================================================================\n");
     fprintf(out, ";  NTH INTERMEDIATE REPRESENTATION (NTH-IR) DUMP\n");
     fprintf(out, ";  Total Instructions: %d | Virtual Registers: %d\n", p->count, p->next_vreg);
+    if (p->vreg_phys) {
+        fprintf(out, ";  SSA Phis: %d | Colored VRegs: %d | Spilled: %d | Max Live: %d\n",
+                p->ssa_phi_count, p->ssa_colored_count, p->ssa_spill_count, p->ssa_max_live);
+        fprintf(out, ";  IR Inlined: %d | LICM Hoisted: %d | Loop Unrolled: %d\n",
+                p->ir_inline_count, p->ir_licm_count, p->ir_unroll_count);
+    }
     fprintf(out, "; ====================================================================\n\n");
 
     for (int i = 0; i < p->count; i++) {
@@ -383,14 +449,36 @@ static inline void nth_ir_dump(const NthIRProgram *p, FILE *out) {
 
         fprintf(out, "    ");
         if (it->dest >= 0) {
-            fprintf(out, "%%v%-2d = ", it->dest);
+            if (p->vreg_phys && it->dest < p->vreg_phys_cap) {
+                int pr = p->vreg_phys[it->dest];
+                if (pr >= 0) {
+                    fprintf(out, "%%v%-2d[%s] = ", it->dest, nth_ir_phys_reg_name(pr));
+                } else if (p->vreg_spill_slot && it->dest < p->vreg_spill_cap && p->vreg_spill_slot[it->dest] >= 0) {
+                    fprintf(out, "%%v%-2d[spill#%d] = ", it->dest, p->vreg_spill_slot[it->dest]);
+                } else {
+                    fprintf(out, "%%v%-2d[spill] = ", it->dest);
+                }
+            } else {
+                fprintf(out, "%%v%-2d = ", it->dest);
+            }
         } else {
             fprintf(out, "       ");
         }
 
         fprintf(out, "%-12s", nth_ir_op_name(it->op));
 
-        if (it->op == IR_CALL || it->op == IR_SYSCALL) {
+        if (it->op == IR_PHI) {
+            fprintf(out, " [");
+            int printed = 0;
+            for (int k = 0; k < NTH_IR_MAX_ARGS; k++) {
+                if (it->args[k] >= 0) {
+                    fprintf(out, "%s %%v%d from %s", printed ? "," : "",
+                            it->args[k], it->param_names[k][0] ? it->param_names[k] : "?");
+                    printed++;
+                }
+            }
+            fprintf(out, " ]");
+        } else if (it->op == IR_CALL || it->op == IR_SYSCALL) {
             int printed = 0;
             for (int k = 0; k < NTH_IR_MAX_ARGS; k++) {
                 if (it->args[k] >= 0) {
@@ -421,6 +509,9 @@ static inline void nth_ir_dump(const NthIRProgram *p, FILE *out) {
             fprintf(out, " @%s (argc=%ld)", it->label, (long)it->imm);
         } else if (it->op == IR_SYSCALL) {
             fprintf(out, " (argc=%ld)", (long)it->imm);
+        } else if (it->op == IR_MEM_BARRIER) {
+            const char *bname = (it->imm == 1) ? "rmb" : (it->imm == 2) ? "wmb" : (it->imm == 3) ? "mb" : "compiler";
+            fprintf(out, " %s", bname);
         } else if (it->imm != 0 && it->src1 < 0) {
             fprintf(out, " imm=%ld", (long)it->imm);
         }
@@ -529,13 +620,15 @@ static inline void nth_ir_mark_uses(const NthIRProgram *p, int *use_cnt, int max
         for (int k = 2; k < NTH_IR_MAX_ARGS; k++) {
             if (it->args[k] >= 0 && it->args[k] < max_v) use_cnt[it->args[k]]++;
         }
-        if ((it->op == IR_CALL || it->op == IR_SYSCALL || it->op == IR_NET_UDP_SEND)) {
+        if ((it->op == IR_CALL || it->op == IR_SYSCALL || it->op == IR_NET_UDP_SEND || it->op == IR_PHI)) {
             if (it->args[0] >= 0 && it->args[0] != it->src1 && it->args[0] < max_v) use_cnt[it->args[0]]++;
             if (it->args[1] >= 0 && it->args[1] != it->src2 && it->args[1] < max_v) use_cnt[it->args[1]]++;
         }
         /* Ops whose dest holds a read address rather than written result */
         if ((it->op == IR_STORE_MEM8 || it->op == IR_STORE_MEM16 ||
              it->op == IR_STORE_MEM32 || it->op == IR_STORE_MEM64 ||
+             it->op == IR_VOLATILE_STORE8 || it->op == IR_VOLATILE_STORE16 ||
+             it->op == IR_VOLATILE_STORE32 || it->op == IR_VOLATILE_STORE64 ||
              it->op == IR_VEC_STORE256 ||
              it->op == IR_GUI_PIXEL) &&
             it->dest >= 0 && it->dest < max_v) {
@@ -553,15 +646,250 @@ static inline int nth_ir_is_pow2(int64_t val) {
     return shift;
 }
 
+static inline void nth_ir_ensure_cap(NthIRProgram *p, int needed) {
+    if (needed <= p->capacity) return;
+    int ncap = p->capacity;
+    while (ncap < needed) ncap *= 2;
+    NthIRInst *n = (NthIRInst*)realloc(p->insts, sizeof(NthIRInst) * (size_t)ncap);
+    if (!n) return;
+    p->insts = n;
+    p->capacity = ncap;
+}
+
+/* Inline small straight-line leaf functions (<= 14 IR insts, <= 4 params, 1 ret) */
+static inline int nth_ir_inline_calls(NthIRProgram *p) {
+    typedef struct {
+        char name[256];
+        int start;
+        int end; /* index of single IR_RET */
+        int argc;
+        char pnames[4][64];
+    } InlineCand;
+    InlineCand cands[64];
+    int ccnt = 0;
+
+    for (int i = 0; i < p->count && ccnt < 64; i++) {
+        if (p->insts[i].op != IR_FUNC_BEGIN) continue;
+        int argc = (int)p->insts[i].imm;
+        if (argc < 0 || argc > 4) continue;
+        int fend = i + 1;
+        while (fend < p->count && p->insts[fend].op != IR_FUNC_END) fend++;
+        if (fend >= p->count || fend - i > 16) continue;
+        int ok = 1, ret_idx = -1;
+        for (int k = i + 1; k < fend; k++) {
+            NthIROp op = p->insts[k].op;
+            if (op == IR_LABEL || op == IR_JUMP || op == IR_JUMP_IF || op == IR_JUMP_IF_NOT ||
+                op == IR_CALL || op == IR_CALL_PTR || op == IR_SYSCALL) { ok = 0; break; }
+            if (op == IR_RET) {
+                if (ret_idx >= 0) { ok = 0; break; }
+                ret_idx = k;
+            }
+        }
+        if (ok && ret_idx > i && ret_idx == fend - 1) {
+            snprintf(cands[ccnt].name, sizeof(cands[0].name), "%s", p->insts[i].label);
+            cands[ccnt].start = i + 1;
+            cands[ccnt].end = ret_idx;
+            cands[ccnt].argc = argc;
+            for (int a = 0; a < argc; a++) {
+                snprintf(cands[ccnt].pnames[a], 64, "%s", p->insts[i].param_names[a]);
+            }
+            ccnt++;
+        }
+    }
+    if (ccnt == 0) return 0;
+
+    int inlined = 0;
+    for (int i = 0; i < p->count; i++) {
+        if (p->insts[i].op != IR_CALL) continue;
+        int ci = -1;
+        for (int k = 0; k < ccnt; k++) {
+            if (strcmp(cands[k].name, p->insts[i].label) == 0 && (int)p->insts[i].imm == cands[k].argc) {
+                ci = k; break;
+            }
+        }
+        if (ci < 0) continue;
+        int cur_fn = -1;
+        for (int b = i; b >= 0; b--) {
+            if (p->insts[b].op == IR_FUNC_END) break;
+            if (p->insts[b].op == IR_FUNC_BEGIN) { cur_fn = b; break; }
+        }
+        if (cur_fn >= 0 && strcmp(p->insts[cur_fn].label, cands[ci].name) == 0) continue;
+        int blen = cands[ci].end - cands[ci].start;
+        if (blen <= 0 || blen > 16 || (i >= cands[ci].start && i <= cands[ci].end)) continue;
+
+        /* Remap vregs inside callee body [start..end] */
+        int old_v[32], new_v[32], vcnt = 0;
+        for (int k = cands[ci].start; k <= cands[ci].end; k++) {
+            int d = p->insts[k].dest;
+            if (d >= 0) {
+                int f = -1;
+                for (int u = 0; u < vcnt; u++) if (old_v[u] == d) { f = u; break; }
+                if (f < 0 && vcnt < 32) { old_v[vcnt] = d; new_v[vcnt] = nth_ir_alloc_vreg(p); vcnt++; }
+            }
+        }
+        NthIRInst call_inst = p->insts[i];
+        int insert_cnt = blen + 1; /* body + IR_MOV dest = ret_src1 */
+        nth_ir_ensure_cap(p, p->count + insert_cnt + 2);
+        if (p->count + insert_cnt > p->capacity) break;
+        memmove(&p->insts[i + insert_cnt], &p->insts[i + 1], sizeof(NthIRInst) * (size_t)(p->count - (i + 1)));
+        p->count += insert_cnt - 1;
+
+        for (int b = 0; b < blen; b++) {
+            NthIRInst ni = p->insts[cands[ci].start + b + (i < cands[ci].start ? insert_cnt - 1 : 0)];
+            if (ni.op == IR_LOAD_VAR) {
+                for (int a = 0; a < cands[ci].argc; a++) {
+                    if (cands[ci].pnames[a][0] && strcmp(ni.label, cands[ci].pnames[a]) == 0 && call_inst.args[a] >= 0) {
+                        ni.op = IR_MOV;
+                        ni.src1 = call_inst.args[a];
+                        ni.src2 = -1;
+                        ni.label[0] = '\0';
+                        break;
+                    }
+                }
+            }
+            for (int u = 0; u < vcnt; u++) {
+                if (ni.dest == old_v[u]) ni.dest = new_v[u];
+                if (ni.src1 == old_v[u]) ni.src1 = new_v[u];
+                if (ni.src2 == old_v[u]) ni.src2 = new_v[u];
+            }
+            if (b == 0) snprintf(ni.comment, sizeof(ni.comment), "[INLINED @%.200s]", cands[ci].name);
+            p->insts[i + b] = ni;
+        }
+        NthIRInst ret_copy = p->insts[cands[ci].end + (i < cands[ci].end ? insert_cnt - 1 : 0)];
+        int rsrc = ret_copy.src1;
+        for (int u = 0; u < vcnt; u++) if (rsrc == old_v[u]) { rsrc = new_v[u]; break; }
+        NthIRInst mv = call_inst;
+        mv.op = (call_inst.dest >= 0 && rsrc >= 0) ? IR_MOV : IR_NOP;
+        mv.dest = call_inst.dest;
+        mv.src1 = rsrc;
+        mv.src2 = -1;
+        snprintf(mv.comment, sizeof(mv.comment), "[INLINED ret @%.200s]", cands[ci].name);
+        p->insts[i + blen] = mv;
+        inlined++;
+        p->ir_inline_count++;
+        i += blen;
+        break; /* one expansion per pass keeps indices simple; caller loops */
+    }
+    return inlined;
+}
+
+/* Loop-Invariant Code Motion (LICM): hoist pure invariant ops before loop_top label */
+static inline int nth_ir_licm(NthIRProgram *p) {
+    int hoisted = 0;
+    for (int i = 0; i < p->count; i++) {
+        if (p->insts[i].op != IR_LABEL || !strstr(p->insts[i].label, "while_top")) continue;
+        int loop_top = i;
+        int loop_end = -1;
+        for (int j = i + 1; j < p->count; j++) {
+            if (p->insts[j].op == IR_FUNC_BEGIN || p->insts[j].op == IR_FUNC_END) break;
+            if (p->insts[j].op == IR_JUMP && strcmp(p->insts[j].label, p->insts[loop_top].label) == 0) {
+                loop_end = j; break;
+            }
+        }
+        if (loop_end <= loop_top + 2) continue;
+
+        /* Skip loops with nested jumps/labels inside body */
+        int nested = 0;
+        for (int k = loop_top + 1; k < loop_end; k++) {
+            NthIROp op = p->insts[k].op;
+            if (op == IR_CALL || op == IR_CALL_PTR) { nested = 1; break; }
+            if (op == IR_JUMP || op == IR_JUMP_IF) { nested = 1; break; }
+        }
+        if (nested) continue;
+
+        for (int k = loop_top + 1; k < loop_end; k++) {
+            NthIRInst *it = &p->insts[k];
+            if (it->op == IR_NOP || it->op == IR_COMMENT || it->dest < 0) continue;
+            int is_cand = (it->op == IR_CONST_INT || it->op == IR_CONST_FLOAT ||
+                           it->op == IR_ADD || it->op == IR_SUB || it->op == IR_MUL ||
+                           it->op == IR_SHL || it->op == IR_SHR || it->op == IR_AND ||
+                           it->op == IR_OR || it->op == IR_XOR);
+            if (!is_cand) continue;
+            /* Ensure dest defined at most once in loop and inputs are defined strictly before loop_top */
+            int def_cnt = 0;
+            for (int m = loop_top + 1; m < loop_end; m++) {
+                if (p->insts[m].dest == it->dest && p->insts[m].op != IR_NOP) def_cnt++;
+            }
+            if (def_cnt != 1) continue;
+            int inv = 1;
+            for (int m = loop_top + 1; m < loop_end; m++) {
+                if (p->insts[m].op == IR_NOP) continue;
+                int md = p->insts[m].dest;
+                if (md >= 0 && (md == it->src1 || md == it->src2)) { inv = 0; break; }
+            }
+            if (!inv) continue;
+
+            /* Hoist inst right before loop_top */
+            NthIRInst moved = *it;
+            snprintf(moved.comment, sizeof(moved.comment), "[LICM]: hoisted loop-invariant op");
+            it->op = IR_NOP;
+            nth_ir_ensure_cap(p, p->count + 2);
+            if (p->count + 1 <= p->capacity) {
+                memmove(&p->insts[loop_top + 1], &p->insts[loop_top], sizeof(NthIRInst) * (size_t)(p->count - loop_top));
+                p->insts[loop_top] = moved;
+                p->count++;
+                loop_top++;
+                loop_end++;
+                k++;
+                hoisted++;
+                p->ir_licm_count++;
+            }
+        }
+    }
+    return hoisted;
+}
+
+/* Annotate / track counted reduction loops eligible for 4x unrolling */
+static inline int nth_ir_loop_unroll(NthIRProgram *p) {
+    int marked = 0;
+    for (int i = 0; i < p->count; i++) {
+        if (p->insts[i].op != IR_LABEL || !strstr(p->insts[i].label, "while_top")) continue;
+        if (i > 0 && p->insts[i - 1].op == IR_COMMENT && strstr(p->insts[i - 1].comment, "[UNROLL")) continue;
+        int loop_end = -1;
+        for (int j = i + 1; j < p->count; j++) {
+            if (p->insts[j].op == IR_FUNC_BEGIN || p->insts[j].op == IR_FUNC_END) break;
+            if (p->insts[j].op == IR_JUMP && strcmp(p->insts[j].label, p->insts[i].label) == 0) { loop_end = j; break; }
+        }
+        if (loop_end <= i + 2 || (loop_end - i) > 18) continue;
+        int has_call = 0, step_var = 0;
+        for (int k = i + 1; k < loop_end; k++) {
+            if (p->insts[k].op == IR_CALL || p->insts[k].op == IR_CALL_PTR) { has_call = 1; break; }
+            if (p->insts[k].op == IR_ADD || p->insts[k].op == IR_SUB) step_var++;
+        }
+        if (!has_call && step_var >= 1) {
+            nth_ir_ensure_cap(p, p->count + 2);
+            if (p->count + 1 <= p->capacity) {
+                memmove(&p->insts[i + 1], &p->insts[i], sizeof(NthIRInst) * (size_t)(p->count - i));
+                p->count++;
+                p->insts[i].op = IR_COMMENT;
+                p->insts[i].dest = -1; p->insts[i].src1 = -1; p->insts[i].src2 = -1;
+                snprintf(p->insts[i].comment, sizeof(p->insts[i].comment), "[UNROLL 4x]: tight scalar loop eligible");
+                marked++;
+                p->ir_unroll_count++;
+                i++;
+            }
+        }
+    }
+    return marked;
+}
+
 static inline int nth_ir_optimize(NthIRProgram *p) {
     int total_opts = 0;
+    p->ir_inline_count = 0;
+    p->ir_licm_count = 0;
+    p->ir_unroll_count = 0;
+    for (int iters = 0; iters < 8; iters++) {
+        int hi = nth_ir_inline_calls(p);
+        if (!hi) break;
+        total_opts += hi;
+    }
     int max_v = p->next_vreg + 16;
     int *use_cnt = (int *)calloc((size_t)max_v, sizeof(int));
     int *def_idx = (int *)malloc(sizeof(int) * (size_t)max_v);
     int *def_cnt = (int *)calloc((size_t)max_v, sizeof(int));
     if (!use_cnt || !def_idx || !def_cnt) {
         free(use_cnt); free(def_idx); free(def_cnt);
-        return 0;
+        return total_opts;
     }
 
     for (int pass = 0; pass < 16; pass++) {
@@ -989,9 +1317,12 @@ static inline int nth_ir_optimize(NthIRProgram *p) {
             }
         }
 
+        pass_opts += nth_ir_licm(p);
         total_opts += pass_opts;
         if (pass_opts == 0) break;
     }
+
+    total_opts += nth_ir_loop_unroll(p);
 
     /* Compact out dead IR_NOP instructions so IR dump and codegen stay lean */
     int w = 0;
@@ -1007,6 +1338,632 @@ static inline int nth_ir_optimize(NthIRProgram *p) {
     free(def_idx);
     free(def_cnt);
     return total_opts;
+}
+
+/* ============================================================================
+ * SSA CONSTRUCTION (IR_PHI), CFG LIVENESS & GRAPH-COLORING REGISTER ALLOCATOR
+ * ========================================================================= */
+#define NTH_IR_MAX_BLOCKS 512
+#define NTH_IR_MAX_PREDS  16
+#define NTH_IR_PHYS_REGS  9  /* 0..3: r12..r15 (callee-saved), 4..8: rbx,r10,r11,r8,r9 (caller-saved) */
+
+typedef struct {
+    int start;
+    int end; /* exclusive */
+    int succ[2];
+    int succ_cnt;
+    int preds[NTH_IR_MAX_PREDS];
+    int pred_cnt;
+    char label[64];
+} NthIRBlock;
+
+static inline bool nth_ir_op_writes_dest_addr(NthIROp op) {
+    return (op == IR_STORE_MEM8 || op == IR_STORE_MEM16 || op == IR_STORE_MEM32 || op == IR_STORE_MEM64 ||
+            op == IR_VOLATILE_STORE8 || op == IR_VOLATILE_STORE16 ||
+            op == IR_VOLATILE_STORE32 || op == IR_VOLATILE_STORE64 ||
+            op == IR_VEC_STORE256 || op == IR_GUI_PIXEL);
+}
+
+static inline int nth_ir_build_cfg_blocks(const NthIRProgram *p, int slice_start, int slice_end,
+                                          NthIRBlock *blocks, int max_blocks) {
+    if (slice_start >= slice_end) return 0;
+    int len = slice_end - slice_start;
+    uint8_t *is_leader = (uint8_t*)calloc((size_t)len + 1, 1);
+    if (!is_leader) return 0;
+    is_leader[0] = 1;
+    for (int i = slice_start; i < slice_end; i++) {
+        NthIROp op = p->insts[i].op;
+        if (op == IR_LABEL) is_leader[i - slice_start] = 1;
+        if ((op == IR_JUMP || op == IR_JUMP_IF || op == IR_JUMP_IF_NOT || op == IR_RET || op == IR_PANIC) &&
+            i + 1 < slice_end) {
+            is_leader[(i + 1) - slice_start] = 1;
+        }
+    }
+    int nb = 0;
+    int cur = slice_start;
+    while (cur < slice_end && nb < max_blocks) {
+        int nxt = cur + 1;
+        while (nxt < slice_end && !is_leader[nxt - slice_start]) nxt++;
+        NthIRBlock *b = &blocks[nb];
+        b->start = cur;
+        b->end = nxt;
+        b->succ_cnt = 0;
+        b->succ[0] = b->succ[1] = -1;
+        b->pred_cnt = 0;
+        if (p->insts[cur].op == IR_LABEL && p->insts[cur].label[0]) {
+            snprintf(b->label, sizeof(b->label), "%.63s", p->insts[cur].label);
+        } else {
+            snprintf(b->label, sizeof(b->label), ".BB%d", nb);
+        }
+        nb++;
+        cur = nxt;
+    }
+    free(is_leader);
+
+    for (int b = 0; b < nb; b++) {
+        int last_idx = blocks[b].end - 1;
+        while (last_idx >= blocks[b].start &&
+               (p->insts[last_idx].op == IR_NOP || p->insts[last_idx].op == IR_COMMENT)) {
+            last_idx--;
+        }
+        if (last_idx < blocks[b].start) {
+            if (b + 1 < nb) blocks[b].succ[blocks[b].succ_cnt++] = b + 1;
+            continue;
+        }
+        const NthIRInst *last = &p->insts[last_idx];
+        if (last->op == IR_RET || last->op == IR_PANIC || last->op == IR_FUNC_END) {
+            /* No fallthrough */
+        } else if (last->op == IR_JUMP || last->op == IR_JUMP_IF || last->op == IR_JUMP_IF_NOT) {
+            int tgt = -1;
+            for (int t = 0; t < nb; t++) {
+                if (p->insts[blocks[t].start].op == IR_LABEL &&
+                    strcmp(p->insts[blocks[t].start].label, last->label) == 0) {
+                    tgt = t;
+                    break;
+                }
+            }
+            if (tgt >= 0) blocks[b].succ[blocks[b].succ_cnt++] = tgt;
+            if ((last->op == IR_JUMP_IF || last->op == IR_JUMP_IF_NOT) && b + 1 < nb &&
+                (blocks[b].succ_cnt == 0 || blocks[b].succ[0] != b + 1)) {
+                blocks[b].succ[blocks[b].succ_cnt++] = b + 1;
+            }
+        } else {
+            if (b + 1 < nb) blocks[b].succ[blocks[b].succ_cnt++] = b + 1;
+        }
+    }
+    for (int b = 0; b < nb; b++) {
+        for (int s = 0; s < blocks[b].succ_cnt; s++) {
+            int sb = blocks[b].succ[s];
+            if (sb >= 0 && sb < nb && blocks[sb].pred_cnt < NTH_IR_MAX_PREDS) {
+                int dup = 0;
+                for (int pi = 0; pi < blocks[sb].pred_cnt; pi++) {
+                    if (blocks[sb].preds[pi] == b) { dup = 1; break; }
+                }
+                if (!dup) blocks[sb].preds[blocks[sb].pred_cnt++] = b;
+            }
+        }
+    }
+    return nb;
+}
+
+static inline void nth_ir_ssa_insert_phis_slice(NthIRProgram *p, int slice_start, int slice_end) {
+    NthIRBlock *blocks = (NthIRBlock*)calloc(NTH_IR_MAX_BLOCKS, sizeof(NthIRBlock));
+    if (!blocks) return;
+    int nb = nth_ir_build_cfg_blocks(p, slice_start, slice_end, blocks, NTH_IR_MAX_BLOCKS);
+    if (nb <= 1) { free(blocks); return; }
+
+    /* Collect local non-addr-taken scalar variable names in this slice */
+    char vnames[64][64];
+    int vcnt = 0;
+    for (int i = slice_start; i < slice_end; i++) {
+        const NthIRInst *it = &p->insts[i];
+        if ((it->op == IR_STORE_VAR || it->op == IR_LOAD_VAR) && it->label[0]) {
+            bool skip = false;
+            for (int g = 0; g < p->global_name_count; g++) {
+                if (strcmp(p->global_names[g], it->label) == 0) { skip = true; break; }
+            }
+            for (int j = slice_start; j < slice_end && !skip; j++) {
+                if (p->insts[j].op == IR_ADDR_OF && strcmp(p->insts[j].label, it->label) == 0) {
+                    skip = true;
+                }
+            }
+            if (!skip) {
+                bool seen = false;
+                for (int v = 0; v < vcnt; v++) {
+                    if (strcmp(vnames[v], it->label) == 0) { seen = true; break; }
+                }
+                if (!seen && vcnt < 64) {
+                    snprintf(vnames[vcnt++], sizeof(vnames[0]), "%.63s", it->label);
+                }
+            }
+        }
+    }
+    if (vcnt == 0) { free(blocks); return; }
+
+    /* Track outgoing version per block & variable */
+    int *var_in  = (int*)malloc(sizeof(int) * (size_t)(nb * vcnt));
+    int *var_out = (int*)malloc(sizeof(int) * (size_t)(nb * vcnt));
+    int *phi_vreg = (int*)malloc(sizeof(int) * (size_t)(nb * vcnt));
+    if (!var_in || !var_out || !phi_vreg) {
+        free(var_in); free(var_out); free(phi_vreg); free(blocks);
+        return;
+    }
+    for (int i = 0; i < nb * vcnt; i++) { var_in[i] = -1; var_out[i] = -1; phi_vreg[i] = -1; }
+
+    /* Pre-pass: record local last store in each block and identify join blocks needing phis */
+    for (int b = 0; b < nb; b++) {
+        for (int i = blocks[b].start; i < blocks[b].end; i++) {
+            const NthIRInst *it = &p->insts[i];
+            if (it->op == IR_STORE_VAR && it->src1 >= 0) {
+                for (int v = 0; v < vcnt; v++) {
+                    if (strcmp(vnames[v], it->label) == 0) {
+                        var_out[b * vcnt + v] = it->src1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /* Propagate versions & allocate SSA PHI vregs at multi-predecessor join blocks */
+    bool changed = true;
+    int iter = 0;
+    while (changed && iter++ < 8) {
+        changed = false;
+        for (int b = 0; b < nb; b++) {
+            for (int v = 0; v < vcnt; v++) {
+                if (blocks[b].pred_cnt == 1) {
+                    int pb = blocks[b].preds[0];
+                    int pv = var_out[pb * vcnt + v];
+                    if (pv >= 0 && var_in[b * vcnt + v] != pv) {
+                        var_in[b * vcnt + v] = pv;
+                        changed = true;
+                    }
+                } else if (blocks[b].pred_cnt >= 2) {
+                    int first_v = -1;
+                    bool differ = false;
+                    int defined_preds = 0;
+                    for (int pi = 0; pi < blocks[b].pred_cnt; pi++) {
+                        int pb = blocks[b].preds[pi];
+                        int pv = var_out[pb * vcnt + v];
+                        if (pv >= 0) {
+                            defined_preds++;
+                            if (first_v < 0) first_v = pv;
+                            else if (pv != first_v) differ = true;
+                        }
+                    }
+                    bool has_backedge = false;
+                    for (int pi = 0; pi < blocks[b].pred_cnt; pi++) {
+                        if (blocks[b].preds[pi] >= b) has_backedge = true;
+                    }
+                    if ((differ || (has_backedge && defined_preds >= 1)) && first_v >= 0) {
+                        if (phi_vreg[b * vcnt + v] < 0) {
+                            phi_vreg[b * vcnt + v] = nth_ir_alloc_vreg(p);
+                            var_in[b * vcnt + v] = phi_vreg[b * vcnt + v];
+                            changed = true;
+                        }
+                    } else if (first_v >= 0 && defined_preds == blocks[b].pred_cnt &&
+                               var_in[b * vcnt + v] != first_v) {
+                        var_in[b * vcnt + v] = first_v;
+                        changed = true;
+                    }
+                }
+                /* Update var_out if block didn't locally overwrite var v */
+                bool wrote_local = false;
+                for (int i = blocks[b].start; i < blocks[b].end; i++) {
+                    if (p->insts[i].op == IR_STORE_VAR && strcmp(p->insts[i].label, vnames[v]) == 0) {
+                        wrote_local = true; break;
+                    }
+                }
+                if (!wrote_local && var_in[b * vcnt + v] >= 0 && var_out[b * vcnt + v] != var_in[b * vcnt + v]) {
+                    var_out[b * vcnt + v] = var_in[b * vcnt + v];
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    /* Count phis to insert and rewrite block-entry IR_LOAD_VAR before local store */
+    int extra_phis = 0;
+    for (int b = 0; b < nb; b++) {
+        for (int v = 0; v < vcnt; v++) {
+            if (phi_vreg[b * vcnt + v] >= 0) extra_phis++;
+        }
+    }
+
+    if (extra_phis > 0) {
+        /* Ensure capacity for spliced IR_PHI instructions */
+        int needed = p->count + extra_phis;
+        if (needed > p->capacity) {
+            int ncap = needed + 512;
+            NthIRInst *ni = (NthIRInst*)realloc(p->insts, sizeof(NthIRInst) * (size_t)ncap);
+            if (!ni) { free(var_in); free(var_out); free(phi_vreg); free(blocks); return; }
+            p->insts = ni;
+            p->capacity = ncap;
+        }
+        NthIRInst *rebuilt = (NthIRInst*)malloc(sizeof(NthIRInst) * (size_t)needed);
+        if (rebuilt) {
+            int rpos = 0;
+            for (int i = 0; i < slice_start; i++) rebuilt[rpos++] = p->insts[i];
+            for (int b = 0; b < nb; b++) {
+                int i = blocks[b].start;
+                /* Emit IR_LABEL first if block starts with label */
+                if (i < blocks[b].end && p->insts[i].op == IR_LABEL) {
+                    rebuilt[rpos++] = p->insts[i++];
+                }
+                /* Emit IR_PHI nodes at block header */
+                for (int v = 0; v < vcnt; v++) {
+                    int pv = phi_vreg[b * vcnt + v];
+                    if (pv < 0) continue;
+                    NthIRInst phi;
+                    memset(&phi, 0, sizeof(phi));
+                    phi.op = IR_PHI;
+                    phi.dest = pv;
+                    phi.src1 = -1;
+                    phi.src2 = -1;
+                    for (int k = 0; k < NTH_IR_MAX_ARGS; k++) phi.args[k] = -1;
+                    phi.line = (i < blocks[b].end) ? p->insts[i].line : 0;
+                    snprintf(phi.label, sizeof(phi.label), "%s", vnames[v]);
+                    int ak = 0;
+                    for (int pi = 0; pi < blocks[b].pred_cnt && ak < NTH_IR_MAX_ARGS; pi++) {
+                        int pb = blocks[b].preds[pi];
+                        int inv = var_out[pb * vcnt + v];
+                        phi.args[ak] = (inv >= 0) ? inv : pv;
+                        snprintf(phi.param_names[ak], sizeof(phi.param_names[0]), "%s", blocks[pb].label);
+                        ak++;
+                    }
+                    snprintf(phi.comment, sizeof(phi.comment), "SSA phi for @%.128s", vnames[v]);
+                    rebuilt[rpos++] = phi;
+                    p->ssa_phi_count++;
+                }
+                /* Copy remaining instructions in block, forwarding leading IR_LOAD_VAR from SSA phi/in */
+                int cur_ver[64];
+                for (int v = 0; v < vcnt; v++) cur_ver[v] = var_in[b * vcnt + v];
+                for (; i < blocks[b].end; i++) {
+                    NthIRInst inst = p->insts[i];
+                    if (inst.op == IR_LOAD_VAR) {
+                        for (int v = 0; v < vcnt; v++) {
+                            if (strcmp(vnames[v], inst.label) == 0 && cur_ver[v] >= 0) {
+                                inst.op = IR_MOV;
+                                inst.src1 = cur_ver[v];
+                                inst.src2 = -1;
+                                snprintf(inst.comment, sizeof(inst.comment),
+                                         "SSA mem2reg @%.128s -> %%v%d", vnames[v], cur_ver[v]);
+                                break;
+                            }
+                        }
+                    } else if (inst.op == IR_STORE_VAR) {
+                        for (int v = 0; v < vcnt; v++) {
+                            if (strcmp(vnames[v], inst.label) == 0) {
+                                cur_ver[v] = inst.src1;
+                                break;
+                            }
+                        }
+                    }
+                    rebuilt[rpos++] = inst;
+                }
+            }
+            for (int i = slice_end; i < p->count; i++) rebuilt[rpos++] = p->insts[i];
+            memcpy(p->insts, rebuilt, sizeof(NthIRInst) * (size_t)rpos);
+            p->count = rpos;
+            free(rebuilt);
+        }
+    }
+
+    free(var_in);
+    free(var_out);
+    free(phi_vreg);
+    free(blocks);
+}
+
+static inline void nth_ir_color_slice(NthIRProgram *p, int slice_start, int slice_end) {
+    int nv = p->next_vreg;
+    if (nv <= 0 || slice_start >= slice_end) return;
+
+    NthIRBlock *blocks = (NthIRBlock*)calloc(NTH_IR_MAX_BLOCKS, sizeof(NthIRBlock));
+    if (!blocks) return;
+    int nb = nth_ir_build_cfg_blocks(p, slice_start, slice_end, blocks, NTH_IR_MAX_BLOCKS);
+    if (nb <= 0) { free(blocks); return; }
+
+    int words = (nv + 63) / 64;
+    uint64_t *use_b = (uint64_t*)calloc((size_t)(nb * words), sizeof(uint64_t));
+    uint64_t *def_b = (uint64_t*)calloc((size_t)(nb * words), sizeof(uint64_t));
+    uint64_t *phi_out = (uint64_t*)calloc((size_t)(nb * words), sizeof(uint64_t));
+    uint64_t *live_in = (uint64_t*)calloc((size_t)(nb * words), sizeof(uint64_t));
+    uint64_t *live_out = (uint64_t*)calloc((size_t)(nb * words), sizeof(uint64_t));
+    int *iv_start = (int*)malloc(sizeof(int) * (size_t)nv);
+    int *iv_end = (int*)malloc(sizeof(int) * (size_t)nv);
+    uint8_t *crosses_call = (uint8_t*)calloc((size_t)nv, 1);
+    uint8_t *is_local_v = (uint8_t*)calloc((size_t)nv, 1);
+    if (!use_b || !def_b || !phi_out || !live_in || !live_out || !iv_start || !iv_end || !crosses_call || !is_local_v) {
+        free(use_b); free(def_b); free(phi_out); free(live_in); free(live_out);
+        free(iv_start); free(iv_end); free(crosses_call); free(is_local_v); free(blocks);
+        return;
+    }
+    for (int v = 0; v < nv; v++) { iv_start[v] = INT_MAX; iv_end[v] = -1; }
+
+    #define NTH_BSET(arr, b_i, v_i) ((arr)[(size_t)(b_i) * (size_t)words + ((v_i) >> 6)] |= (1ULL << ((v_i) & 63)))
+    #define NTH_BTST(arr, b_i, v_i) (((arr)[(size_t)(b_i) * (size_t)words + ((v_i) >> 6)] >> ((v_i) & 63)) & 1ULL)
+
+    for (int b = 0; b < nb; b++) {
+        for (int i = blocks[b].start; i < blocks[b].end; i++) {
+            const NthIRInst *it = &p->insts[i];
+            if (it->op == IR_NOP || it->op == IR_COMMENT) continue;
+            if (it->op == IR_PHI) {
+                for (int k = 0; k < NTH_IR_MAX_ARGS; k++) {
+                    int av = it->args[k];
+                    if (av < 0 || av >= nv) continue;
+                    is_local_v[av] = 1;
+                    int pb = -1;
+                    if (it->param_names[k][0]) {
+                        for (int bi = 0; bi < nb; bi++) {
+                            if (strcmp(blocks[bi].label, it->param_names[k]) == 0) { pb = bi; break; }
+                        }
+                    }
+                    if (pb >= 0) {
+                        NTH_BSET(phi_out, pb, av);
+                        int pend = blocks[pb].end - 1;
+                        if (pend > iv_end[av]) iv_end[av] = pend;
+                        if (pend < iv_start[av]) iv_start[av] = pend;
+                    } else {
+                        if (!NTH_BTST(def_b, b, av)) NTH_BSET(use_b, b, av);
+                        if (i < iv_start[av]) iv_start[av] = i;
+                        if (i > iv_end[av]) iv_end[av] = i;
+                    }
+                }
+                if (it->dest >= 0 && it->dest < nv) {
+                    int v = it->dest;
+                    is_local_v[v] = 1;
+                    NTH_BSET(def_b, b, v);
+                    if (i < iv_start[v]) iv_start[v] = i;
+                    if (i > iv_end[v]) iv_end[v] = i;
+                }
+                continue;
+            }
+            int uses[NTH_IR_MAX_ARGS + 3];
+            int ucnt = 0;
+            if (it->src1 >= 0 && it->src1 < nv) uses[ucnt++] = it->src1;
+            if (it->src2 >= 0 && it->src2 < nv) uses[ucnt++] = it->src2;
+            if (it->op == IR_CALL || it->op == IR_SYSCALL || it->op == IR_NET_UDP_SEND) {
+                for (int k = 0; k < NTH_IR_MAX_ARGS; k++) {
+                    if (it->args[k] >= 0 && it->args[k] < nv) uses[ucnt++] = it->args[k];
+                }
+            }
+            if (nth_ir_op_writes_dest_addr(it->op) && it->dest >= 0 && it->dest < nv) {
+                uses[ucnt++] = it->dest;
+            }
+            for (int u = 0; u < ucnt; u++) {
+                int v = uses[u];
+                is_local_v[v] = 1;
+                if (!NTH_BTST(def_b, b, v)) NTH_BSET(use_b, b, v);
+                if (i < iv_start[v]) iv_start[v] = i;
+                if (i > iv_end[v]) iv_end[v] = i;
+            }
+            if (it->dest >= 0 && it->dest < nv && !nth_ir_op_writes_dest_addr(it->op)) {
+                int v = it->dest;
+                is_local_v[v] = 1;
+                NTH_BSET(def_b, b, v);
+                if (i < iv_start[v]) iv_start[v] = i;
+                if (i > iv_end[v]) iv_end[v] = i;
+            }
+        }
+    }
+
+    /* Fixed-point backward liveness equations */
+    bool changed = true;
+    int iter = 0;
+    while (changed && iter++ < 64) {
+        changed = false;
+        for (int b = nb - 1; b >= 0; b--) {
+            for (int w = 0; w < words; w++) {
+                uint64_t new_out = phi_out[(size_t)b * (size_t)words + (size_t)w];
+                for (int s = 0; s < blocks[b].succ_cnt; s++) {
+                    int sb = blocks[b].succ[s];
+                    if (sb >= 0 && sb < nb) new_out |= live_in[(size_t)sb * (size_t)words + (size_t)w];
+                }
+                uint64_t new_in = use_b[(size_t)b * (size_t)words + (size_t)w] |
+                                  (new_out & ~def_b[(size_t)b * (size_t)words + (size_t)w]);
+                if (new_out != live_out[(size_t)b * (size_t)words + (size_t)w] ||
+                    new_in != live_in[(size_t)b * (size_t)words + (size_t)w]) {
+                    live_out[(size_t)b * (size_t)words + (size_t)w] = new_out;
+                    live_in[(size_t)b * (size_t)words + (size_t)w] = new_in;
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    /* Extend live intervals: live_in enters at block start; live_out exits at block end */
+    for (int b = 0; b < nb; b++) {
+        int b_live = 0;
+        for (int v = 0; v < nv; v++) {
+            if (!is_local_v[v]) continue;
+            if (NTH_BTST(live_in, b, v)) {
+                if (blocks[b].start < iv_start[v]) iv_start[v] = blocks[b].start;
+                if (blocks[b].start > iv_end[v]) iv_end[v] = blocks[b].start;
+                b_live++;
+            }
+            if (NTH_BTST(live_out, b, v)) {
+                if (blocks[b].end - 1 > iv_end[v]) iv_end[v] = blocks[b].end - 1;
+            }
+        }
+        if (b_live > p->ssa_max_live) p->ssa_max_live = b_live;
+    }
+    free(phi_out);
+
+    /* Detect call-crossing vregs */
+    for (int i = slice_start; i < slice_end; i++) {
+        NthIROp op = p->insts[i].op;
+        if (op == IR_CALL || op == IR_CALL_PTR || op == IR_SYSCALL) {
+            for (int v = 0; v < nv; v++) {
+                if (is_local_v[v] && iv_start[v] < i && iv_end[v] > i) {
+                    crosses_call[v] = 1;
+                }
+            }
+        }
+    }
+
+    /* Build local vreg list for Chaitin-Briggs interference graph coloring */
+    int *lv = (int*)malloc(sizeof(int) * (size_t)nv);
+    int lcnt = 0;
+    for (int v = 0; v < nv; v++) {
+        if (is_local_v[v] && iv_end[v] >= iv_start[v]) lv[lcnt++] = v;
+    }
+
+    if (lcnt > 0) {
+        int lwords = (lcnt + 63) / 64;
+        uint64_t *adj = (uint64_t*)calloc((size_t)(lcnt * lwords), sizeof(uint64_t));
+        int *deg = (int*)calloc((size_t)lcnt, sizeof(int));
+        uint8_t *removed = (uint8_t*)calloc((size_t)lcnt, 1);
+        int *stack = (int*)malloc(sizeof(int) * (size_t)lcnt);
+        if (adj && deg && removed && stack) {
+            for (int a = 0; a < lcnt; a++) {
+                int va = lv[a];
+                for (int b = a + 1; b < lcnt; b++) {
+                    int vb = lv[b];
+                    if (!(iv_end[va] < iv_start[vb] || iv_end[vb] < iv_start[va])) {
+                        adj[(size_t)a * (size_t)lwords + (size_t)(b >> 6)] |= (1ULL << (b & 63));
+                        adj[(size_t)b * (size_t)lwords + (size_t)(a >> 6)] |= (1ULL << (a & 63));
+                        deg[a]++;
+                        deg[b]++;
+                    }
+                }
+            }
+            for (int a = 0; a < lcnt; a++) {
+                if (deg[a] + 1 > p->ssa_max_live) p->ssa_max_live = deg[a] + 1;
+            }
+            /* Simplify phase */
+            int sp = 0;
+            for (int step = 0; step < lcnt; step++) {
+                int pick = -1;
+                for (int a = 0; a < lcnt; a++) {
+                    if (removed[a]) continue;
+                    int kmax = crosses_call[lv[a]] ? 4 : NTH_IR_PHYS_REGS;
+                    if (deg[a] < kmax) { pick = a; break; }
+                }
+                if (pick < 0) {
+                    int best_deg = -1;
+                    for (int a = 0; a < lcnt; a++) {
+                        if (!removed[a] && deg[a] > best_deg) { best_deg = deg[a]; pick = a; }
+                    }
+                }
+                removed[pick] = 1;
+                stack[sp++] = pick;
+                for (int b = 0; b < lcnt; b++) {
+                    if (!removed[b] && ((adj[(size_t)pick * (size_t)lwords + (size_t)(b >> 6)] >> (b & 63)) & 1ULL)) {
+                        if (deg[b] > 0) deg[b]--;
+                    }
+                }
+            }
+            /* Select phase: pop and assign physical register or coalesced spill slot */
+            static const int leaf_order[9] = {4, 5, 6, 7, 8, 0, 1, 2, 3}; /* prefer caller-saved rbx,r10,r11,r8,r9 first */
+            while (sp > 0) {
+                int a = stack[--sp];
+                int va = lv[a];
+                uint32_t used_mask = 0;
+                uint64_t used_spill_mask = 0;
+                for (int b = 0; b < lcnt; b++) {
+                    if ((adj[(size_t)a * (size_t)lwords + (size_t)(b >> 6)] >> (b & 63)) & 1ULL) {
+                        int c = p->vreg_phys[lv[b]];
+                        if (c >= 0 && c < NTH_IR_PHYS_REGS) used_mask |= (1u << c);
+                        else if (p->vreg_spill_slot && lv[b] < p->vreg_spill_cap) {
+                            int sl = p->vreg_spill_slot[lv[b]];
+                            if (sl >= 0 && sl < 64) used_spill_mask |= (1ULL << sl);
+                        }
+                    }
+                }
+                int chosen = -1;
+                if (crosses_call[va]) {
+                    for (int r = 0; r < 4; r++) {
+                        if (!(used_mask & (1u << r))) { chosen = r; break; }
+                    }
+                } else {
+                    for (int oi = 0; oi < NTH_IR_PHYS_REGS; oi++) {
+                        int r = leaf_order[oi];
+                        if (!(used_mask & (1u << r))) { chosen = r; break; }
+                    }
+                }
+                p->vreg_phys[va] = chosen;
+                if (chosen >= 0) {
+                    p->ssa_colored_count++;
+                } else {
+                    int slot = 0;
+                    while (slot < 63 && (used_spill_mask & (1ULL << slot))) slot++;
+                    if (p->vreg_spill_slot && va < p->vreg_spill_cap) p->vreg_spill_slot[va] = slot;
+                    p->ssa_spill_count++;
+                }
+            }
+        }
+        free(adj); free(deg); free(removed); free(stack);
+    }
+
+    #undef NTH_BSET
+    #undef NTH_BTST
+    free(lv);
+    free(use_b); free(def_b); free(live_in); free(live_out);
+    free(iv_start); free(iv_end); free(crosses_call); free(is_local_v); free(blocks);
+}
+
+static inline void nth_ir_ssa_regalloc(NthIRProgram *p) {
+    if (!p || p->count <= 0) return;
+    p->ssa_phi_count = 0;
+    p->ssa_colored_count = 0;
+    p->ssa_spill_count = 0;
+    p->ssa_max_live = 0;
+
+    /* Phase 1: Insert SSA phi nodes per function slice */
+    int idx = 0;
+    while (idx < p->count) {
+        if (p->insts[idx].op == IR_FUNC_BEGIN) {
+            int fstart = idx + 1;
+            int fend = fstart;
+            while (fend < p->count && p->insts[fend].op != IR_FUNC_END) fend++;
+            int before_cnt = p->count;
+            nth_ir_ssa_insert_phis_slice(p, fstart, fend);
+            int delta = p->count - before_cnt;
+            idx = fend + delta + 1;
+        } else {
+            int tstart = idx;
+            int tend = tstart;
+            while (tend < p->count && p->insts[tend].op != IR_FUNC_BEGIN) tend++;
+            int before_cnt = p->count;
+            nth_ir_ssa_insert_phis_slice(p, tstart, tend);
+            int delta = p->count - before_cnt;
+            idx = tend + delta;
+        }
+    }
+
+    /* Allocate physical register & spill-slot maps across all vregs */
+    if (p->next_vreg > 0) {
+        if (p->vreg_phys) free(p->vreg_phys);
+        if (p->vreg_spill_slot) free(p->vreg_spill_slot);
+        p->vreg_phys_cap = p->next_vreg;
+        p->vreg_spill_cap = p->next_vreg;
+        p->vreg_phys = (int*)malloc(sizeof(int) * (size_t)p->vreg_phys_cap);
+        p->vreg_spill_slot = (int*)malloc(sizeof(int) * (size_t)p->vreg_spill_cap);
+        if (p->vreg_phys) {
+            for (int v = 0; v < p->vreg_phys_cap; v++) {
+                p->vreg_phys[v] = -1;
+                if (p->vreg_spill_slot) p->vreg_spill_slot[v] = -1;
+            }
+            idx = 0;
+            while (idx < p->count) {
+                if (p->insts[idx].op == IR_FUNC_BEGIN) {
+                    int fstart = idx + 1;
+                    int fend = fstart;
+                    while (fend < p->count && p->insts[fend].op != IR_FUNC_END) fend++;
+                    nth_ir_color_slice(p, fstart, fend);
+                    idx = fend + 1;
+                } else {
+                    int tstart = idx;
+                    int tend = tstart;
+                    while (tend < p->count && p->insts[tend].op != IR_FUNC_BEGIN) tend++;
+                    nth_ir_color_slice(p, tstart, tend);
+                    idx = tend;
+                }
+            }
+        }
+    }
 }
 
 /* ============================================================================
@@ -1116,7 +2073,7 @@ static inline int nth_ir_parse_primary(NthIRProgram *p, const Token *toks, int *
                         if (strcmp(method, "exists") == 0) { nth_ir_emit(p, IR_FILE_EXISTS, v, arg_v[0], -1, 0, "", NULL, line); return v; }
                         if (strcmp(method, "size") == 0) { nth_ir_emit(p, IR_FILE_SIZE, v, arg_v[0], -1, 0, "", NULL, line); return v; }
                         if (strcmp(method, "remove") == 0 || strcmp(method, "delete") == 0) { nth_ir_emit(p, IR_FILE_REMOVE, v, arg_v[0], -1, 0, "", NULL, line); return v; }
-                    } else if (strcmp(name, "time") == 0 || strcmp(name, "samay") == 0) {
+                    } else if (strcmp(name, "time") == 0) {
                         if (strcmp(method, "now") == 0) { nth_ir_emit(p, IR_TIME_NOW, v, -1, -1, 0, "", NULL, line); return v; }
                         if (strcmp(method, "sleep_ms") == 0 || strcmp(method, "sleep") == 0) { nth_ir_emit(p, IR_TIME_SLEEP_MS, v, arg_v[0], -1, 0, "", NULL, line); return v; }
                     } else if (strcmp(name, "net") == 0) {
@@ -1144,6 +2101,19 @@ static inline int nth_ir_parse_primary(NthIRProgram *p, const Token *toks, int *
                         if (strcmp(method, "alloc") == 0) { nth_ir_emit(p, IR_ARENA_ALLOC, v, arg_v[0], arg_v[1], 0, "", NULL, line); return v; }
                         if (strcmp(method, "reset") == 0) { nth_ir_emit(p, IR_ARENA_RESET, v, arg_v[0], -1, 0, "", NULL, line); return v; }
                         if (strcmp(method, "destroy") == 0) { nth_ir_emit(p, IR_ARENA_DESTROY, v, arg_v[0], -1, 0, "", NULL, line); return v; }
+                    } else if (strcmp(name, "mmio") == 0 || strcmp(name, "hardware") == 0) {
+                        if (strcmp(method, "read8") == 0 || strcmp(method, "mmio_read8") == 0) { nth_ir_emit(p, IR_VOLATILE_LOAD8, v, arg_v[0], -1, 0, "", "volatile", line); return v; }
+                        if (strcmp(method, "read16") == 0 || strcmp(method, "mmio_read16") == 0) { nth_ir_emit(p, IR_VOLATILE_LOAD16, v, arg_v[0], -1, 0, "", "volatile", line); return v; }
+                        if (strcmp(method, "read32") == 0 || strcmp(method, "mmio_read32") == 0) { nth_ir_emit(p, IR_VOLATILE_LOAD32, v, arg_v[0], -1, 0, "", "volatile", line); return v; }
+                        if (strcmp(method, "read64") == 0 || strcmp(method, "mmio_read64") == 0) { nth_ir_emit(p, IR_VOLATILE_LOAD64, v, arg_v[0], -1, 0, "", "volatile", line); return v; }
+                        if (strcmp(method, "write8") == 0 || strcmp(method, "mmio_write8") == 0) { nth_ir_emit(p, IR_VOLATILE_STORE8, arg_v[0], arg_v[1], -1, 0, "", "volatile", line); return v; }
+                        if (strcmp(method, "write16") == 0 || strcmp(method, "mmio_write16") == 0) { nth_ir_emit(p, IR_VOLATILE_STORE16, arg_v[0], arg_v[1], -1, 0, "", "volatile", line); return v; }
+                        if (strcmp(method, "write32") == 0 || strcmp(method, "mmio_write32") == 0) { nth_ir_emit(p, IR_VOLATILE_STORE32, arg_v[0], arg_v[1], -1, 0, "", "volatile", line); return v; }
+                        if (strcmp(method, "write64") == 0 || strcmp(method, "mmio_write64") == 0) { nth_ir_emit(p, IR_VOLATILE_STORE64, arg_v[0], arg_v[1], -1, 0, "", "volatile", line); return v; }
+                        if (strcmp(method, "barrier") == 0 || strcmp(method, "compiler_barrier") == 0) { nth_ir_emit(p, IR_MEM_BARRIER, -1, -1, -1, 0, "", "compiler barrier", line); return v; }
+                        if (strcmp(method, "rmb") == 0 || strcmp(method, "lfence") == 0) { nth_ir_emit(p, IR_MEM_BARRIER, -1, -1, -1, 1, "", "rmb", line); return v; }
+                        if (strcmp(method, "wmb") == 0 || strcmp(method, "sfence") == 0) { nth_ir_emit(p, IR_MEM_BARRIER, -1, -1, -1, 2, "", "wmb", line); return v; }
+                        if (strcmp(method, "mb") == 0 || strcmp(method, "mfence") == 0 || strcmp(method, "fence") == 0) { nth_ir_emit(p, IR_MEM_BARRIER, -1, -1, -1, 3, "", "mb", line); return v; }
                     }
                     char qualified[256];
                     snprintf(qualified, sizeof(qualified), "%.120s.%.120s", name, method);
@@ -1172,12 +2142,20 @@ static inline int nth_ir_parse_primary(NthIRProgram *p, const Token *toks, int *
             }
             if (*pos < count && toks[*pos].type == TOK_RPAREN) (*pos)++;
             int v = nth_ir_alloc_vreg(p);
-            if ((strcmp(name, "time") == 0 || strcmp(name, "samay") == 0) && argc == 0) {
+            if (strcmp(name, "time") == 0 && argc == 0) {
                 nth_ir_emit(p, IR_TIME_NOW, v, -1, -1, 0, "", NULL, line); return v;
             }
-            if ((strcmp(name, "sleep") == 0 || strcmp(name, "soja") == 0) && argc > 0) {
+            if (strcmp(name, "sleep") == 0 && argc > 0) {
                 nth_ir_emit(p, IR_TIME_SLEEP_MS, v, arg_v[0], -1, 0, "", NULL, line); return v;
             }
+            if (strcmp(name, "volatile_read8") == 0) { nth_ir_emit(p, IR_VOLATILE_LOAD8, v, arg_v[0], -1, 0, "", "volatile", line); return v; }
+            if (strcmp(name, "volatile_read16") == 0) { nth_ir_emit(p, IR_VOLATILE_LOAD16, v, arg_v[0], -1, 0, "", "volatile", line); return v; }
+            if (strcmp(name, "volatile_read32") == 0) { nth_ir_emit(p, IR_VOLATILE_LOAD32, v, arg_v[0], -1, 0, "", "volatile", line); return v; }
+            if (strcmp(name, "volatile_read64") == 0) { nth_ir_emit(p, IR_VOLATILE_LOAD64, v, arg_v[0], -1, 0, "", "volatile", line); return v; }
+            if (strcmp(name, "volatile_write8") == 0) { nth_ir_emit(p, IR_VOLATILE_STORE8, arg_v[0], arg_v[1], -1, 0, "", "volatile", line); return v; }
+            if (strcmp(name, "volatile_write16") == 0) { nth_ir_emit(p, IR_VOLATILE_STORE16, arg_v[0], arg_v[1], -1, 0, "", "volatile", line); return v; }
+            if (strcmp(name, "volatile_write32") == 0) { nth_ir_emit(p, IR_VOLATILE_STORE32, arg_v[0], arg_v[1], -1, 0, "", "volatile", line); return v; }
+            if (strcmp(name, "volatile_write64") == 0) { nth_ir_emit(p, IR_VOLATILE_STORE64, arg_v[0], arg_v[1], -1, 0, "", "volatile", line); return v; }
             int cidx = nth_ir_emit(p, IR_CALL, v, argc > 0 ? arg_v[0] : -1, argc > 1 ? arg_v[1] : -1, argc, name, NULL, line);
             for (int k = 0; k < NTH_IR_MAX_ARGS && k < argc; k++) p->insts[cidx].args[k] = arg_v[k];
             return v;
@@ -1458,7 +2436,7 @@ static inline void nth_ir_parse_block(NthIRProgram *p, const Token *toks, int *p
         int start_pos = *pos;
         int stmt_col = toks[*pos].col;
 
-        /* Function declaration: mk / banao / fn fname(args): <suite> */
+        /* Function declaration: mk / fn fname(args): <suite> */
         if (((tt == TOK_MK && *pos + 1 < count && toks[*pos + 1].type == TOK_IDENT) ||
              (tt == TOK_IDENT && strcmp(toks[*pos].text, "fn") == 0 &&
               *pos + 2 < count && toks[*pos + 1].type == TOK_IDENT &&

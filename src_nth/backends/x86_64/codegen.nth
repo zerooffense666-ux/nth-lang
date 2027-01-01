@@ -4,37 +4,269 @@
 // =============================================================================
 
 import "src_nth/core/ir.nth"
+import "src_nth/core/hash_map.nth"
 import "src_nth/backends/backend_interface.nth"
 import "src_nth/backends/registry.nth"
 
 struct X86Emitter:
     code: array
+    str_pool: array
+    str_pool_texts: array
+    str_pool_offsets: array
+    str_fixup_pos: array
+    str_fixup_off: array
+    in_func: int
+    var_names: array
+    var_map: HashMap
+    lbl_names: array
+    lbl_offsets: array
+    lbl_map: HashMap
+    fixup_positions: array
+    fixup_labels: array
+    global_names: array
+    global_map: HashMap
+    current_params: array
+    vreg_epoch: array
+    vreg_slot: array
+    cur_epoch: int
+    cur_vreg_cnt: int
+    var_epoch: array
+    var_slot_arr: array
+    fn_epoch: int
+    top_slot_cnt: int
+    frame_imm_pos: int
+    top_frame_imm_pos: int
+    var_glob_epoch: array
+    var_assign_epoch: array
+    prog_insts: array
+    prog_count: int
+    cur_inst_idx: int
+
+struct X86RegState:
+    vreg_phys: array
+    vreg_reg_epoch: array
+    var_phys: array
+    var_reg_epoch: array
+    var_addr_taken: array
+    used_callee_mask: int
+    rax_kind: int
+    rax_vreg: int
+    rax_var: str
+    vr_to_iv: array
+    vr_stamp: array
+    iv_kind: array
+    iv_id: array
+    iv_start: array
+    iv_end: array
+    iv_wt: array
+    iv_cross: array
+    iv_reg: array
+    iv_cnt: int
+    bar_pref: array
+
+global g_ra = 0
+global g_checked_overflow = 1
+global g_cur_fn_abi_mode = 0
+global g_cur_fn_c_ret = 0
+global g_x86_kernel_mode = 0
+global g_x86_exported_names = []
+global g_x86_exported_offs = []
+global g_x86_text_only_len = 0
+global g_x86_colored_total = 0
+global g_x86_spilled_total = 0
+global g_ra_remat_ep = []
+global g_ra_remat_val = []
+
+fn x86_set_checked_overflow(enabled: int):
+    global g_checked_overflow
+    g_checked_overflow = enabled
+
+fn x86_set_kernel_mode(enabled: int):
+    global g_x86_kernel_mode
+    g_x86_kernel_mode = enabled
+
+fn x86_get_exported_names(): array:
+    global g_x86_exported_names
+    return g_x86_exported_names
+
+fn x86_get_exported_offs(): array:
+    global g_x86_exported_offs
+    return g_x86_exported_offs
+
+fn x86_get_text_len(): int:
+    global g_x86_text_only_len
+    return g_x86_text_only_len
+
+fn x86_get_colored_count(): int:
+    global g_x86_colored_total
+    return g_x86_colored_total
+
+fn x86_get_spilled_count(): int:
+    global g_x86_spilled_total
+    return g_x86_spilled_total
+
+fn x86_add_label_at(e: X86Emitter, name: str, off: int):
+    e.lbl_names.append(name)
+    e.lbl_offsets.append(off)
+    hash_map_put(e.lbl_map, name, off)
+
+fn x86_add_label(e: X86Emitter, name: str):
+    x86_add_label_at(e, name, len(e.code))
+
+fn x86_add_label2(e: X86Emitter, n1: str, n2: str):
+    off = len(e.code)
+    x86_add_label_at(e, n1, off)
+    hash_map_put(e.lbl_map, n2, off)
+
+fn x86_add_label3_at(e: X86Emitter, n1: str, n2: str, n3: str, off: int):
+    x86_add_label_at(e, n1, off)
+    hash_map_put(e.lbl_map, n2, off)
+    hash_map_put(e.lbl_map, n3, off)
+
+fn x86_add_label3(e: X86Emitter, n1: str, n2: str, n3: str):
+    x86_add_label3_at(e, n1, n2, n3, len(e.code))
+
+fn x86_add_label4(e: X86Emitter, n1: str, n2: str, n3: str, n4: str):
+    off = len(e.code)
+    x86_add_label3_at(e, n1, n2, n3, off)
+    hash_map_put(e.lbl_map, n4, off)
+
+fn x86_str_starts_with(s: str, prefix: str): int:
+    slen = len(s)
+    plen = len(prefix)
+    if plen > slen:
+        return 0
+    i = 0
+    while i < plen:
+        if (s[i] & 255) != (prefix[i] & 255):
+            return 0
+        i = i + 1
+    return 1
 
 fn x86_emit_byte(e: X86Emitter, b: int):
     e.code.append(b & 0xFF)
 
+fn x86_emit_bytes(e: X86Emitter, b_arr: array):
+    i = 0
+    n = len(b_arr)
+    while i < n:
+        e.code.append(b_arr[i] & 0xFF)
+        i = i + 1
+
+fn x86_emit_i32(e: X86Emitter, v: int):
+    x86_emit_byte(e, v & 0xFF)
+    x86_emit_byte(e, (v >> 8) & 0xFF)
+    x86_emit_byte(e, (v >> 16) & 0xFF)
+    x86_emit_byte(e, (v >> 24) & 0xFF)
+
+fn x86_patch_i32(code: array, pos: int, v: int):
+    code[pos + 0] = v & 0xFF
+    code[pos + 1] = (v >> 8) & 0xFF
+    code[pos + 2] = (v >> 16) & 0xFF
+    code[pos + 3] = (v >> 24) & 0xFF
+
+fn x86_patch_qword(code: array, pos: int, q: int):
+    cur = q
+    pi = 0
+    while pi < 8:
+        code[pos + pi] = cur & 0xFF
+        cur = cur >> 8
+        pi = pi + 1
+
 fn x86_emit_qword(e: X86Emitter, q: int):
     i = 0
     cur = q
-    jabtak i < 8:
+    while i < 8:
         e.code.append(cur & 0xFF)
         cur = cur >> 8
         i = i + 1
+
+fn x86_str_eq(s1: str, s2: str): int:
+    return hash_map_str_eq(s1, s2)
+
+fn x86_add_string(e: X86Emitter, s: str): int:
+    i = 0
+    n = len(e.str_pool_texts)
+    while i < n:
+        if x86_str_eq(e.str_pool_texts[i], s) == 1:
+            return e.str_pool_offsets[i]
+        i = i + 1
+    off = len(e.str_pool)
+    slen = len(s)
+    si = 0
+    while si < slen:
+        e.str_pool.append(s[si] & 0xFF)
+        si = si + 1
+    e.str_pool.append(0)
+    e.str_pool_texts.append(s)
+    e.str_pool_offsets.append(off)
+    return off
 
 fn x86_emit_mov_rax_imm64(e: X86Emitter, imm: int):
     x86_emit_byte(e, 0x48)
     x86_emit_byte(e, 0xB8)
     x86_emit_qword(e, imm)
 
+fn x86_emit_load_str_rax(e: X86Emitter, msg: str):
+    str_off = x86_add_string(e, msg)
+    // lea rax, [rip + rel32] (48 8D 05 rel32) — 100% PIC
+    x86_emit_byte(e, 0x48)
+    x86_emit_byte(e, 0x8D)
+    x86_emit_byte(e, 0x05)
+    e.str_fixup_pos.append(len(e.code))
+    e.str_fixup_off.append(str_off)
+    x86_emit_i32(e, 0)
+
+fn x86_emit_trap_if_overflow(e: X86Emitter):
+    global g_checked_overflow
+    if g_checked_overflow == 1:
+        x86_emit_bytes(e, [0x71, 0x05])
+        x86_emit_byte(e, 0xE8)
+        e.fixup_positions.append(len(e.code))
+        e.fixup_labels.append("__nth_rt_overflow_trap")
+        x86_emit_i32(e, 0)
+
 fn x86_emit_xor_eax_eax(e: X86Emitter):
     x86_emit_byte(e, 0x31)
     x86_emit_byte(e, 0xC0)
 
-fn x86_emit_prologue(e: X86Emitter):
+fn x86_active_epoch(e: X86Emitter): int:
+    if e.in_func > 0:
+        return e.fn_epoch
+    return 1
+
+fn x86_alloc_slot(e: X86Emitter): int:
+    if e.in_func > 0:
+        e.cur_vreg_cnt = e.cur_vreg_cnt + 1
+        return e.cur_vreg_cnt * 8
+    e.top_slot_cnt = e.top_slot_cnt + 1
+    return e.top_slot_cnt * 8
+
+fn x86_vreg_slot(e: X86Emitter, vreg: int): int:
+    if vreg < 0:
+        return 8
+    if vreg >= len(e.vreg_epoch):
+        while len(e.vreg_epoch) <= vreg:
+            e.vreg_epoch.append(0)
+            e.vreg_slot.append(0)
+    ep = x86_active_epoch(e)
+    if e.vreg_epoch[vreg] != ep:
+        e.vreg_epoch[vreg] = ep
+        e.vreg_slot[vreg] = x86_alloc_slot(e)
+    return e.vreg_slot[vreg]
+
+
+fn x86_emit_prologue(e: X86Emitter): int:
     x86_emit_byte(e, 0x55)             // push %rbp
     x86_emit_byte(e, 0x48)             // mov %rsp, %rbp
     x86_emit_byte(e, 0x89)
     x86_emit_byte(e, 0xE5)
+    x86_emit_byte(e, 0x48)             // sub $imm32, %rsp (patched at func/program end)
+    x86_emit_byte(e, 0x81)
+    x86_emit_byte(e, 0xEC)
+    imm_pos = len(e.code)
+    x86_emit_i32(e, 4096)
+    return imm_pos
 
 fn x86_emit_epilogue(e: X86Emitter):
     x86_emit_byte(e, 0x48)             // mov %rbp, %rsp
@@ -43,63 +275,3213 @@ fn x86_emit_epilogue(e: X86Emitter):
     x86_emit_byte(e, 0x5D)             // pop %rbp
     x86_emit_byte(e, 0xC3)             // ret
 
-fn x86_peephole_optimize(code: array): array:
-    // 9-Pattern Peephole Optimizer
+fn x86_vreg_off(vreg: int): int:
+    return (vreg + 1) * 8
+
+fn x86_emit_load_rax_slot(e: X86Emitter, slot_off: int):
+    // mov rax, [rbp - slot_off]
+    x86_emit_byte(e, 0x48)
+    x86_emit_byte(e, 0x8B)
+    x86_emit_byte(e, 0x85)
+    x86_emit_i32(e, 0 - slot_off)
+
+fn x86_emit_load_rcx_slot(e: X86Emitter, slot_off: int):
+    // mov rcx, [rbp - slot_off]
+    x86_emit_byte(e, 0x48)
+    x86_emit_byte(e, 0x8B)
+    x86_emit_byte(e, 0x8D)
+    x86_emit_i32(e, 0 - slot_off)
+
+fn x86_emit_store_rax_slot(e: X86Emitter, slot_off: int):
+    // mov [rbp - slot_off], rax
+    x86_emit_byte(e, 0x48)
+    x86_emit_byte(e, 0x89)
+    x86_emit_byte(e, 0x85)
+    x86_emit_i32(e, 0 - slot_off)
+
+// Physical register table:
+// 0=rbx, 1=r12, 2=r13, 3=r14, 4=r15 (callee-saved)
+// 5=r8,  6=r9,  7=r10                (caller-saved, call-free intervals only)
+fn x86_phys_rex_b(p: int): int:
+    if p == 0:
+        return 0
+    return 1
+
+fn x86_phys_hw(p: int): int:
+    if p == 0:
+        return 3
+    if p == 1:
+        return 4
+    if p == 2:
+        return 5
+    if p == 3:
+        return 6
+    if p == 4:
+        return 7
+    if p == 5:
+        return 0
+    if p == 6:
+        return 1
+    return 2
+
+fn x86_inv_rax(e: X86Emitter):
+    global g_ra
+    g_ra.rax_kind = 0
+    g_ra.rax_vreg = -1
+    g_ra.rax_var = ""
+
+fn x86_vreg_phys(e: X86Emitter, vreg: int): int:
+    global g_ra
+    if e.in_func <= 0 or vreg < 0 or vreg >= len(g_ra.vreg_reg_epoch):
+        return -1
+    if g_ra.vreg_reg_epoch[vreg] != e.fn_epoch:
+        return -1
+    return g_ra.vreg_phys[vreg]
+
+fn x86_vreg_is_remat(e: X86Emitter, vreg: int): int:
+    global g_ra_remat_ep
+    if e.in_func <= 0 or vreg < 0 or vreg >= len(g_ra_remat_ep):
+        return 0
+    if g_ra_remat_ep[vreg] == e.fn_epoch and x86_vreg_phys(e, vreg) < 0:
+        return 1
+    return 0
+
+fn x86_var_phys_by_vid(e: X86Emitter, vid: int): int:
+    global g_ra
+    if e.in_func <= 0 or vid < 0 or vid >= len(g_ra.var_reg_epoch):
+        return -1
+    if g_ra.var_reg_epoch[vid] != e.fn_epoch:
+        return -1
+    return g_ra.var_phys[vid]
+
+fn x86_emit_mov_rax_phys(e: X86Emitter, p: int):
+    hw = x86_phys_hw(p)
+    if p == 0:
+        x86_emit_byte(e, 0x48)
+    else:
+        x86_emit_byte(e, 0x4C)
+    x86_emit_byte(e, 0x89)
+    x86_emit_byte(e, 0xC0 + hw * 8)
+
+fn x86_emit_mov_rcx_phys(e: X86Emitter, p: int):
+    hw = x86_phys_hw(p)
+    if p == 0:
+        x86_emit_byte(e, 0x48)
+    else:
+        x86_emit_byte(e, 0x4C)
+    x86_emit_byte(e, 0x89)
+    x86_emit_byte(e, 0xC1 + hw * 8)
+
+fn x86_emit_mov_phys_rax(e: X86Emitter, p: int):
+    hw = x86_phys_hw(p)
+    if p == 0:
+        x86_emit_byte(e, 0x48)
+    else:
+        x86_emit_byte(e, 0x49)
+    x86_emit_byte(e, 0x89)
+    x86_emit_byte(e, 0xC0 + hw)
+
+fn x86_emit_mov_phys_phys(e: X86Emitter, dst_p: int, src_p: int):
+    if dst_p == src_p:
+        return
+    rex = 0x48 + 4 * x86_phys_rex_b(src_p) + x86_phys_rex_b(dst_p)
+    x86_emit_byte(e, rex)
+    x86_emit_byte(e, 0x89)
+    x86_emit_byte(e, 0xC0 + x86_phys_hw(src_p) * 8 + x86_phys_hw(dst_p))
+
+fn x86_emit_mov_phys_imm64(e: X86Emitter, p: int, imm: int):
+    hw = x86_phys_hw(p)
+    if imm == 0:
+        if p == 0:
+            x86_emit_byte(e, 0x31)
+            x86_emit_byte(e, 0xDB)
+        else:
+            x86_emit_byte(e, 0x45)
+            x86_emit_byte(e, 0x31)
+            x86_emit_byte(e, 0xC0 + hw * 9)
+        return
+    if p == 0:
+        x86_emit_byte(e, 0x48)
+    else:
+        x86_emit_byte(e, 0x49)
+    x86_emit_byte(e, 0xB8 + hw)
+    x86_emit_qword(e, imm)
+
+fn x86_emit_save_callee_regs(e: X86Emitter):
+    global g_ra
+    mask = g_ra.used_callee_mask
+    p = 0
+    while p < 5:
+        if ((mask >> p) & 1) == 1:
+            hw = x86_phys_hw(p)
+            slot_off = (p + 1) * 8
+            if p == 0:
+                x86_emit_byte(e, 0x48)
+            else:
+                x86_emit_byte(e, 0x4C)
+            x86_emit_byte(e, 0x89)
+            x86_emit_byte(e, 0x85 + hw * 8)
+            x86_emit_i32(e, 0 - slot_off)
+        p = p + 1
+
+fn x86_emit_restore_callee_regs(e: X86Emitter):
+    global g_ra
+    mask = g_ra.used_callee_mask
+    p = 4
+    while p >= 0:
+        if ((mask >> p) & 1) == 1:
+            hw = x86_phys_hw(p)
+            slot_off = (p + 1) * 8
+            if p == 0:
+                x86_emit_byte(e, 0x48)
+            else:
+                x86_emit_byte(e, 0x4C)
+            x86_emit_byte(e, 0x8B)
+            x86_emit_byte(e, 0x85 + hw * 8)
+            x86_emit_i32(e, 0 - slot_off)
+        p = p - 1
+
+fn x86_load_vreg_rax(e: X86Emitter, vreg: int):
+    global g_ra, g_ra_remat_val
+    if vreg < 0:
+        x86_inv_rax(e)
+        x86_emit_xor_eax_eax(e)
+        return
+    if g_ra.rax_vreg == vreg:
+        return
+    g_ra.rax_vreg = -1
+    g_ra.rax_var = ""
+    g_ra.rax_kind = 0
+    p = x86_vreg_phys(e, vreg)
+    if p >= 0:
+        x86_emit_mov_rax_phys(e, p)
+    elif x86_vreg_is_remat(e, vreg) == 1:
+        rval = g_ra_remat_val[vreg]
+        if rval == 0:
+            x86_emit_xor_eax_eax(e)
+        else:
+            x86_emit_mov_rax_imm64(e, rval)
+    else:
+        x86_emit_load_rax_slot(e, x86_vreg_slot(e, vreg))
+    g_ra.rax_vreg = vreg
+    g_ra.rax_kind = 1
+
+fn x86_load_vreg_rcx(e: X86Emitter, vreg: int):
+    global g_ra_remat_val
+    if vreg < 0:
+        x86_emit_byte(e, 0x31)
+        x86_emit_byte(e, 0xC9)
+        return
+    p = x86_vreg_phys(e, vreg)
+    if p >= 0:
+        x86_emit_mov_rcx_phys(e, p)
+    elif x86_vreg_is_remat(e, vreg) == 1:
+        rval = g_ra_remat_val[vreg]
+        if rval == 0:
+            x86_emit_byte(e, 0x31)
+            x86_emit_byte(e, 0xC9)
+        else:
+            x86_emit_byte(e, 0x48)
+            x86_emit_byte(e, 0xB9)
+            x86_emit_qword(e, rval)
+    else:
+        x86_emit_load_rcx_slot(e, x86_vreg_slot(e, vreg))
+
+fn x86_store_rax_vreg(e: X86Emitter, vreg: int):
+    global g_ra
+    if vreg < 0:
+        return
+    p = x86_vreg_phys(e, vreg)
+    if p >= 0:
+        x86_emit_mov_phys_rax(e, p)
+    else:
+        x86_emit_store_rax_slot(e, x86_vreg_slot(e, vreg))
+    g_ra.rax_vreg = vreg
+    if g_ra.rax_kind == 0:
+        g_ra.rax_kind = 1
+
+fn x86_is_call_barrier_op(op: int): int:
+    global IR_CALL, IR_C_CALL, IR_CALL_PTR, IR_SYSCALL, IR_PRINT_STR, IR_PRINT_INT, IR_PRINT_FLOAT, IR_PRINT_NL
+    global IR_ARRAY_NEW, IR_ARRAY_GET, IR_ARRAY_LEN, IR_STRUCT_NEW
+    global IR_OS_ALLOC, IR_OS_FREE, IR_RAW_ALLOC, IR_RAW_FREE
+    global IR_GC_ALLOC, IR_GC_COLLECT, IR_GUI_ALLOC, IR_GUI_PIXEL, IR_GUI_RECT, IR_GUI_SAVE_PPM
+    global IR_JSON_PARSE, IR_JSON_STRINGIFY, IR_SIMD_ADD, IR_SIMD_MUL, IR_SIMD_DOT
+    global IR_TRY_ENTER, IR_TRY_EXIT, IR_THROW, IR_INLINE_ASM
+    if op == IR_CALL or op == IR_C_CALL or op == IR_CALL_PTR or op == IR_SYSCALL:
+        return 1
+    if op == IR_PRINT_STR or op == IR_PRINT_INT or op == IR_PRINT_FLOAT or op == IR_PRINT_NL:
+        return 1
+    if op == IR_ARRAY_NEW or op == IR_ARRAY_GET or op == IR_ARRAY_LEN or op == IR_STRUCT_NEW:
+        return 1
+    if op == IR_OS_ALLOC or op == IR_OS_FREE or op == IR_RAW_ALLOC or op == IR_RAW_FREE:
+        return 1
+    if op == IR_GC_ALLOC or op == IR_GC_COLLECT or op == IR_JSON_PARSE or op == IR_JSON_STRINGIFY:
+        return 1
+    if op == IR_GUI_ALLOC or op == IR_GUI_PIXEL or op == IR_GUI_RECT or op == IR_GUI_SAVE_PPM:
+        return 1
+    if op == IR_SIMD_ADD or op == IR_SIMD_MUL or op == IR_SIMD_DOT:
+        return 1
+    if op == IR_TRY_ENTER or op == IR_TRY_EXIT or op == IR_THROW or op == IR_INLINE_ASM:
+        return 1
+    return 0
+
+fn x86_ra_add_iv(knd: int, obj_id: int, st: int, wt: int, cross: int): int:
+    global g_ra
+    idx = g_ra.iv_cnt
+    g_ra.iv_cnt = idx + 1
+    if idx < len(g_ra.iv_kind):
+        g_ra.iv_kind[idx] = knd
+        g_ra.iv_id[idx] = obj_id
+        g_ra.iv_start[idx] = st
+        g_ra.iv_end[idx] = st
+        g_ra.iv_wt[idx] = wt
+        g_ra.iv_cross[idx] = cross
+        g_ra.iv_reg[idx] = -1
+    else:
+        g_ra.iv_kind.append(knd)
+        g_ra.iv_id.append(obj_id)
+        g_ra.iv_start.append(st)
+        g_ra.iv_end.append(st)
+        g_ra.iv_wt.append(wt)
+        g_ra.iv_cross.append(cross)
+        g_ra.iv_reg.append(-1)
+    return idx
+
+fn x86_ra_touch_vreg(rv: int, k: int, w: int, fn_ep: int):
+    global g_ra
+    if g_ra.vr_stamp[rv] != fn_ep:
+        iiv = x86_ra_add_iv(0, rv, k, w, 0)
+        g_ra.vr_stamp[rv] = fn_ep
+        g_ra.vr_to_iv[rv] = iiv
+    else:
+        iiv = g_ra.vr_to_iv[rv]
+        if k > g_ra.iv_end[iiv]:
+            g_ra.iv_end[iiv] = k
+        g_ra.iv_wt[iiv] = g_ra.iv_wt[iiv] + w
+
+fn x86_ra_iv_is_remat(iv: int, fn_ep: int): int:
+    global g_ra, g_ra_remat_ep
+    if g_ra.iv_kind[iv] == 0:
+        vid = g_ra.iv_id[iv]
+        if vid >= 0 and vid < len(g_ra_remat_ep) and g_ra_remat_ep[vid] == fn_ep:
+            return 1
+    return 0
+
+fn x86_reg_alloc_func(e: X86Emitter, fn_beg: int, fn_end: int):
+    global g_ra, g_ra_remat_ep, g_ra_remat_val, g_x86_colored_total, g_x86_spilled_total, IR_FUNC_BEGIN, IR_FUNC_END, IR_LABEL, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT
+    global IR_LOAD_VAR, IR_STORE_VAR, IR_ADDR_OF, IR_ARRAY_SET, IR_NOP, IR_CONST_INT
+
+    g_ra.used_callee_mask = 0
+    g_ra.iv_cnt = 0
+    if fn_end <= fn_beg + 1:
+        return
+
+    // Check for nested IR_FUNC_BEGIN (skip regalloc if found)
+    k = fn_beg + 1
+    while k < fn_end:
+        if ir_inst_get_op(e.prog_insts[k]) == IR_FUNC_BEGIN:
+            return
+        k = k + 1
+
+    // Collect labels and loop backedges [t..bk] inside [fn_beg..fn_end]
+    lbl_nm = []
+    lbl_ix = []
+    be_start = []
+    be_end = []
+    barriers = []
+
+    k = fn_beg + 1
+    while k < fn_end:
+        inst = e.prog_insts[k]
+        op = ir_inst_get_op(inst)
+        ilbl = ir_inst_get_label(inst)
+        if op == IR_LABEL and ilbl != "":
+            lbl_nm.append(ilbl)
+            lbl_ix.append(k)
+        elif op == IR_JUMP or op == IR_JUMP_IF or op == IR_JUMP_IF_NOT:
+            li = 0
+            while li < len(lbl_nm):
+                if x86_str_eq(lbl_nm[li], ilbl) == 1:
+                    be_start.append(lbl_ix[li])
+                    be_end.append(k)
+                    break
+                li = li + 1
+        if x86_is_call_barrier_op(op) == 1:
+            barriers.append(k)
+        if op == IR_ADDR_OF and ilbl != "":
+            avid = x86_vid(e, ilbl)
+            g_ra.var_addr_taken[avid] = e.fn_epoch
+        k = k + 1
+
+    // Determine max local vreg used in function
+    max_vr = -1
+    k = fn_beg + 1
+    while k < fn_end:
+        inst = e.prog_insts[k]
+        op = ir_inst_get_op(inst)
+        if op != IR_NOP and op != IR_LABEL and op != IR_FUNC_BEGIN and op != IR_FUNC_END:
+            idest = ir_inst_get_dest(inst)
+            is1 = ir_inst_get_src1(inst)
+            is2 = ir_inst_get_src2(inst)
+            iargs = ir_inst_get_args(inst)
+            if idest > max_vr and idest < 2000000:
+                max_vr = idest
+            if is1 > max_vr and is1 < 2000000:
+                max_vr = is1
+            if is2 > max_vr and is2 < 2000000:
+                max_vr = is2
+            ai = 0
+            while ai < len(iargs):
+                if iargs[ai] > max_vr and iargs[ai] < 2000000:
+                    max_vr = iargs[ai]
+                ai = ai + 1
+        k = k + 1
+
+    // Resize regalloc vreg metadata arrays if needed
+    while len(g_ra.vreg_reg_epoch) <= max_vr:
+        g_ra.vreg_reg_epoch.append(0)
+        g_ra.vreg_phys.append(-1)
+        g_ra.vr_to_iv.append(-1)
+        g_ra.vr_stamp.append(0)
+    while len(g_ra_remat_ep) <= max_vr:
+        g_ra_remat_ep.append(0)
+        g_ra_remat_val.append(0)
+    vr_def_cnt = []
+    vdi = 0
+    while vdi <= max_vr:
+        vr_def_cnt.append(0)
+        vdi = vdi + 1
+
+    // Precompute O(1) barrier prefix sum over [fn_beg .. fn_end] reusing g_ra.bar_pref
+    fn_len = fn_end - fn_beg + 1
+    has_barriers = 0
+    if len(barriers) > 0:
+        has_barriers = 1
+        while len(g_ra.bar_pref) < fn_len:
+            g_ra.bar_pref.append(0)
+        bi = 0
+        while bi < fn_len:
+            g_ra.bar_pref[bi] = 0
+            bi = bi + 1
+        bi = 0
+        while bi < len(barriers):
+            g_ra.bar_pref[barriers[bi] - fn_beg] = 1
+            bi = bi + 1
+        bi = 1
+        while bi < fn_len:
+            g_ra.bar_pref[bi] = g_ra.bar_pref[bi] + g_ra.bar_pref[bi - 1]
+            bi = bi + 1
+
+    // Register local variables (params + local STORE_VAR/LOAD_VAR not global & not addr_taken)
+    var_ids = []
+    var_to_iv = []
+    p_cnt = len(e.current_params)
+    pi = 0
+    while pi < p_cnt:
+        pvid = x86_vid(e, e.current_params[pi])
+        if e.var_glob_epoch[pvid] != e.fn_epoch and g_ra.var_addr_taken[pvid] != e.fn_epoch:
+            pcross = 0
+            if p_cnt > 4:
+                pcross = 1
+            iv_idx = x86_ra_add_iv(1, pvid, fn_beg, 1, pcross)
+            var_ids.append(pvid)
+            var_to_iv.append(iv_idx)
+        pi = pi + 1
+
+    has_backedges = 0
+    be_cnt = len(be_start)
+    if be_cnt > 0:
+        has_backedges = 1
+
+    // Scan function body to compute [start, end] & loop weights
+    k = fn_beg + 1
+    while k < fn_end:
+        inst = e.prog_insts[k]
+        op = ir_inst_get_op(inst)
+        idest = ir_inst_get_dest(inst)
+        is1 = ir_inst_get_src1(inst)
+        is2 = ir_inst_get_src2(inst)
+        iargs = ir_inst_get_args(inst)
+        ilbl = ir_inst_get_label(inst)
+
+        // Compute loop depth weight at k
+        w = 1
+        if has_backedges == 1:
+            bi = 0
+            while bi < be_cnt:
+                if k >= be_start[bi] and k <= be_end[bi]:
+                    w = w * 8
+                    if w > 64:
+                        w = 64
+                bi = bi + 1
+
+        // Record vreg refs at k (0 mmap allocations, 4-arg calls)
+        if idest >= 0 and idest <= max_vr:
+            if op != IR_ARRAY_SET:
+                vr_def_cnt[idest] = vr_def_cnt[idest] + 1
+                if op == IR_CONST_INT and vr_def_cnt[idest] == 1:
+                    g_ra_remat_ep[idest] = e.fn_epoch
+                    g_ra_remat_val[idest] = ir_inst_get_imm(inst)
+                else:
+                    g_ra_remat_ep[idest] = 0
+            x86_ra_touch_vreg(idest, k, w, e.fn_epoch)
+        if is1 >= 0 and is1 <= max_vr:
+            x86_ra_touch_vreg(is1, k, w, e.fn_epoch)
+        if is2 >= 0 and is2 <= max_vr:
+            x86_ra_touch_vreg(is2, k, w, e.fn_epoch)
+        ai = 0
+        while ai < len(iargs):
+            av = iargs[ai]
+            if av >= 0 and av <= max_vr:
+                x86_ra_touch_vreg(av, k, w, e.fn_epoch)
+            ai = ai + 1
+
+        // Record local variable refs at k
+        if (op == IR_LOAD_VAR or op == IR_STORE_VAR) and ilbl != "":
+            if x86_should_use_global(e, ilbl) == 0:
+                lvid = x86_vid(e, ilbl)
+                if g_ra.var_addr_taken[lvid] != e.fn_epoch:
+                    found_vi = -1
+                    vsi = 0
+                    while vsi < len(var_ids):
+                        if var_ids[vsi] == lvid:
+                            found_vi = var_to_iv[vsi]
+                            break
+                        vsi = vsi + 1
+                    if found_vi < 0:
+                        found_vi = x86_ra_add_iv(1, lvid, k, w, 0)
+                        var_ids.append(lvid)
+                        var_to_iv.append(found_vi)
+                    else:
+                        if k > g_ra.iv_end[found_vi]:
+                            g_ra.iv_end[found_vi] = k
+                        g_ra.iv_wt[found_vi] = g_ra.iv_wt[found_vi] + w
+        k = k + 1
+
+    num_ivs = g_ra.iv_cnt
+    if num_ivs == 0:
+        return
+
+    // Extend intervals across enclosing loop backedges and detect call barriers in O(1)
+    if has_backedges == 1 or has_barriers == 1:
+        ii = 0
+        while ii < num_ivs:
+            s0 = g_ra.iv_start[ii]
+            e0 = g_ra.iv_end[ii]
+            if has_backedges == 1:
+                knd = g_ra.iv_kind[ii]
+                changed_be = 1
+                while changed_be == 1:
+                    changed_be = 0
+                    bi = 0
+                    while bi < be_cnt:
+                        bs = be_start[bi]
+                        be = be_end[bi]
+                        if knd == 1:
+                            if s0 <= be and e0 >= bs and e0 < be:
+                                e0 = be
+                                changed_be = 1
+                        else:
+                            if s0 < bs and e0 >= bs and e0 < be:
+                                e0 = be
+                                changed_be = 1
+                        bi = bi + 1
+                g_ra.iv_end[ii] = e0
+
+            if has_barriers == 1:
+                s_off = s0 - fn_beg - 1
+                b_prev = 0
+                if s_off >= 0:
+                    b_prev = g_ra.bar_pref[s_off]
+                if g_ra.bar_pref[e0 - fn_beg] > b_prev:
+                    g_ra.iv_cross[ii] = 1
+            ii = ii + 1
+
+    // Sort interval indices by iv_start for accurate linear-scan expiration & reuse
+    order = []
+    oi = 0
+    while oi < num_ivs:
+        order.append(oi)
+        oi = oi + 1
+    oi = 1
+    while oi < num_ivs:
+        key_iv = order[oi]
+        key_st = g_ra.iv_start[key_iv]
+        sj = oi - 1
+        while sj >= 0 and g_ra.iv_start[order[sj]] > key_st:
+            order[sj + 1] = order[sj]
+            sj = sj - 1
+        order[sj + 1] = key_iv
+        oi = oi + 1
+
+    // Linear scan across 8 physical registers (0..4 callee-saved, 5..7 caller-saved)
+    reg_owner = [-1, -1, -1, -1, -1, -1, -1, -1]
+    oi = 0
+    while oi < num_ivs:
+        cur = order[oi]
+        c_st = g_ra.iv_start[cur]
+        c_end = g_ra.iv_end[cur]
+        c_wt = g_ra.iv_wt[cur]
+        c_cross = g_ra.iv_cross[cur]
+
+        // 1. Expire finished intervals (strictly < cur.start so dest never clobbers multi-arg sources like IR_STRUCT_NEW)
+        p = 0
+        while p < 8:
+            own = reg_owner[p]
+            if own >= 0 and g_ra.iv_end[own] < c_st:
+                reg_owner[p] = -1
+            p = p + 1
+
+        // 2. Find free eligible register (prefer caller-saved 5..7 for call-free)
+        chosen_p = -1
+        if c_cross == 0:
+            p = 5
+            while p < 8:
+                if reg_owner[p] < 0:
+                    chosen_p = p
+                    break
+                p = p + 1
+        if chosen_p < 0:
+            p = 0
+            while p < 5:
+                if reg_owner[p] < 0:
+                    chosen_p = p
+                    break
+                p = p + 1
+
+        // 3. Rematerialize constants or spill lowest-weight active interval
+        if chosen_p < 0:
+            if x86_ra_iv_is_remat(cur, e.fn_epoch) == 0:
+                limit_p = 5
+                if c_cross == 0:
+                    limit_p = 8
+                best_p = -1
+                p = 0
+                while p < limit_p:
+                    own = reg_owner[p]
+                    if own >= 0 and x86_ra_iv_is_remat(own, e.fn_epoch) == 1:
+                        best_p = p
+                        break
+                    p = p + 1
+                if best_p < 0:
+                    best_wt = c_wt
+                    best_end = c_end
+                    p = 0
+                    while p < limit_p:
+                        own = reg_owner[p]
+                        if own >= 0:
+                            ow = g_ra.iv_wt[own]
+                            oe = g_ra.iv_end[own]
+                            if ow < best_wt or (ow == best_wt and oe > best_end):
+                                best_wt = ow
+                                best_end = oe
+                                best_p = p
+                        p = p + 1
+                if best_p >= 0:
+                    evicted = reg_owner[best_p]
+                    g_ra.iv_reg[evicted] = -1
+                    reg_owner[best_p] = cur
+                    g_ra.iv_reg[cur] = best_p
+        else:
+            reg_owner[chosen_p] = cur
+            g_ra.iv_reg[cur] = chosen_p
+
+        oi = oi + 1
+
+    // Publish assignments for current function epoch & compute used_callee_mask
+    mask = 0
+    ii = 0
+    while ii < num_ivs:
+        rp = g_ra.iv_reg[ii]
+        if rp >= 0:
+            g_x86_colored_total = g_x86_colored_total + 1
+            if rp < 5:
+                mask = mask | (1 << rp)
+            if g_ra.iv_kind[ii] == 0:
+                vid_v = g_ra.iv_id[ii]
+                g_ra.vreg_reg_epoch[vid_v] = e.fn_epoch
+                g_ra.vreg_phys[vid_v] = rp
+            else:
+                var_i = g_ra.iv_id[ii]
+                g_ra.var_reg_epoch[var_i] = e.fn_epoch
+                g_ra.var_phys[var_i] = rp
+        elif x86_ra_iv_is_remat(ii, e.fn_epoch) == 0:
+            g_x86_spilled_total = g_x86_spilled_total + 1
+        ii = ii + 1
+    g_ra.used_callee_mask = mask
+
+fn x86_emit_mmap(e: X86Emitter, size_bytes: int):
+    // Linux sys_mmap(NULL, size_bytes, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
+    // xor %rdi, %rdi
+    x86_emit_byte(e, 0x48)
+    x86_emit_byte(e, 0x31)
+    x86_emit_byte(e, 0xFF)
+    // mov size_bytes, %rsi
+    x86_emit_byte(e, 0x48)
+    x86_emit_byte(e, 0xC7)
+    x86_emit_byte(e, 0xC6)
+    x86_emit_i32(e, size_bytes)
+    // mov $3, %rdx (PROT_READ | PROT_WRITE)
+    x86_emit_byte(e, 0x48)
+    x86_emit_byte(e, 0xC7)
+    x86_emit_byte(e, 0xC2)
+    x86_emit_i32(e, 3)
+    // mov $0x22, %r10 (MAP_PRIVATE | MAP_ANONYMOUS)
+    x86_emit_byte(e, 0x49)
+    x86_emit_byte(e, 0xC7)
+    x86_emit_byte(e, 0xC2)
+    x86_emit_i32(e, 0x22)
+    // mov $-1, %r8 (fd = -1)
+    x86_emit_byte(e, 0x49)
+    x86_emit_byte(e, 0xC7)
+    x86_emit_byte(e, 0xC0)
+    x86_emit_i32(e, -1)
+    // xor %r9, %r9 (offset = 0)
+    x86_emit_byte(e, 0x4D)
+    x86_emit_byte(e, 0x31)
+    x86_emit_byte(e, 0xC9)
+    // mov $9, %rax (sys_mmap)
+    x86_emit_byte(e, 0x48)
+    x86_emit_byte(e, 0xC7)
+    x86_emit_byte(e, 0xC0)
+    x86_emit_i32(e, 9)
+    // syscall
+    x86_emit_byte(e, 0x0F)
+    x86_emit_byte(e, 0x05)
+
+fn x86_emit_gc_init(e: X86Emitter):
+    gc_init_bytes = [0x48, 0xC7, 0xC7, 0x00, 0x00, 0x60, 0x00, 0x48, 0xC7, 0xC6, 0x00, 0x10, 0x00, 0x00, 0x48, 0xC7, 0xC2, 0x03, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x32, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0xC7, 0xC3, 0x10, 0x00, 0x60, 0x00, 0x48, 0xC7, 0x03, 0x00, 0x00, 0x10, 0x00, 0x48, 0xC7, 0xC3, 0x20, 0x00, 0x60, 0x00, 0x48, 0xC7, 0x03, 0x01, 0x00, 0x00, 0x00, 0x48, 0xC7, 0xC3, 0x28, 0x00, 0x60, 0x00, 0x48, 0x89, 0x23]
+    x86_emit_bytes(e, gc_init_bytes)
+
+fn x86_patch_i8(code: array, pos: int, v: int):
+    code[pos] = v & 0xFF
+
+fn x86_emit_kernel_serial_write_rsi_rdx(e: X86Emitter):
+    // Emit bare-metal COM1 (0x3F8) output loop for RSI=ptr, RDX=len (preserves RDI/RBX)
+    x86_emit_bytes(e, [0x49, 0x89, 0xD0, 0x31, 0xC9])
+    loop_top = len(e.code)
+    x86_emit_bytes(e, [0x49, 0x39, 0xC8, 0x7E])
+    jle_pos = len(e.code)
+    x86_emit_byte(e, 0)
+    x86_emit_bytes(e, [0x41, 0xB9, 0xFF, 0xFF, 0x00, 0x00])
+    wait_top = len(e.code)
+    x86_emit_bytes(e, [0x66, 0xBA, 0xFD, 0x03, 0xEC, 0xA8, 0x20, 0x75])
+    jnz_tx_pos = len(e.code)
+    x86_emit_byte(e, 0)
+    x86_emit_bytes(e, [0x41, 0xFF, 0xC9, 0x75])
+    x86_emit_byte(e, (wait_top - (len(e.code) + 1)) & 0xFF)
+    x86_patch_i8(e.code, jnz_tx_pos, len(e.code) - (jnz_tx_pos + 1))
+    x86_emit_bytes(e, [0x8A, 0x04, 0x0E, 0x66, 0xBA, 0xF8, 0x03, 0xEE, 0x48, 0xFF, 0xC1, 0xEB])
+    x86_emit_byte(e, (loop_top - (len(e.code) + 1)) & 0xFF)
+    x86_patch_i8(e.code, jle_pos, len(e.code) - (jle_pos + 1))
+
+fn x86_emit_kernel_runtime(e: X86Emitter):
+    // Zero-syscall bare-metal Ring-0 runtime routines using COM1 (0x3F8)
+    // 1. __nth_rt_print_str (rsi: cstr)
+    x86_add_label(e, "__nth_rt_print_str")
+    x86_emit_bytes(e, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x89, 0xF2, 0x80, 0x3A, 0x00, 0x74, 0x05, 0x48, 0xFF, 0xC2, 0xEB, 0xF6, 0x48, 0x29, 0xF2])
+    x86_emit_kernel_serial_write_rsi_rdx(e)
+    x86_emit_bytes(e, [0x48, 0x89, 0xEC, 0x5D, 0xC3])
+
+    // 2. __nth_rt_print_nl
+    x86_add_label(e, "__nth_rt_print_nl")
+    x86_emit_bytes(e, [0x55, 0x48, 0x89, 0xE5, 0x6A, 0x0A, 0x48, 0x89, 0xE6, 0xBA, 0x01, 0x00, 0x00, 0x00])
+    x86_emit_kernel_serial_write_rsi_rdx(e)
+    x86_emit_bytes(e, [0x48, 0x89, 0xEC, 0x5D, 0xC3])
+
+    // 3. __nth_rt_print_int (rax: signed int)
+    x86_add_label(e, "__nth_rt_print_int")
+    k_int_pre = [0x55, 0x48, 0x89, 0xE5, 0x50, 0x53, 0x51, 0x52, 0x56, 0x57, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x41, 0x54, 0x41, 0x55, 0x48, 0x83, 0xEC, 0x30, 0x49, 0xC7, 0xC4, 0x20, 0x00, 0x00, 0x00, 0x4D, 0x31, 0xED, 0x48, 0x85, 0xC0, 0x79, 0x0A, 0x49, 0xC7, 0xC5, 0x01, 0x00, 0x00, 0x00, 0x48, 0xF7, 0xD8, 0x49, 0xC7, 0xC1, 0x0A, 0x00, 0x00, 0x00, 0x48, 0x31, 0xD2, 0x49, 0xF7, 0xF1, 0x80, 0xC2, 0x30, 0x49, 0xFF, 0xCC, 0x42, 0x88, 0x14, 0x24, 0x48, 0x85, 0xC0, 0x75, 0xEB, 0x4D, 0x85, 0xED, 0x74, 0x08, 0x49, 0xFF, 0xCC, 0x42, 0xC6, 0x04, 0x24, 0x2D, 0x4A, 0x8D, 0x34, 0x24, 0x48, 0xC7, 0xC2, 0x20, 0x00, 0x00, 0x00, 0x4C, 0x29, 0xE2]
+    x86_emit_bytes(e, k_int_pre)
+    x86_emit_kernel_serial_write_rsi_rdx(e)
+    k_int_post = [0x48, 0x83, 0xC4, 0x30, 0x41, 0x5D, 0x41, 0x5C, 0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5F, 0x5E, 0x5A, 0x59, 0x5B, 0x58, 0x48, 0x89, 0xEC, 0x5D, 0xC3]
+    x86_emit_bytes(e, k_int_post)
+
+    // 4. __nth_rt_print_float (zero-syscall stub)
+    x86_add_label(e, "__nth_rt_print_float")
+    x86_emit_byte(e, 0xC3)
+
+    // 5. assert (rdi: cond) -> cli; hlt loop if zero
+    x86_add_label(e, "assert")
+    x86_emit_bytes(e, [0x48, 0x85, 0xFF, 0x75, 0x04, 0xFA, 0xF4, 0xEB, 0xFD, 0xC3])
+
+    // 6. peek / poke
+    x86_add_label(e, "peek")
+    x86_emit_bytes(e, [0x48, 0x0F, 0xB6, 0x07, 0xC3])
+    x86_add_label(e, "poke")
+    x86_emit_bytes(e, [0x48, 0x89, 0xF0, 0x88, 0x07, 0xC3])
+
+    // 7. __nth_rt_len & __nth_rt_str_eq
+    x86_add_label(e, "__nth_rt_len")
+    x86_emit_bytes(e, [0x48, 0x85, 0xFF, 0x74, 0x38, 0x48, 0x81, 0xFF, 0x00, 0x10, 0x00, 0x00, 0x72, 0x2F, 0x48, 0x89, 0xF8, 0x25, 0xFF, 0x0F, 0x00, 0x00, 0x83, 0xF8, 0x08, 0x72, 0x14, 0x48, 0xB9, 0x59, 0x41, 0x52, 0x52, 0x41, 0x48, 0x54, 0x4E, 0x48, 0x39, 0x4F, 0xF8, 0x75, 0x04, 0x48, 0x8B, 0x07, 0xC3, 0x31, 0xC0, 0x80, 0x3C, 0x07, 0x00, 0x74, 0x05, 0x48, 0xFF, 0xC0, 0xEB, 0xF5, 0xC3, 0x31, 0xC0, 0xC3])
+    x86_add_label(e, "__nth_rt_str_eq")
+    x86_emit_bytes(e, [0x48, 0x39, 0xF7, 0x74, 0x20, 0x48, 0x85, 0xFF, 0x74, 0x21, 0x48, 0x85, 0xF6, 0x74, 0x1C, 0x48, 0x31, 0xC9, 0x8A, 0x04, 0x0F, 0x8A, 0x14, 0x0E, 0x38, 0xD0, 0x75, 0x0F, 0x84, 0xC0, 0x74, 0x05, 0x48, 0xFF, 0xC1, 0xEB, 0xED, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3, 0x31, 0xC0, 0xC3])
+
+    // 8. Bare-metal bump allocator at fixed physical heap 0x400000 (cursor at 0x3FF000)
+    x86_add_label(e, "__nth_rt_bump_alloc")
+    x86_emit_bytes(e, [0x48, 0x8B, 0x04, 0x25, 0x00, 0xF0, 0x3F, 0x00, 0x48, 0x85, 0xC0, 0x75, 0x07, 0x48, 0xC7, 0xC0, 0x00, 0x00, 0x40, 0x00, 0x48, 0x83, 0xC7, 0x0F, 0x48, 0x83, 0xE7, 0xF0, 0x48, 0x8D, 0x0C, 0x38, 0x48, 0x89, 0x0C, 0x25, 0x00, 0xF0, 0x3F, 0x00, 0xC3])
+
+    // 9. __nth_rt_overflow_trap / __nth_rt_throw / __nth_rt_panic_msg -> cli; hlt
+    x86_add_label3(e, "__nth_rt_overflow_trap", "__nth_rt_throw", "__nth_rt_panic_msg")
+    x86_emit_bytes(e, [0xFA, 0xF4, 0xEB, 0xFD])
+
+fn x86_emit_runtime_routines(e: X86Emitter):
+    // 1. __nth_rt_print_str
+    x86_add_label(e, "__nth_rt_print_str")
+    str_bytes = [0x55, 0x48, 0x89, 0xE5, 0x48, 0x89, 0xF2, 0x80, 0x3A, 0x00, 0x74, 0x05, 0x48, 0xFF, 0xC2, 0xEB, 0xF6, 0x48, 0x29, 0xF2, 0xBF, 0x01, 0x00, 0x00, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x89, 0xEC, 0x5D, 0xC3]
+    x86_emit_bytes(e, str_bytes)
+
+    // 2. __nth_rt_print_nl
+    x86_add_label(e, "__nth_rt_print_nl")
+    nl_bytes = [0x55, 0x48, 0x89, 0xE5, 0x6A, 0x0A, 0x48, 0x89, 0xE6, 0xBA, 0x01, 0x00, 0x00, 0x00, 0xBF, 0x01, 0x00, 0x00, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x89, 0xEC, 0x5D, 0xC3]
+    x86_emit_bytes(e, nl_bytes)
+
+    // 3. __nth_rt_print_int
+    x86_add_label(e, "__nth_rt_print_int")
+    int_bytes = [0x55, 0x48, 0x89, 0xE5, 0x50, 0x53, 0x51, 0x52, 0x56, 0x57, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x41, 0x54, 0x41, 0x55, 0x48, 0x83, 0xEC, 0x30, 0x49, 0xC7, 0xC4, 0x20, 0x00, 0x00, 0x00, 0x4D, 0x31, 0xED, 0x48, 0x85, 0xC0, 0x79, 0x0A, 0x49, 0xC7, 0xC5, 0x01, 0x00, 0x00, 0x00, 0x48, 0xF7, 0xD8, 0x49, 0xC7, 0xC1, 0x0A, 0x00, 0x00, 0x00, 0x48, 0x31, 0xD2, 0x49, 0xF7, 0xF1, 0x80, 0xC2, 0x30, 0x49, 0xFF, 0xCC, 0x42, 0x88, 0x14, 0x24, 0x48, 0x85, 0xC0, 0x75, 0xEB, 0x4D, 0x85, 0xED, 0x74, 0x08, 0x49, 0xFF, 0xCC, 0x42, 0xC6, 0x04, 0x24, 0x2D, 0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00, 0x48, 0xC7, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x4A, 0x8D, 0x34, 0x24, 0x48, 0xC7, 0xC2, 0x20, 0x00, 0x00, 0x00, 0x4C, 0x29, 0xE2, 0x0F, 0x05, 0x48, 0x83, 0xC4, 0x30, 0x41, 0x5D, 0x41, 0x5C, 0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5F, 0x5E, 0x5A, 0x59, 0x5B, 0x58, 0x48, 0x89, 0xEC, 0x5D, 0xC3]
+    x86_emit_bytes(e, int_bytes)
+
+    // 4. assert (rdi: cond, rsi: msg)
+    x86_add_label(e, "assert")
+    assert_bytes = [0x48, 0x85, 0xFF, 0x75, 0x0C, 0xBF, 0x01, 0x00, 0x00, 0x00, 0xB8, 0x3C, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xC3]
+    x86_emit_bytes(e, assert_bytes)
+
+    // 5. syscall (rdi: nr, rsi: a1, rdx: a2, rcx: a3, r8: a4, r9: a5)
+    x86_add_label(e, "syscall")
+    sc_bytes = [0x48, 0x89, 0xF8, 0x48, 0x89, 0xF7, 0x48, 0x89, 0xD6, 0x48, 0x89, 0xCA, 0x4D, 0x89, 0xC2, 0x4D, 0x89, 0xC8, 0x4D, 0x31, 0xC9, 0x0F, 0x05, 0xC3]
+    x86_emit_bytes(e, sc_bytes)
+
+    // 6. peek (rdi: addr)
+    x86_add_label(e, "peek")
+    peek_bytes = [0x48, 0x0F, 0xB6, 0x07, 0xC3]
+    x86_emit_bytes(e, peek_bytes)
+
+    // 7. poke (rdi: addr, rsi: val) -> byte store
+    x86_add_label(e, "poke")
+    poke_bytes = [0x40, 0x88, 0x37, 0x48, 0x31, 0xC0, 0xC3]
+    x86_emit_bytes(e, poke_bytes)
+
+    // 8. exit (rdi: code)
+    x86_add_label(e, "exit")
+    exit_bytes = [0x48, 0xC7, 0xC0, 0x3C, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xC3]
+    x86_emit_bytes(e, exit_bytes)
+
+    // 9-10-11b-25. Unified 16 MiB Chunked Bump Arena (__nth_rt_bump_alloc) + chr, str, __nth_rt_str_concat, __nth_rt_str_slice
+    bump_base = len(e.code)
+    x86_add_label_at(e, "__nth_rt_bump_alloc", bump_base)
+    x86_add_label_at(e, "chr", bump_base + 128)
+    x86_add_label_at(e, "str", bump_base + 152)
+    x86_add_label_at(e, "__nth_rt_str_concat", bump_base + 252)
+    x86_add_label_at(e, "__nth_rt_str_slice", bump_base + 369)
+
+    bump_bundle = [0x48, 0x83, 0xC7, 0x0F, 0x48, 0x83, 0xE7, 0xF0, 0x48, 0x83, 0xFF, 0x10, 0x73, 0x07, 0x48, 0xC7, 0xC7, 0x10, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC3, 0x00, 0x02, 0x60, 0x00, 0x49, 0x8B, 0x03, 0x48, 0x85, 0xC0, 0x74, 0x0E, 0x48, 0x8D, 0x0C, 0x38, 0x49, 0x3B, 0x4B, 0x08, 0x77, 0x04, 0x49, 0x89, 0x0B, 0xC3, 0x48, 0xC7, 0xC6, 0x00, 0x00, 0x00, 0x01, 0x48, 0x39, 0xF7, 0x76, 0x03, 0x48, 0x89, 0xFE, 0x57, 0x56, 0x48, 0x31, 0xFF, 0x48, 0xC7, 0xC2, 0x03, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x5E, 0x5F, 0x49, 0xC7, 0xC3, 0x00, 0x02, 0x60, 0x00, 0x48, 0x8D, 0x0C, 0x38, 0x49, 0x89, 0x0B, 0x48, 0x8D, 0x14, 0x30, 0x49, 0x89, 0x53, 0x08, 0xC3, 0x53, 0x48, 0x89, 0xFB, 0x48, 0xC7, 0xC7, 0x10, 0x00, 0x00, 0x00, 0xE8, 0x70, 0xFF, 0xFF, 0xFF, 0x88, 0x18, 0xC6, 0x40, 0x01, 0x00, 0x5B, 0xC3, 0x57, 0x48, 0xC7, 0xC7, 0x20, 0x00, 0x00, 0x00, 0xE8, 0x5B, 0xFF, 0xFF, 0xFF, 0x5F, 0x48, 0x85, 0xFF, 0x75, 0x06, 0x66, 0xC7, 0x00, 0x30, 0x00, 0xC3, 0x53, 0x41, 0x54, 0x48, 0x89, 0xC3, 0x49, 0x89, 0xC4, 0x48, 0x85, 0xFF, 0x79, 0x09, 0xC6, 0x03, 0x2D, 0x48, 0xFF, 0xC3, 0x48, 0xF7, 0xDF, 0x48, 0x89, 0xF8, 0x48, 0xC7, 0xC1, 0x0A, 0x00, 0x00, 0x00, 0x4D, 0x31, 0xC0, 0x48, 0x31, 0xD2, 0x48, 0xF7, 0xF1, 0x52, 0x49, 0xFF, 0xC0, 0x48, 0x85, 0xC0, 0x75, 0xF1, 0x5A, 0x80, 0xC2, 0x30, 0x88, 0x13, 0x48, 0xFF, 0xC3, 0x49, 0xFF, 0xC8, 0x75, 0xF2, 0xC6, 0x03, 0x00, 0x4C, 0x89, 0xE0, 0x41, 0x5C, 0x5B, 0xC3, 0x55, 0x48, 0x89, 0xE5, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x08, 0x49, 0x89, 0xFC, 0x49, 0x89, 0xF5, 0x4D, 0x31, 0xF6, 0x4D, 0x85, 0xE4, 0x74, 0x0C, 0x43, 0x80, 0x3C, 0x34, 0x00, 0x74, 0x05, 0x49, 0xFF, 0xC6, 0xEB, 0xF4, 0x4D, 0x31, 0xFF, 0x4D, 0x85, 0xED, 0x74, 0x0D, 0x43, 0x80, 0x7C, 0x3D, 0x00, 0x00, 0x74, 0x05, 0x49, 0xFF, 0xC7, 0xEB, 0xF3, 0x4B, 0x8D, 0x7C, 0x3E, 0x01, 0xE8, 0xBA, 0xFE, 0xFF, 0xFF, 0x48, 0x89, 0xC3, 0x48, 0x89, 0xDF, 0x4C, 0x89, 0xE6, 0x4C, 0x89, 0xF1, 0xF3, 0xA4, 0x4C, 0x89, 0xEE, 0x4C, 0x89, 0xF9, 0xF3, 0xA4, 0xC6, 0x07, 0x00, 0x48, 0x89, 0xD8, 0x48, 0x83, 0xC4, 0x08, 0x5B, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5D, 0xC3, 0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x49, 0x89, 0xFC, 0x49, 0x89, 0xF5, 0x49, 0x89, 0xD6, 0x4D, 0x85, 0xE4, 0x74, 0x09, 0x4D, 0x29, 0xEE, 0x49, 0x83, 0xFE, 0x00, 0x7F, 0x03, 0x4D, 0x31, 0xF6, 0x49, 0x8D, 0x7E, 0x10, 0xE8, 0x61, 0xFE, 0xFF, 0xFF, 0x48, 0x89, 0xC3, 0x4D, 0x85, 0xF6, 0x74, 0x0C, 0x48, 0x89, 0xDF, 0x4B, 0x8D, 0x34, 0x2C, 0x4C, 0x89, 0xF1, 0xF3, 0xA4, 0x42, 0xC6, 0x04, 0x33, 0x00, 0x48, 0x89, 0xD8, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3]
+    x86_emit_bytes(e, bump_bundle)
+
+    // 11. ask (rdi: prompt) -> str
+    x86_add_label(e, "ask")
+    ask_bytes = [0x57, 0x48, 0x89, 0xFE, 0x48, 0x85, 0xF6, 0x74, 0x20, 0x48, 0x89, 0xF2, 0x80, 0x3A, 0x00, 0x74, 0x05, 0x48, 0xFF, 0xC2, 0xEB, 0xF6, 0x48, 0x29, 0xF2, 0x48, 0xC7, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x31, 0xFF, 0x48, 0xC7, 0xC6, 0x00, 0x10, 0x00, 0x00, 0x48, 0xC7, 0xC2, 0x03, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x53, 0x48, 0x89, 0xC3, 0x48, 0xC7, 0xC7, 0x00, 0x00, 0x00, 0x00, 0x48, 0x89, 0xDE, 0x48, 0xC7, 0xC2, 0x00, 0x04, 0x00, 0x00, 0x48, 0xC7, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x7E, 0x18, 0x48, 0xFF, 0xC8, 0x80, 0x3C, 0x03, 0x0A, 0x75, 0x06, 0xC6, 0x04, 0x03, 0x00, 0xEB, 0x0C, 0x48, 0xFF, 0xC0, 0xC6, 0x04, 0x03, 0x00, 0xEB, 0x03, 0xC6, 0x03, 0x00, 0x48, 0x89, 0xD8, 0x5B, 0x5F, 0xC3]
+    x86_emit_bytes(e, ask_bytes)
+
+    // 12. raw.alloc / raw_alloc (rdi: size) -> rax: addr
+    // Linux sys_mmap: mmap(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
+    x86_add_label4(e, "raw.alloc", "raw_alloc", "os.alloc", "os_alloc")
+    raw_alloc_bytes = [0x48, 0x89, 0xFE, 0x48, 0x31, 0xFF, 0x48, 0xC7, 0xC2, 0x03, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xC3]
+    x86_emit_bytes(e, raw_alloc_bytes)
+
+    // 13. raw.free / raw_free (rdi: addr, rsi: size)
+    // Linux sys_munmap: munmap(addr, size)
+    x86_add_label4(e, "raw.free", "raw_free", "os.free", "os_free")
+    raw_free_bytes = [0x48, 0xC7, 0xC0, 0x0B, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xC3]
+    x86_emit_bytes(e, raw_free_bytes)
+
+    // 14. raw.call / raw_call (rdi: fn_ptr) -> rax: ret_val
+    x86_add_label2(e, "raw.call", "raw_call")
+    raw_call_bytes = [0x55, 0x48, 0x89, 0xE5, 0xFF, 0xD7, 0x48, 0x89, 0xEC, 0x5D, 0xC3]
+    x86_emit_bytes(e, raw_call_bytes)
+
+    // 15. raw.alloc_rwx / raw_alloc_rwx (rdi: size) -> rax: addr
+    // Linux sys_mmap: mmap(0, size, PROT_READ|PROT_WRITE|PROT_EXEC, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
+    x86_add_label2(e, "raw.alloc_rwx", "raw_alloc_rwx")
+    raw_alloc_rwx_bytes = [0x48, 0x89, 0xFE, 0x48, 0x31, 0xFF, 0x48, 0xC7, 0xC2, 0x07, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xC3]
+    x86_emit_bytes(e, raw_alloc_rwx_bytes)
+
+    // 16. append (rdi: arr, rsi: elem) -> rax: arr
+    x86_add_label4(e, "append", "array_push", "array.append", "push")
+    append_bytes = [0x48, 0x85, 0xFF, 0x74, 0x12, 0x48, 0x8B, 0x0F, 0x48, 0x89, 0x74, 0xCF, 0x10, 0x48, 0xFF, 0xC1, 0x48, 0x89, 0x0F, 0x48, 0x89, 0xF8, 0xC3, 0x48, 0x31, 0xC0, 0xC3]
+    x86_emit_bytes(e, append_bytes)
+
+    // 17. file.write_bytes (rdi: path, rsi: arr) -> rax: int
+    x86_add_label2(e, "file.write_bytes", "file_write_bytes")
+    fwb_bytes = [0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x49, 0x89, 0xF4, 0x48, 0xC7, 0xC6, 0x41, 0x02, 0x00, 0x00, 0x48, 0xC7, 0xC2, 0xA4, 0x01, 0x00, 0x00, 0x48, 0xC7, 0xC0, 0x02, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x78, 0x7B, 0x48, 0x89, 0xC3, 0x4D, 0x8B, 0x34, 0x24, 0x4D, 0x85, 0xF6, 0x74, 0x5F, 0x4C, 0x89, 0xF6, 0x48, 0x31, 0xFF, 0x48, 0xC7, 0xC2, 0x03, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x49, 0x89, 0xC5, 0x48, 0x31, 0xC9, 0x4C, 0x39, 0xF1, 0x73, 0x0F, 0x49, 0x8B, 0x44, 0xCC, 0x10, 0x41, 0x88, 0x44, 0x0D, 0x00, 0x48, 0xFF, 0xC1, 0xEB, 0xEC, 0x48, 0x89, 0xDF, 0x4C, 0x89, 0xEE, 0x4C, 0x89, 0xF2, 0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x4C, 0x89, 0xEF, 0x4C, 0x89, 0xF6, 0x48, 0xC7, 0xC0, 0x0B, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x89, 0xDF, 0x48, 0xC7, 0xC0, 0x03, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x31, 0xC0, 0xEB, 0x07, 0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x48, 0x89, 0xEC, 0x5D, 0xC3]
+    x86_emit_bytes(e, fwb_bytes)
+
+    // 18. file.read_bytes (rdi: path) -> rax: arr
+    x86_add_label2(e, "file.read_bytes", "file_read_bytes")
+    frb_bytes = [0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x31, 0xF6, 0x31, 0xD2, 0x48, 0xC7, 0xC0, 0x02, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x0F, 0x88, 0xB9, 0x00, 0x00, 0x00, 0x48, 0x89, 0xC3, 0x31, 0xFF, 0x48, 0xC7, 0xC6, 0x00, 0x00, 0x80, 0x00, 0xBA, 0x03, 0x00, 0x00, 0x00, 0x41, 0xBA, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x45, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x78, 0x7E, 0x48, 0xB9, 0x59, 0x41, 0x52, 0x52, 0x41, 0x48, 0x54, 0x4E, 0x48, 0x89, 0x48, 0x08, 0x48, 0x83, 0xC0, 0x10, 0x49, 0x89, 0xC4, 0x49, 0xC7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00, 0x49, 0xC7, 0x44, 0x24, 0x08, 0xB4, 0xFF, 0x0F, 0x00, 0x48, 0x81, 0xEC, 0x00, 0x10, 0x00, 0x00, 0x4D, 0x31, 0xF6, 0x48, 0x89, 0xDF, 0x48, 0x89, 0xE6, 0x48, 0xC7, 0xC2, 0x00, 0x10, 0x00, 0x00, 0x31, 0xC0, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x7E, 0x1C, 0x48, 0x89, 0xC1, 0x48, 0x31, 0xD2, 0x48, 0x39, 0xCA, 0x73, 0xDF, 0x0F, 0xB6, 0x04, 0x14, 0x4B, 0x89, 0x44, 0xF4, 0x10, 0x49, 0xFF, 0xC6, 0x48, 0xFF, 0xC2, 0xEB, 0xEA, 0x48, 0x81, 0xC4, 0x00, 0x10, 0x00, 0x00, 0x4D, 0x89, 0x34, 0x24, 0x48, 0x89, 0xDF, 0x48, 0xC7, 0xC0, 0x03, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x4C, 0x89, 0xE0, 0xEB, 0x0E, 0x48, 0x89, 0xDF, 0x48, 0xC7, 0xC0, 0x03, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x31, 0xC0, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x48, 0x89, 0xEC, 0x5D, 0xC3]
+    x86_emit_bytes(e, frb_bytes)
+
+    // 19. file.exists (rdi: path) -> rax: int (1 or 0)
+    x86_add_label2(e, "file.exists", "file_exists")
+    fe_bytes = [0x48, 0x31, 0xF6, 0x48, 0xC7, 0xC0, 0x15, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x0F, 0x94, 0xC0, 0x0F, 0xB6, 0xC0, 0xC3]
+    x86_emit_bytes(e, fe_bytes)
+
+    // 20. file.read (rdi: path) -> rax: str
+    x86_add_label2(e, "file.read", "file_read")
+    fr_bytes = [0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x48, 0x31, 0xF6, 0x48, 0x31, 0xD2, 0x48, 0xC7, 0xC0, 0x02, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x78, 0x4E, 0x48, 0x89, 0xC3, 0x48, 0xC7, 0xC6, 0x00, 0x00, 0x10, 0x00, 0x48, 0x31, 0xFF, 0x48, 0xC7, 0xC2, 0x03, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x49, 0x89, 0xC4, 0x48, 0x89, 0xDF, 0x4C, 0x89, 0xE6, 0x48, 0xC7, 0xC2, 0xFF, 0xFF, 0x0F, 0x00, 0x48, 0xC7, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x7E, 0x06, 0x41, 0xC6, 0x04, 0x04, 0x00, 0xEB, 0x05, 0x41, 0xC6, 0x04, 0x24, 0x00, 0x48, 0x89, 0xDF, 0x48, 0xC7, 0xC0, 0x03, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x4C, 0x89, 0xE0, 0xEB, 0x03, 0x48, 0x31, 0xC0, 0x41, 0x5C, 0x5B, 0x48, 0x89, 0xEC, 0x5D, 0xC3]
+    x86_emit_bytes(e, fr_bytes)
+
+    // 21. file.write (rdi: path, rsi: str) -> rax: int
+    x86_add_label2(e, "file.write", "file_write")
+    fw_bytes = [0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x49, 0x89, 0xF4, 0x48, 0xC7, 0xC6, 0x41, 0x02, 0x00, 0x00, 0x48, 0xC7, 0xC2, 0xA4, 0x01, 0x00, 0x00, 0x48, 0xC7, 0xC0, 0x02, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x78, 0x3A, 0x48, 0x89, 0xC3, 0x4C, 0x89, 0xE7, 0x48, 0x31, 0xC9, 0x80, 0x3C, 0x0F, 0x00, 0x74, 0x04, 0x48, 0xFF, 0xC1, 0xEB, 0xF7, 0x48, 0x89, 0xDF, 0x4C, 0x89, 0xE6, 0x48, 0x89, 0xCA, 0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x89, 0xDF, 0x48, 0xC7, 0xC0, 0x03, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x31, 0xC0, 0xEB, 0x07, 0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x41, 0x5C, 0x5B, 0x48, 0x89, 0xEC, 0x5D, 0xC3]
+    x86_emit_bytes(e, fw_bytes)
+
+
+    // 16. gui.alloc / gui_alloc (rdi: w, rsi: h) -> rax: fb_ptr
+    x86_add_label3(e, "gui.alloc", "gui_alloc", "__nth_rt_gui_alloc")
+    gui_alloc_bytes = [0x55, 0x48, 0x89, 0xE5, 0x41, 0x54, 0x41, 0x55, 0x49, 0x89, 0xFC, 0x49, 0x89, 0xF5, 0x4C, 0x89, 0xE0, 0x49, 0x0F, 0xAF, 0xC5, 0x48, 0xC1, 0xE0, 0x02, 0x48, 0x83, 0xC0, 0x10, 0x48, 0x89, 0xC6, 0x48, 0x31, 0xFF, 0x48, 0xC7, 0xC2, 0x03, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x7E, 0x0D, 0x4C, 0x89, 0x20, 0x4C, 0x89, 0x68, 0x08, 0x48, 0x83, 0xC0, 0x10, 0xEB, 0x02, 0x31, 0xC0, 0x41, 0x5D, 0x41, 0x5C, 0x5D, 0xC3]
+    x86_emit_bytes(e, gui_alloc_bytes)
+
+    // 17. gui.pixel / gui_pixel (rdi: fb, rsi: w, rdx: x, rcx: y, r8: color)
+    x86_add_label3(e, "gui.pixel", "gui_pixel", "__nth_rt_gui_pixel")
+    gui_pixel_bytes = [0x55, 0x48, 0x89, 0xE5, 0x48, 0x39, 0xF2, 0x73, 0x18, 0x48, 0x8B, 0x47, 0xF8, 0x48, 0x39, 0xC1, 0x73, 0x0F, 0x48, 0x0F, 0xAF, 0xCE, 0x48, 0x01, 0xD1, 0x48, 0xC1, 0xE1, 0x02, 0x44, 0x89, 0x04, 0x0F, 0x31, 0xC0, 0x5D, 0xC3]
+    x86_emit_bytes(e, gui_pixel_bytes)
+
+    // 18. gui.rect / gui_rect (rdi: fb, rsi: w, rdx: h, rcx: x, r8: y, r9: rw, stack: rh, color)
+    x86_add_label3(e, "gui.rect", "gui_rect", "__nth_rt_gui_rect")
+    gui_rect_bytes = [0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x4C, 0x8B, 0x75, 0x10, 0x4C, 0x8B, 0x7D, 0x18, 0x4D, 0x89, 0xCD, 0x4D, 0x89, 0xC4, 0x48, 0x31, 0xDB, 0x4C, 0x39, 0xF3, 0x7D, 0x3D, 0x4C, 0x89, 0xE0, 0x48, 0x01, 0xD8, 0x48, 0x39, 0xD0, 0x73, 0x2D, 0x50, 0x4D, 0x31, 0xDB, 0x4D, 0x39, 0xEB, 0x7D, 0x23, 0x48, 0x89, 0xC8, 0x4C, 0x01, 0xD8, 0x48, 0x39, 0xF0, 0x73, 0x13, 0x4C, 0x8B, 0x14, 0x24, 0x4C, 0x0F, 0xAF, 0xD6, 0x49, 0x01, 0xC2, 0x49, 0xC1, 0xE2, 0x02, 0x46, 0x89, 0x3C, 0x17, 0x49, 0xFF, 0xC3, 0xEB, 0xD8, 0x58, 0x48, 0xFF, 0xC3, 0xEB, 0xBE, 0x31, 0xC0, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3]
+    x86_emit_bytes(e, gui_rect_bytes)
+
+    // 19. gui.save_ppm / gui_save_ppm (rdi: fb, rsi: w, rdx: h, rcx: path) -> rax: int
+    x86_add_label3(e, "gui.save_ppm", "gui_save_ppm", "__nth_rt_gui_save_ppm")
+    gui_save_ppm_bytes = [0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x49, 0x89, 0xFC, 0x49, 0x89, 0xF5, 0x49, 0x89, 0xD6, 0x48, 0x89, 0xCF, 0x48, 0xC7, 0xC6, 0x41, 0x02, 0x00, 0x00, 0x48, 0xC7, 0xC2, 0xA4, 0x01, 0x00, 0x00, 0x48, 0xC7, 0xC0, 0x02, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x0F, 0x88, 0x8E, 0x00, 0x00, 0x00, 0x48, 0x89, 0xC3, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0xE7, 0xC6, 0x07, 0x50, 0xC6, 0x47, 0x01, 0x36, 0xC6, 0x47, 0x02, 0x0A, 0x48, 0x83, 0xC7, 0x03, 0x4C, 0x89, 0xE8, 0xE8, 0x7A, 0x00, 0x00, 0x00, 0xC6, 0x07, 0x20, 0x48, 0xFF, 0xC7, 0x4C, 0x89, 0xF0, 0xE8, 0x6C, 0x00, 0x00, 0x00, 0xC6, 0x07, 0x0A, 0xC6, 0x47, 0x01, 0x32, 0xC6, 0x47, 0x02, 0x35, 0xC6, 0x47, 0x03, 0x35, 0xC6, 0x47, 0x04, 0x0A, 0x48, 0x83, 0xC7, 0x05, 0x48, 0x89, 0xFA, 0x48, 0x29, 0xE2, 0x48, 0x89, 0xE6, 0x48, 0x89, 0xDF, 0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x83, 0xC4, 0x40, 0x4C, 0x89, 0xEA, 0x49, 0x0F, 0xAF, 0xD6, 0x48, 0xC1, 0xE2, 0x02, 0x4C, 0x89, 0xE6, 0x48, 0x89, 0xDF, 0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x89, 0xDF, 0x48, 0xC7, 0xC0, 0x03, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00, 0xEB, 0x02, 0x31, 0xC0, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3, 0x51, 0x52, 0x53, 0x31, 0xC9, 0x48, 0xC7, 0xC3, 0x0A, 0x00, 0x00, 0x00, 0x31, 0xD2, 0x48, 0xF7, 0xF3, 0x52, 0xFF, 0xC1, 0x48, 0x85, 0xC0, 0x75, 0xF3, 0x5A, 0x80, 0xC2, 0x30, 0x88, 0x17, 0x48, 0xFF, 0xC7, 0xFF, 0xC9, 0x75, 0xF3, 0x5B, 0x5A, 0x59, 0xC3]
+    x86_emit_bytes(e, gui_save_ppm_bytes)
+
+    // 20. GC Subsystem: gc.alloc, gc.collect, gc.count, gc.bytes, gc.threshold
+    gc_base = len(e.code)
+    x86_add_label3_at(e, "gc.alloc", "gc_alloc", "__nth_rt_gc_alloc", gc_base + 71)
+    x86_add_label_at(e, "__nth_rt_gc_collect_inner", gc_base + 281)
+    x86_add_label3_at(e, "gc.count", "gc_count", "__nth_rt_gc_count", gc_base + 591)
+    x86_add_label3_at(e, "gc.bytes", "gc_bytes", "__nth_rt_gc_bytes", gc_base + 602)
+    x86_add_label3_at(e, "gc.threshold", "gc_threshold", "__nth_rt_gc_threshold", gc_base + 613)
+
+    gc_bytes = [0x49, 0x81, 0xFA, 0x00, 0x00, 0x01, 0x00, 0x72, 0x3D, 0x48, 0xC7, 0xC0, 0x00, 0x00, 0x60, 0x00, 0x48, 0x8B, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x2E, 0x4C, 0x8D, 0x58, 0x28, 0x4D, 0x39, 0xDA, 0x72, 0x1F, 0x4C, 0x03, 0x58, 0x18, 0x4D, 0x39, 0xDA, 0x73, 0x16, 0x48, 0x83, 0x78, 0x20, 0x00, 0x75, 0x15, 0x48, 0xC7, 0x40, 0x20, 0x01, 0x00, 0x00, 0x00, 0x41, 0xBE, 0x01, 0x00, 0x00, 0x00, 0xC3, 0x48, 0x8B, 0x40, 0x08, 0xEB, 0xCD, 0xC3, 0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x57, 0x48, 0x89, 0xF8, 0x48, 0x83, 0xF8, 0x10, 0x7D, 0x07, 0x48, 0xC7, 0xC0, 0x10, 0x00, 0x00, 0x00, 0x48, 0x83, 0xC0, 0x07, 0x48, 0x83, 0xE0, 0xF8, 0x49, 0x89, 0xC4, 0x48, 0xC7, 0xC3, 0x08, 0x00, 0x60, 0x00, 0x48, 0x8B, 0x03, 0x48, 0xC7, 0xC3, 0x10, 0x00, 0x60, 0x00, 0x48, 0x3B, 0x03, 0x72, 0x05, 0xE8, 0x8E, 0x00, 0x00, 0x00, 0x49, 0x8D, 0xB4, 0x24, 0x27, 0x10, 0x00, 0x00, 0x48, 0x81, 0xE6, 0x00, 0xF0, 0xFF, 0xFF, 0x49, 0x89, 0xF5, 0x48, 0x31, 0xFF, 0x4C, 0x89, 0xEE, 0x48, 0xC7, 0xC2, 0x03, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x89, 0xC3, 0x48, 0xBA, 0x21, 0x34, 0x36, 0x43, 0x47, 0x48, 0x54, 0x4E, 0x48, 0x89, 0x13, 0x48, 0xC7, 0xC1, 0x00, 0x00, 0x60, 0x00, 0x48, 0x8B, 0x11, 0x48, 0x89, 0x53, 0x08, 0x48, 0x89, 0x19, 0x4C, 0x89, 0x6B, 0x10, 0x4C, 0x89, 0x63, 0x18, 0x48, 0xC7, 0x43, 0x20, 0x00, 0x00, 0x00, 0x00, 0x48, 0xC7, 0xC1, 0x08, 0x00, 0x60, 0x00, 0x4C, 0x01, 0x21, 0x48, 0xC7, 0xC1, 0x18, 0x00, 0x60, 0x00, 0x48, 0xFF, 0x01, 0x48, 0x8D, 0x43, 0x28, 0x5F, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3, 0x55, 0x48, 0x89, 0xE5, 0x53, 0x51, 0x52, 0x56, 0x57, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0xC7, 0xC0, 0x00, 0x00, 0x60, 0x00, 0x48, 0x8B, 0x00, 0x48, 0x85, 0xC0, 0x0F, 0x84, 0xF0, 0x00, 0x00, 0x00, 0x48, 0x89, 0xC3, 0x48, 0xC7, 0x43, 0x20, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x5B, 0x08, 0x48, 0x85, 0xDB, 0x75, 0xEF, 0x48, 0x89, 0xE6, 0x48, 0xC7, 0xC2, 0x28, 0x00, 0x60, 0x00, 0x48, 0x8B, 0x12, 0x48, 0x85, 0xD2, 0x74, 0x16, 0x48, 0x39, 0xF2, 0x76, 0x11, 0x4C, 0x8B, 0x16, 0xE8, 0x88, 0xFE, 0xFF, 0xFF, 0x48, 0x83, 0xC6, 0x08, 0x48, 0x39, 0xF2, 0x77, 0xEF, 0x45, 0x31, 0xF6, 0x48, 0xC7, 0xC0, 0x00, 0x00, 0x60, 0x00, 0x48, 0x8B, 0x18, 0x48, 0x85, 0xDB, 0x74, 0x3A, 0x48, 0x83, 0x7B, 0x20, 0x01, 0x75, 0x2D, 0x48, 0xC7, 0x43, 0x20, 0x02, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x73, 0x28, 0x48, 0x8B, 0x53, 0x18, 0x48, 0x83, 0xE2, 0xF8, 0x48, 0x01, 0xF2, 0x48, 0x39, 0xF2, 0x76, 0x11, 0x4C, 0x8B, 0x16, 0xE8, 0x42, 0xFE, 0xFF, 0xFF, 0x48, 0x83, 0xC6, 0x08, 0x48, 0x39, 0xF2, 0x77, 0xEF, 0x48, 0x8B, 0x5B, 0x08, 0xEB, 0xC1, 0x45, 0x85, 0xF6, 0x75, 0xAF, 0x4D, 0x31, 0xFF, 0x49, 0xC7, 0xC6, 0x00, 0x00, 0x60, 0x00, 0x49, 0x8B, 0x1E, 0x48, 0x85, 0xDB, 0x74, 0x4C, 0x4C, 0x8B, 0x6B, 0x08, 0x48, 0x83, 0x7B, 0x20, 0x00, 0x75, 0x30, 0x4D, 0x89, 0x2E, 0x48, 0x8B, 0x4B, 0x18, 0x49, 0x01, 0xCF, 0x48, 0xC7, 0xC2, 0x08, 0x00, 0x60, 0x00, 0x48, 0x29, 0x0A, 0x48, 0xC7, 0xC2, 0x18, 0x00, 0x60, 0x00, 0x48, 0xFF, 0x0A, 0x48, 0x8B, 0x73, 0x10, 0x48, 0x89, 0xDF, 0x48, 0xC7, 0xC0, 0x0B, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xEB, 0x0C, 0x48, 0xC7, 0x43, 0x20, 0x00, 0x00, 0x00, 0x00, 0x4C, 0x8D, 0x73, 0x08, 0x4C, 0x89, 0xEB, 0xEB, 0xAF, 0x4C, 0x89, 0xF8, 0xEB, 0x03, 0x48, 0x31, 0xC0, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5F, 0x5E, 0x5A, 0x59, 0x5B, 0x5D, 0xC3, 0x48, 0xC7, 0xC0, 0x18, 0x00, 0x60, 0x00, 0x48, 0x8B, 0x00, 0xC3, 0x48, 0xC7, 0xC0, 0x08, 0x00, 0x60, 0x00, 0x48, 0x8B, 0x00, 0xC3, 0x48, 0xC7, 0xC0, 0x10, 0x00, 0x60, 0x00, 0x48, 0x89, 0x38, 0x48, 0x89, 0xF8, 0xC3]
+    x86_emit_bytes(e, gc_bytes)
+
+    // Wrapper gc.collect: copy static global root slots (0x601000..0x6017F8) onto stack so mark-sweep preserves top-level roots
+    gc_wrap_off = len(e.code)
+    x86_add_label3_at(e, "gc.collect", "gc_collect", "__nth_rt_gc_collect", gc_wrap_off)
+    gc_wrap_pre = [0x55, 0x48, 0x89, 0xE5, 0x48, 0x81, 0xEC, 0x00, 0x08, 0x00, 0x00, 0x48, 0xC7, 0xC6, 0x00, 0x10, 0x60, 0x00, 0x48, 0x89, 0xE7, 0x48, 0xC7, 0xC1, 0x00, 0x01, 0x00, 0x00, 0xF3, 0x48, 0xA5]
+    x86_emit_bytes(e, gc_wrap_pre)
+    x86_emit_byte(e, 0xE8)
+    e.fixup_positions.append(len(e.code))
+    e.fixup_labels.append("__nth_rt_gc_collect_inner")
+    x86_emit_i32(e, 0)
+    x86_emit_bytes(e, [0x48, 0x89, 0xEC, 0x5D, 0xC3])
+
+    // 21. JSON Subsystem: json.parse, json.stringify
+    json_base = len(e.code)
+    x86_add_label3_at(e, "json.parse", "json_parse", "__nth_rt_json_parse", json_base)
+    x86_add_label3_at(e, "json.stringify", "json_stringify", "__nth_rt_json_stringify", json_base + 923)
+
+    json_bytes = [0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x49, 0x89, 0xFC, 0x4D, 0x85, 0xE4, 0x74, 0x4A, 0x41, 0x0F, 0xB6, 0x04, 0x24, 0x84, 0xC0, 0x74, 0x41, 0x3C, 0x20, 0x74, 0x0E, 0x3C, 0x09, 0x74, 0x0A, 0x3C, 0x0A, 0x74, 0x06, 0x3C, 0x0D, 0x74, 0x02, 0xEB, 0x05, 0x49, 0xFF, 0xC4, 0xEB, 0xE0, 0x3C, 0x7B, 0x74, 0x6D, 0x3C, 0x5B, 0x0F, 0x84, 0xE2, 0x01, 0x00, 0x00, 0x3C, 0x22, 0x0F, 0x84, 0x98, 0x02, 0x00, 0x00, 0x3C, 0x2D, 0x0F, 0x84, 0xE3, 0x02, 0x00, 0x00, 0x3C, 0x30, 0x72, 0x0A, 0x3C, 0x39, 0x0F, 0x86, 0xD7, 0x02, 0x00, 0x00, 0xEB, 0x00, 0x48, 0x31, 0xFF, 0x48, 0xC7, 0xC6, 0x00, 0x10, 0x00, 0x00, 0x48, 0xC7, 0xC2, 0x03, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0xC7, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x40, 0x08, 0x10, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x50, 0x20, 0x48, 0x89, 0x50, 0x10, 0xE9, 0xEA, 0x02, 0x00, 0x00, 0x49, 0xFF, 0xC4, 0x48, 0x31, 0xFF, 0x48, 0xC7, 0xC6, 0x00, 0x10, 0x00, 0x00, 0x48, 0xC7, 0xC2, 0x03, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x49, 0x89, 0xC5, 0x49, 0xC7, 0x45, 0x00, 0x00, 0x00, 0x00, 0x00, 0x49, 0xC7, 0x45, 0x08, 0x40, 0x00, 0x00, 0x00, 0x49, 0x8D, 0x45, 0x20, 0x49, 0x89, 0x45, 0x10, 0x4D, 0x8D, 0x95, 0x20, 0x04, 0x00, 0x00, 0x4D, 0x31, 0xF6, 0xE8, 0x72, 0x02, 0x00, 0x00, 0x41, 0x0F, 0xB6, 0x04, 0x24, 0x84, 0xC0, 0x0F, 0x84, 0x10, 0x01, 0x00, 0x00, 0x3C, 0x7D, 0x0F, 0x84, 0x05, 0x01, 0x00, 0x00, 0x3C, 0x22, 0x0F, 0x85, 0xFD, 0x00, 0x00, 0x00, 0x49, 0xFF, 0xC4, 0x4D, 0x89, 0xD7, 0x41, 0x0F, 0xB6, 0x04, 0x24, 0x84, 0xC0, 0x0F, 0x84, 0xEA, 0x00, 0x00, 0x00, 0x3C, 0x22, 0x74, 0x0B, 0x41, 0x88, 0x02, 0x49, 0xFF, 0xC2, 0x49, 0xFF, 0xC4, 0xEB, 0xE4, 0x41, 0xC6, 0x02, 0x00, 0x49, 0xFF, 0xC2, 0x49, 0xFF, 0xC4, 0xE8, 0x24, 0x02, 0x00, 0x00, 0x41, 0x0F, 0xB6, 0x04, 0x24, 0x3C, 0x3A, 0x0F, 0x85, 0xBF, 0x00, 0x00, 0x00, 0x49, 0xFF, 0xC4, 0xE8, 0x0F, 0x02, 0x00, 0x00, 0x41, 0x0F, 0xB6, 0x04, 0x24, 0x3C, 0x22, 0x74, 0x11, 0x3C, 0x2D, 0x74, 0x37, 0x3C, 0x30, 0x72, 0x04, 0x3C, 0x39, 0x76, 0x2F, 0x48, 0x31, 0xDB, 0xEB, 0x62, 0x49, 0xFF, 0xC4, 0x4C, 0x89, 0xD3, 0x41, 0x0F, 0xB6, 0x04, 0x24, 0x84, 0xC0, 0x74, 0x12, 0x3C, 0x22, 0x74, 0x0B, 0x41, 0x88, 0x02, 0x49, 0xFF, 0xC2, 0x49, 0xFF, 0xC4, 0xEB, 0xE8, 0x49, 0xFF, 0xC4, 0x41, 0xC6, 0x02, 0x00, 0x49, 0xFF, 0xC2, 0xEB, 0x38, 0x48, 0x31, 0xDB, 0x31, 0xC9, 0x41, 0x80, 0x3C, 0x24, 0x2D, 0x75, 0x08, 0xB9, 0x01, 0x00, 0x00, 0x00, 0x49, 0xFF, 0xC4, 0x41, 0x0F, 0xB6, 0x04, 0x24, 0x3C, 0x30, 0x72, 0x14, 0x3C, 0x39, 0x77, 0x10, 0x48, 0x6B, 0xDB, 0x0A, 0x48, 0x83, 0xE8, 0x30, 0x48, 0x01, 0xC3, 0x49, 0xFF, 0xC4, 0xEB, 0xE3, 0x85, 0xC9, 0x74, 0x03, 0x48, 0xF7, 0xDB, 0x49, 0x8B, 0x45, 0x10, 0x4C, 0x89, 0xF2, 0x48, 0xC1, 0xE2, 0x04, 0x48, 0x01, 0xD0, 0x4C, 0x89, 0x38, 0x48, 0x89, 0x58, 0x08, 0x49, 0xFF, 0xC6, 0x4D, 0x89, 0x75, 0x00, 0xE8, 0x72, 0x01, 0x00, 0x00, 0x41, 0x0F, 0xB6, 0x04, 0x24, 0x3C, 0x2C, 0x75, 0x08, 0x49, 0xFF, 0xC4, 0xE9, 0xEA, 0xFE, 0xFF, 0xFF, 0x3C, 0x7D, 0x74, 0x05, 0xE9, 0xE1, 0xFE, 0xFF, 0xFF, 0x49, 0xFF, 0xC4, 0x4C, 0x89, 0xE8, 0xE9, 0x6D, 0x01, 0x00, 0x00, 0x49, 0xFF, 0xC4, 0x48, 0x31, 0xFF, 0x48, 0xC7, 0xC6, 0x00, 0x10, 0x00, 0x00, 0x48, 0xC7, 0xC2, 0x03, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x49, 0x89, 0xC5, 0x49, 0xC7, 0x45, 0x00, 0x00, 0x00, 0x00, 0x00, 0x49, 0xC7, 0x45, 0x08, 0xF4, 0x01, 0x00, 0x00, 0x4D, 0x31, 0xF6, 0xE8, 0x04, 0x01, 0x00, 0x00, 0x41, 0x0F, 0xB6, 0x04, 0x24, 0x84, 0xC0, 0x74, 0x64, 0x3C, 0x5D, 0x74, 0x5D, 0x48, 0x31, 0xDB, 0x31, 0xC9, 0x41, 0x80, 0x3C, 0x24, 0x2D, 0x75, 0x08, 0xB9, 0x01, 0x00, 0x00, 0x00, 0x49, 0xFF, 0xC4, 0x41, 0x0F, 0xB6, 0x04, 0x24, 0x3C, 0x30, 0x72, 0x14, 0x3C, 0x39, 0x77, 0x10, 0x48, 0x6B, 0xDB, 0x0A, 0x48, 0x83, 0xE8, 0x30, 0x48, 0x01, 0xC3, 0x49, 0xFF, 0xC4, 0xEB, 0xE3, 0x85, 0xC9, 0x74, 0x03, 0x48, 0xF7, 0xDB, 0x4B, 0x89, 0x5C, 0xF5, 0x10, 0x49, 0xFF, 0xC6, 0x4D, 0x89, 0x75, 0x00, 0xE8, 0xAE, 0x00, 0x00, 0x00, 0x41, 0x0F, 0xB6, 0x04, 0x24, 0x3C, 0x2C, 0x75, 0x05, 0x49, 0xFF, 0xC4, 0xEB, 0x97, 0x3C, 0x5D, 0x74, 0x02, 0xEB, 0x91, 0x49, 0xFF, 0xC4, 0x4C, 0x89, 0xE8, 0xE9, 0xAF, 0x00, 0x00, 0x00, 0x49, 0xFF, 0xC4, 0x48, 0x31, 0xFF, 0x48, 0xC7, 0xC6, 0x00, 0x10, 0x00, 0x00, 0x48, 0xC7, 0xC2, 0x03, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x49, 0x89, 0xC2, 0x41, 0x0F, 0xB6, 0x0C, 0x24, 0x84, 0xC9, 0x74, 0x13, 0x80, 0xF9, 0x22, 0x74, 0x0B, 0x41, 0x88, 0x0A, 0x49, 0xFF, 0xC2, 0x49, 0xFF, 0xC4, 0xEB, 0xE7, 0x49, 0xFF, 0xC4, 0x41, 0xC6, 0x02, 0x00, 0xEB, 0x5C, 0x48, 0x31, 0xC0, 0x31, 0xC9, 0x41, 0x80, 0x3C, 0x24, 0x2D, 0x75, 0x08, 0xB9, 0x01, 0x00, 0x00, 0x00, 0x49, 0xFF, 0xC4, 0x41, 0x0F, 0xB6, 0x14, 0x24, 0x80, 0xFA, 0x30, 0x72, 0x15, 0x80, 0xFA, 0x39, 0x77, 0x10, 0x48, 0x6B, 0xC0, 0x0A, 0x48, 0x83, 0xEA, 0x30, 0x48, 0x01, 0xD0, 0x49, 0xFF, 0xC4, 0xEB, 0xE1, 0x85, 0xC9, 0x74, 0x25, 0x48, 0xF7, 0xD8, 0xEB, 0x20, 0x41, 0x0F, 0xB6, 0x04, 0x24, 0x84, 0xC0, 0x74, 0x16, 0x3C, 0x20, 0x74, 0x0D, 0x3C, 0x09, 0x74, 0x09, 0x3C, 0x0A, 0x74, 0x05, 0x3C, 0x0D, 0x74, 0x01, 0xC3, 0x49, 0xFF, 0xC4, 0xEB, 0xE1, 0xC3, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3, 0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x49, 0x89, 0xFC, 0x48, 0x31, 0xFF, 0x48, 0xC7, 0xC6, 0x00, 0x10, 0x00, 0x00, 0x48, 0xC7, 0xC2, 0x03, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x49, 0x89, 0xC5, 0x49, 0x89, 0xC6, 0x4D, 0x85, 0xE4, 0x75, 0x16, 0x41, 0xC6, 0x06, 0x7B, 0x41, 0xC6, 0x46, 0x01, 0x7D, 0x41, 0xC6, 0x46, 0x02, 0x00, 0x4C, 0x89, 0xE8, 0xE9, 0xAE, 0x01, 0x00, 0x00, 0x49, 0x81, 0xFC, 0x00, 0x00, 0x01, 0x00, 0x0F, 0x82, 0x29, 0x01, 0x00, 0x00, 0x49, 0x8B, 0x44, 0x24, 0x08, 0x48, 0x83, 0xF8, 0x01, 0x0F, 0x82, 0x2B, 0x01, 0x00, 0x00, 0x48, 0x3D, 0x10, 0x27, 0x00, 0x00, 0x0F, 0x87, 0x1F, 0x01, 0x00, 0x00, 0x49, 0x8B, 0x5C, 0x24, 0x10, 0x4C, 0x39, 0xE3, 0x73, 0x05, 0xE9, 0xBB, 0x00, 0x00, 0x00, 0x41, 0xC6, 0x06, 0x7B, 0x49, 0xFF, 0xC6, 0x4D, 0x8B, 0x3C, 0x24, 0x48, 0x31, 0xDB, 0x4C, 0x39, 0xFB, 0x0F, 0x8D, 0x91, 0x00, 0x00, 0x00, 0x48, 0x85, 0xDB, 0x74, 0x0D, 0x41, 0xC6, 0x06, 0x2C, 0x41, 0xC6, 0x46, 0x01, 0x20, 0x49, 0x83, 0xC6, 0x02, 0x49, 0x8B, 0x44, 0x24, 0x10, 0x48, 0x89, 0xDA, 0x48, 0xC1, 0xE2, 0x04, 0x48, 0x01, 0xD0, 0x48, 0x8B, 0x30, 0x4C, 0x8B, 0x40, 0x08, 0x41, 0xC6, 0x06, 0x22, 0x49, 0xFF, 0xC6, 0x0F, 0xB6, 0x06, 0x84, 0xC0, 0x74, 0x0B, 0x41, 0x88, 0x06, 0x48, 0xFF, 0xC6, 0x49, 0xFF, 0xC6, 0xEB, 0xEE, 0x41, 0xC6, 0x06, 0x22, 0x41, 0xC6, 0x46, 0x01, 0x3A, 0x41, 0xC6, 0x46, 0x02, 0x20, 0x49, 0x83, 0xC6, 0x03, 0x49, 0x81, 0xF8, 0x00, 0x00, 0x01, 0x00, 0x72, 0x25, 0x41, 0xC6, 0x06, 0x22, 0x49, 0xFF, 0xC6, 0x4C, 0x89, 0xC6, 0x0F, 0xB6, 0x06, 0x84, 0xC0, 0x74, 0x0B, 0x41, 0x88, 0x06, 0x48, 0xFF, 0xC6, 0x49, 0xFF, 0xC6, 0xEB, 0xEE, 0x41, 0xC6, 0x06, 0x22, 0x49, 0xFF, 0xC6, 0xEB, 0x08, 0x4C, 0x89, 0xC0, 0xE8, 0x9C, 0x00, 0x00, 0x00, 0x48, 0xFF, 0xC3, 0xE9, 0x66, 0xFF, 0xFF, 0xFF, 0x41, 0xC6, 0x06, 0x7D, 0x49, 0xFF, 0xC6, 0x41, 0xC6, 0x06, 0x00, 0x4C, 0x89, 0xE8, 0xE9, 0xBC, 0x00, 0x00, 0x00, 0x41, 0xC6, 0x06, 0x5B, 0x49, 0xFF, 0xC6, 0x4D, 0x8B, 0x3C, 0x24, 0x48, 0x31, 0xDB, 0x4C, 0x39, 0xFB, 0x7D, 0x21, 0x48, 0x85, 0xDB, 0x74, 0x0D, 0x41, 0xC6, 0x06, 0x2C, 0x41, 0xC6, 0x46, 0x01, 0x20, 0x49, 0x83, 0xC6, 0x02, 0x49, 0x8B, 0x44, 0xDC, 0x10, 0xE8, 0x52, 0x00, 0x00, 0x00, 0x48, 0xFF, 0xC3, 0xEB, 0xDA, 0x41, 0xC6, 0x06, 0x5D, 0x49, 0xFF, 0xC6, 0x41, 0xC6, 0x06, 0x00, 0x4C, 0x89, 0xE8, 0xEB, 0x78, 0x4C, 0x89, 0xE0, 0xE8, 0x35, 0x00, 0x00, 0x00, 0x41, 0xC6, 0x06, 0x00, 0x4C, 0x89, 0xE8, 0xEB, 0x67, 0x41, 0xC6, 0x06, 0x22, 0x49, 0xFF, 0xC6, 0x4C, 0x89, 0xE6, 0x0F, 0xB6, 0x06, 0x84, 0xC0, 0x74, 0x0B, 0x41, 0x88, 0x06, 0x48, 0xFF, 0xC6, 0x49, 0xFF, 0xC6, 0xEB, 0xEE, 0x41, 0xC6, 0x06, 0x22, 0x49, 0xFF, 0xC6, 0x41, 0xC6, 0x06, 0x00, 0x4C, 0x89, 0xE8, 0xEB, 0x3B, 0x48, 0x85, 0xC0, 0x79, 0x0A, 0x41, 0xC6, 0x06, 0x2D, 0x49, 0xFF, 0xC6, 0x48, 0xF7, 0xD8, 0x51, 0x52, 0x53, 0x31, 0xC9, 0x48, 0xC7, 0xC3, 0x0A, 0x00, 0x00, 0x00, 0x48, 0x31, 0xD2, 0x48, 0xF7, 0xF3, 0x52, 0xFF, 0xC1, 0x48, 0x85, 0xC0, 0x75, 0xF2, 0x5A, 0x80, 0xC2, 0x30, 0x41, 0x88, 0x16, 0x49, 0xFF, 0xC6, 0xFF, 0xC9, 0x75, 0xF2, 0x5B, 0x5A, 0x59, 0xC3, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3]
+    x86_emit_bytes(e, json_bytes)
+
+    // 22. __nth_rt_len (rdi: arr_or_str) -> rax: int
+    x86_add_label(e, "__nth_rt_len")
+    rt_len_bytes = [0x48, 0x85, 0xFF, 0x74, 0x38, 0x48, 0x81, 0xFF, 0x00, 0x10, 0x00, 0x00, 0x72, 0x2F, 0x48, 0x89, 0xF8, 0x25, 0xFF, 0x0F, 0x00, 0x00, 0x83, 0xF8, 0x08, 0x72, 0x14, 0x48, 0xB9, 0x59, 0x41, 0x52, 0x52, 0x41, 0x48, 0x54, 0x4E, 0x48, 0x39, 0x4F, 0xF8, 0x75, 0x04, 0x48, 0x8B, 0x07, 0xC3, 0x31, 0xC0, 0x80, 0x3C, 0x07, 0x00, 0x74, 0x05, 0x48, 0xFF, 0xC0, 0xEB, 0xF5, 0xC3, 0x31, 0xC0, 0xC3]
+    x86_emit_bytes(e, rt_len_bytes)
+
+    // 23. __nth_rt_index (rdi: arr_or_str, rsi: idx) -> rax: val
+    x86_add_label(e, "__nth_rt_index")
+    rt_idx_bytes = [0x48, 0x85, 0xFF, 0x74, 0x32, 0x48, 0x81, 0xFF, 0x00, 0x10, 0x00, 0x00, 0x72, 0x29, 0x48, 0x89, 0xF8, 0x25, 0xFF, 0x0F, 0x00, 0x00, 0x83, 0xF8, 0x08, 0x72, 0x16, 0x48, 0xB9, 0x59, 0x41, 0x52, 0x52, 0x41, 0x48, 0x54, 0x4E, 0x48, 0x39, 0x4F, 0xF8, 0x75, 0x06, 0x48, 0x8B, 0x44, 0xF7, 0x10, 0xC3, 0x48, 0x0F, 0xB6, 0x04, 0x37, 0xC3, 0x31, 0xC0, 0xC3]
+    x86_emit_bytes(e, rt_idx_bytes)
+
+    // 24. __nth_rt_str_eq (rdi: s1, rsi: s2) -> rax: 1 or 0
+    x86_add_label(e, "__nth_rt_str_eq")
+    rt_streq_bytes = [0x48, 0x39, 0xF7, 0x74, 0x20, 0x48, 0x85, 0xFF, 0x74, 0x21, 0x48, 0x85, 0xF6, 0x74, 0x1C, 0x48, 0x31, 0xC9, 0x8A, 0x04, 0x0F, 0x8A, 0x14, 0x0E, 0x38, 0xD0, 0x75, 0x0F, 0x84, 0xC0, 0x74, 0x05, 0x48, 0xFF, 0xC1, 0xEB, 0xED, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3, 0x31, 0xC0, 0xC3]
+    x86_emit_bytes(e, rt_streq_bytes)
+
+    // 25. __nth_rt_str_slice is emitted above in the unified bump arena bundle
+
+    // 26. raw.set (rdi: dst, rsi: byte_val, rdx: size) -> rax: 0
+    x86_add_label2(e, "raw.set", "raw_set")
+    raw_set_bytes = [0x48, 0x89, 0xF8, 0x48, 0x89, 0xD1, 0x89, 0xC2, 0x40, 0x88, 0xF0, 0xF3, 0xAA, 0xB8, 0x00, 0x00, 0x00, 0x00, 0xC3]
+    x86_emit_bytes(e, raw_set_bytes)
+
+    // 27. __nth_rt_vec_range (rdi: arr, rsi: start_i, rdx: n) -> rax: vec_end
+    x86_add_label(e, "__nth_rt_vec_range")
+    rt_vec_range_bytes = [0x48, 0x89, 0xF0, 0x48, 0x81, 0xFF, 0x00, 0x10, 0x00, 0x00, 0x72, 0x2D, 0x48, 0x85, 0xF6, 0x78, 0x28, 0x48, 0xB9, 0x59, 0x41, 0x52, 0x52, 0x41, 0x48, 0x54, 0x4E, 0x48, 0x39, 0x4F, 0xF8, 0x75, 0x18, 0x48, 0x3B, 0x17, 0x7F, 0x13, 0x48, 0x89, 0xD1, 0x48, 0x29, 0xF1, 0x48, 0x83, 0xF9, 0x04, 0x7C, 0x07, 0x48, 0x83, 0xE1, 0xFC, 0x48, 0x01, 0xC8, 0xC3]
+    x86_emit_bytes(e, rt_vec_range_bytes)
+
+    // 28. __nth_rt_vec_sum_i64 (rdi: arr, rsi: start_i, rdx: vec_end) -> rax: partial_sum (AVX2)
+    x86_add_label(e, "__nth_rt_vec_sum_i64")
+    rt_vec_sum_bytes = [0x31, 0xC0, 0x48, 0x39, 0xD6, 0x7D, 0x31, 0xC5, 0xFD, 0xEF, 0xC0, 0x48, 0x89, 0xF1, 0xC5, 0xFD, 0xD4, 0x44, 0xCF, 0x10, 0x48, 0x83, 0xC1, 0x04, 0x48, 0x39, 0xD1, 0x7C, 0xF1, 0xC4, 0xE3, 0x7D, 0x39, 0xC1, 0x01, 0xC5, 0xF9, 0xD4, 0xC1, 0xC5, 0xF9, 0x70, 0xC8, 0xEE, 0xC5, 0xF9, 0xD4, 0xC1, 0xC4, 0xE1, 0xF9, 0x7E, 0xC0, 0xC5, 0xF8, 0x77, 0xC3]
+    x86_emit_bytes(e, rt_vec_sum_bytes)
+
+    // 29. __nth_rt_vec_map_i64 (rdi: c, rsi: a, rdx: b, rcx: i, r8: n, r9: op) -> rax: new_i (AVX2)
+    x86_add_label(e, "__nth_rt_vec_map_i64")
+    rt_vec_map_bytes = [0x48, 0x89, 0xC8, 0x48, 0x81, 0xFF, 0x00, 0x10, 0x00, 0x00, 0x0F, 0x82, 0x2A, 0x01, 0x00, 0x00, 0x48, 0x81, 0xFE, 0x00, 0x10, 0x00, 0x00, 0x0F, 0x82, 0x1D, 0x01, 0x00, 0x00, 0x48, 0x81, 0xFA, 0x00, 0x10, 0x00, 0x00, 0x0F, 0x82, 0x10, 0x01, 0x00, 0x00, 0x48, 0x85, 0xC9, 0x0F, 0x88, 0x07, 0x01, 0x00, 0x00, 0x49, 0xBA, 0x59, 0x41, 0x52, 0x52, 0x41, 0x48, 0x54, 0x4E, 0x4C, 0x39, 0x57, 0xF8, 0x0F, 0x85, 0xF3, 0x00, 0x00, 0x00, 0x4C, 0x39, 0x56, 0xF8, 0x0F, 0x85, 0xE9, 0x00, 0x00, 0x00, 0x4C, 0x39, 0x52, 0xF8, 0x0F, 0x85, 0xDF, 0x00, 0x00, 0x00, 0x4C, 0x3B, 0x07, 0x0F, 0x8F, 0xD6, 0x00, 0x00, 0x00, 0x4C, 0x3B, 0x06, 0x0F, 0x8F, 0xCD, 0x00, 0x00, 0x00, 0x4C, 0x3B, 0x02, 0x0F, 0x8F, 0xC4, 0x00, 0x00, 0x00, 0x4D, 0x89, 0xC2, 0x49, 0x29, 0xCA, 0x49, 0x83, 0xFA, 0x04, 0x0F, 0x8C, 0xB4, 0x00, 0x00, 0x00, 0x49, 0x83, 0xE2, 0xFC, 0x49, 0x01, 0xCA, 0x49, 0x83, 0xF9, 0x01, 0x74, 0x2F, 0x49, 0x83, 0xF9, 0x02, 0x74, 0x46, 0x49, 0x83, 0xF9, 0x03, 0x74, 0x5D, 0x49, 0x83, 0xF9, 0x04, 0x74, 0x74, 0xC5, 0xFE, 0x6F, 0x44, 0xCE, 0x10, 0xC5, 0xFD, 0xD4, 0x44, 0xCA, 0x10, 0xC5, 0xFE, 0x7F, 0x44, 0xCF, 0x10, 0x48, 0x83, 0xC1, 0x04, 0x4C, 0x39, 0xD1, 0x7C, 0xE5, 0xEB, 0x72, 0xC5, 0xFE, 0x6F, 0x44, 0xCE, 0x10, 0xC5, 0xFD, 0xFB, 0x44, 0xCA, 0x10, 0xC5, 0xFE, 0x7F, 0x44, 0xCF, 0x10, 0x48, 0x83, 0xC1, 0x04, 0x4C, 0x39, 0xD1, 0x7C, 0xE5, 0xEB, 0x55, 0xC5, 0xFE, 0x6F, 0x44, 0xCE, 0x10, 0xC5, 0xFD, 0xDB, 0x44, 0xCA, 0x10, 0xC5, 0xFE, 0x7F, 0x44, 0xCF, 0x10, 0x48, 0x83, 0xC1, 0x04, 0x4C, 0x39, 0xD1, 0x7C, 0xE5, 0xEB, 0x38, 0xC5, 0xFE, 0x6F, 0x44, 0xCE, 0x10, 0xC5, 0xFD, 0xEB, 0x44, 0xCA, 0x10, 0xC5, 0xFE, 0x7F, 0x44, 0xCF, 0x10, 0x48, 0x83, 0xC1, 0x04, 0x4C, 0x39, 0xD1, 0x7C, 0xE5, 0xEB, 0x1B, 0xC5, 0xFE, 0x6F, 0x44, 0xCE, 0x10, 0xC5, 0xFD, 0xEF, 0x44, 0xCA, 0x10, 0xC5, 0xFE, 0x7F, 0x44, 0xCF, 0x10, 0x48, 0x83, 0xC1, 0x04, 0x4C, 0x39, 0xD1, 0x7C, 0xE5, 0xC5, 0xF8, 0x77, 0x4C, 0x89, 0xD0, 0xC3]
+    x86_emit_bytes(e, rt_vec_map_bytes)
+
+    // 30. SIMD Hardware Builtins: simd.available, simd.i64x4_add, simd.f32x4_*
+    x86_add_label(e, "simd.available")
+    simd_avail_bytes = [0x53, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x0F, 0xA2, 0x89, 0xCA, 0x81, 0xE2, 0x00, 0x00, 0x00, 0x18, 0x81, 0xFA, 0x00, 0x00, 0x00, 0x18, 0x75, 0x23, 0x31, 0xC9, 0x0F, 0x01, 0xD0, 0x83, 0xE0, 0x06, 0x83, 0xF8, 0x06, 0x75, 0x16, 0xB8, 0x07, 0x00, 0x00, 0x00, 0x31, 0xC9, 0x0F, 0xA2, 0xC1, 0xEB, 0x05, 0x83, 0xE0, 0x00, 0x89, 0xD8, 0x83, 0xE0, 0x01, 0x5B, 0xC3, 0x31, 0xC0, 0x5B, 0xC3]
+    x86_emit_bytes(e, simd_avail_bytes)
+
+    x86_add_label(e, "simd.i64x4_add")
+    simd_i64_bytes = [0xC5, 0xFE, 0x6F, 0x06, 0xC5, 0xFD, 0xD4, 0x02, 0xC5, 0xFE, 0x7F, 0x07, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8, 0xC3]
+    x86_emit_bytes(e, simd_i64_bytes)
+
+    x86_add_label(e, "simd.f32x4_add")
+    simd_fadd_bytes = [0x0F, 0x10, 0x06, 0x0F, 0x58, 0x02, 0x0F, 0x11, 0x07, 0x48, 0x89, 0xF8, 0xC3]
+    x86_emit_bytes(e, simd_fadd_bytes)
+
+    x86_add_label(e, "simd.f32x4_sub")
+    simd_fsub_bytes = [0x0F, 0x10, 0x06, 0x0F, 0x5C, 0x02, 0x0F, 0x11, 0x07, 0x48, 0x89, 0xF8, 0xC3]
+    x86_emit_bytes(e, simd_fsub_bytes)
+
+    x86_add_label(e, "simd.f32x4_mul")
+    simd_fmul_bytes = [0x0F, 0x10, 0x06, 0x0F, 0x59, 0x02, 0x0F, 0x11, 0x07, 0x48, 0x89, 0xF8, 0xC3]
+    x86_emit_bytes(e, simd_fmul_bytes)
+
+    x86_add_label(e, "simd.f32x4_div")
+    simd_fdiv_bytes = [0x0F, 0x10, 0x06, 0x0F, 0x5E, 0x02, 0x0F, 0x11, 0x07, 0x48, 0x89, 0xF8, 0xC3]
+    x86_emit_bytes(e, simd_fdiv_bytes)
+
+    // 31. __nth_rt_overflow_trap / __nth_rt_throw (unwinds active try/catch frame if present, else traps)
+    x86_add_label2(e, "__nth_rt_overflow_trap", "__nth_rt_throw")
+    try_unwind_bytes = [0x48, 0xC7, 0xC0, 0x00, 0x01, 0x60, 0x00, 0x48, 0x8B, 0x08, 0x48, 0x85, 0xC9, 0x74, 0x30, 0x48, 0xFF, 0xC9, 0x48, 0x89, 0x08, 0x48, 0xC1, 0xE1, 0x06, 0x48, 0x8D, 0x54, 0x08, 0x08, 0x48, 0x8B, 0x5A, 0x18, 0x4C, 0x8B, 0x62, 0x20, 0x4C, 0x8B, 0x6A, 0x28, 0x4C, 0x8B, 0x72, 0x30, 0x4C, 0x8B, 0x7A, 0x38, 0x48, 0x8B, 0x6A, 0x10, 0x48, 0x8B, 0x62, 0x08, 0x48, 0x8B, 0x02, 0xFF, 0xE0]
+    x86_emit_bytes(e, try_unwind_bytes)
+    x86_emit_load_str_rax(e, "[NTH Safety Trap] Signed 64-bit integer overflow or arithmetic fault!\n")
+    x86_emit_bytes(e, [0x48, 0x89, 0xC7])
+
+    // 32. __nth_rt_panic_msg (rdi: null-terminated msg -> writes to stderr & sys_exit(1))
+    x86_add_label(e, "__nth_rt_panic_msg")
+    panic_bytes = [0x48, 0x85, 0xFF, 0x74, 0x1F, 0x48, 0x89, 0xFE, 0x48, 0x89, 0xFA, 0x80, 0x3A, 0x00, 0x74, 0x05, 0x48, 0xFF, 0xC2, 0xEB, 0xF6, 0x48, 0x29, 0xF2, 0xBF, 0x02, 0x00, 0x00, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x05, 0xBF, 0x01, 0x00, 0x00, 0x00, 0xB8, 0x3C, 0x00, 0x00, 0x00, 0x0F, 0x05]
+    x86_emit_bytes(e, panic_bytes)
+
+    // 33. __nth_rt_str_repeat (rdi: str, rsi: count) -> rax: repeated str
+    x86_add_label(e, "__nth_rt_str_repeat")
+    str_rep_bytes = [0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x49, 0x89, 0xFC, 0x49, 0x89, 0xF5, 0x4D, 0x31, 0xF6, 0x4D, 0x85, 0xE4, 0x74, 0x0C, 0x43, 0x80, 0x3C, 0x34, 0x00, 0x74, 0x05, 0x49, 0xFF, 0xC6, 0xEB, 0xF4, 0x49, 0x83, 0xFD, 0x00, 0x7F, 0x03, 0x4D, 0x31, 0xED, 0x4D, 0x89, 0xF7, 0x4D, 0x0F, 0xAF, 0xFD, 0x49, 0x8D, 0x77, 0x10, 0x48, 0x31, 0xFF, 0x48, 0xC7, 0xC2, 0x03, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC2, 0x22, 0x00, 0x00, 0x00, 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x4D, 0x31, 0xC9, 0x48, 0xC7, 0xC0, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x89, 0xC3, 0x48, 0x89, 0xDF, 0x4C, 0x89, 0xEA, 0x48, 0x85, 0xD2, 0x74, 0x0D, 0x4C, 0x89, 0xE6, 0x4C, 0x89, 0xF1, 0xF3, 0xA4, 0x48, 0xFF, 0xCA, 0xEB, 0xEE, 0xC6, 0x07, 0x00, 0x48, 0x89, 0xD8, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x48, 0x89, 0xEC, 0x5D, 0xC3]
+    x86_emit_bytes(e, str_rep_bytes)
+
+    // 34. __nth_rt_try_push (rdi: catch_rip)
+    x86_add_label(e, "__nth_rt_try_push")
+    try_push_bytes = [0x48, 0xC7, 0xC0, 0x00, 0x01, 0x60, 0x00, 0x48, 0x8B, 0x08, 0x48, 0x83, 0xF9, 0x10, 0x73, 0x36, 0x48, 0x89, 0xCA, 0x48, 0xC1, 0xE2, 0x06, 0x48, 0x8D, 0x54, 0x10, 0x08, 0x48, 0x89, 0x3A, 0x4C, 0x8D, 0x5C, 0x24, 0x08, 0x4C, 0x89, 0x5A, 0x08, 0x48, 0x89, 0x6A, 0x10, 0x48, 0x89, 0x5A, 0x18, 0x4C, 0x89, 0x62, 0x20, 0x4C, 0x89, 0x6A, 0x28, 0x4C, 0x89, 0x72, 0x30, 0x4C, 0x89, 0x7A, 0x38, 0x48, 0xFF, 0xC1, 0x48, 0x89, 0x08, 0xC3]
+    x86_emit_bytes(e, try_push_bytes)
+
+    // 35. __nth_rt_try_pop ()
+    x86_add_label(e, "__nth_rt_try_pop")
+    try_pop_bytes = [0x48, 0xC7, 0xC0, 0x00, 0x01, 0x60, 0x00, 0x48, 0x8B, 0x08, 0x48, 0x85, 0xC9, 0x74, 0x06, 0x48, 0xFF, 0xC9, 0x48, 0x89, 0x08, 0xC3]
+    x86_emit_bytes(e, try_pop_bytes)
+
+    // 36. __nth_rt_print_float (rdi: f64_bits)
+    x86_add_label(e, "__nth_rt_print_float")
+    pf_bytes = [0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x58, 0x49, 0x89, 0xFC, 0x49, 0x0F, 0xBA, 0xE4, 0x3F, 0x73, 0x23, 0xC6, 0x04, 0x24, 0x2D, 0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00, 0x48, 0xC7, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x48, 0x89, 0xE6, 0x48, 0xC7, 0xC2, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x49, 0x0F, 0xBA, 0xF4, 0x3F, 0x66, 0x49, 0x0F, 0x6E, 0xC4, 0x48, 0xC7, 0xC0, 0x10, 0x27, 0x00, 0x00, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0xF2, 0x0F, 0x59, 0xC1, 0x48, 0xB8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE0, 0x3F, 0x66, 0x48, 0x0F, 0x6E, 0xD0, 0xF2, 0x0F, 0x58, 0xC2, 0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0x48, 0xC7, 0xC1, 0x10, 0x27, 0x00, 0x00, 0x48, 0x31, 0xD2, 0x48, 0xF7, 0xF1, 0x49, 0x89, 0xC5, 0x49, 0x89, 0xD6, 0x4C, 0x8D, 0x7C, 0x24, 0x40, 0x4C, 0x89, 0xE8, 0x48, 0xC7, 0xC1, 0x0A, 0x00, 0x00, 0x00, 0x48, 0x31, 0xD2, 0x48, 0xF7, 0xF1, 0x80, 0xC2, 0x30, 0x49, 0xFF, 0xCF, 0x41, 0x88, 0x17, 0x48, 0x85, 0xC0, 0x75, 0xEC, 0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00, 0x48, 0xC7, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x4C, 0x89, 0xFE, 0x48, 0x8D, 0x54, 0x24, 0x40, 0x4C, 0x29, 0xFA, 0x0F, 0x05, 0xC6, 0x04, 0x24, 0x2E, 0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00, 0x48, 0xC7, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x48, 0x89, 0xE6, 0x48, 0xC7, 0xC2, 0x01, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x4C, 0x89, 0xF0, 0x48, 0xC7, 0xC1, 0x0A, 0x00, 0x00, 0x00, 0x48, 0xC7, 0xC3, 0x04, 0x00, 0x00, 0x00, 0x48, 0x31, 0xD2, 0x48, 0xF7, 0xF1, 0x80, 0xC2, 0x30, 0x88, 0x14, 0x1C, 0x48, 0xFF, 0xCB, 0x75, 0xEF, 0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00, 0x48, 0xC7, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x74, 0x24, 0x01, 0x48, 0xC7, 0xC2, 0x04, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x48, 0x83, 0xC4, 0x58, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x48, 0x89, 0xEC, 0x5D, 0xC3]
+    x86_emit_bytes(e, pf_bytes)
+
+fn x86_global_addr(e: X86Emitter, name: int): int:
+    idx = hash_map_get(e.global_map, name, -1)
+    if idx >= 0:
+        return 0x601000 + (idx * 8)
+    idx = len(e.global_names)
+    e.global_names.append(name)
+    hash_map_put(e.global_map, name, idx)
+    return 0x601000 + (idx * 8)
+
+fn x86_is_global(e: X86Emitter, name: int): int:
+    if hash_map_has(e.global_map, name) == 1:
+        return 1
+    return 0
+
+fn x86_is_param(e: X86Emitter, name: int): int:
+    i = 0
+    n = len(e.current_params)
+    while i < n:
+        if hash_map_str_eq(e.current_params[i], name) == 1:
+            return 1
+        i = i + 1
+    return 0
+
+fn x86_vid(e: X86Emitter, name: str): int:
+    global g_ra
+    vid = hash_map_get(e.var_map, name, -1)
+    if vid < 0:
+        vid = len(e.var_names)
+        e.var_names.append(name)
+        hash_map_put(e.var_map, name, vid)
+        e.var_epoch.append(0)
+        e.var_slot_arr.append(0)
+        e.var_glob_epoch.append(0)
+        e.var_assign_epoch.append(0)
+        g_ra.var_phys.append(-1)
+        g_ra.var_reg_epoch.append(0)
+        g_ra.var_addr_taken.append(0)
+    return vid
+
+fn x86_var_slot(e: X86Emitter, name: str): int:
+    vid = x86_vid(e, name)
+    ep = x86_active_epoch(e)
+    if e.var_epoch[vid] != ep:
+        e.var_epoch[vid] = ep
+        e.var_slot_arr[vid] = x86_alloc_slot(e)
+    return e.var_slot_arr[vid]
+
+fn x86_should_use_global(e: X86Emitter, name: str): int:
+    if e.in_func == 0:
+        return x86_is_global(e, name)
+    if x86_is_param(e, name) == 1:
+        return 0
+    vid = x86_vid(e, name)
+    if e.var_glob_epoch[vid] == e.fn_epoch:
+        return 1
+    if e.var_assign_epoch[vid] == e.fn_epoch:
+        return 0
+    return x86_is_global(e, name)
+
+fn x86_inst_pnames(inst: NthIRInst): array:
+    return inst.param_names
+
+fn x86_peephole_optimize_safe(code: array, code_limit: int, lbl_offsets: array): array:
+    // Length-preserving target-guarded peephole pass over emitted user code
+    n = len(code)
+    lim = code_limit
+    if lim <= 0 or lim > n:
+        lim = n
+    lbl_cnt = len(lbl_offsets)
+
     opt_code = []
     i = 0
-    n = len(code)
-    jabtak i < n:
-        // Pattern 1: movabs $0, %rax (48 B8 00 00 00 00 00 00 00 00) -> xor %eax, %eax (31 C0)
-        agar i + 9 < n and code[i] == 0x48 and code[i + 1] == 0xB8:
-            is_zero = 1
-            z = 0
-            jabtak z < 8:
-                agar code[i + 2 + z] != 0:
-                    is_zero = 0
-                z = z + 1
-            agar is_zero == 1:
-                opt_code.append(0x31)
-                opt_code.append(0xC0)
-                i = i + 10
-                chhodo
-
-        // Pattern 4: mov %rax, %rax (48 89 C0) -> NOP (90)
-        agar i + 2 < n and code[i] == 0x48 and code[i + 1] == 0x89 and code[i + 2] == 0xC0:
-            opt_code.append(0x90)
-            i = i + 3
-            chhodo
+    while i < n:
+        // mov %rax, %rax (48 89 C0) -> 3x NOP (only inside user code & not split across label target)
+        if i + 2 < lim and code[i] == 0x48 and code[i + 1] == 0x89 and code[i + 2] == 0xC0:
+            splits_lbl = 0
+            li = 0
+            while li < lbl_cnt:
+                lo_v = lbl_offsets[li]
+                if lo_v == i + 1 or lo_v == i + 2:
+                    splits_lbl = 1
+                    break
+                li = li + 1
+            if splits_lbl == 0:
+                opt_code.append(0x90)
+                opt_code.append(0x90)
+                opt_code.append(0x90)
+                i = i + 3
+                continue
 
         opt_code.append(code[i])
         i = i + 1
 
-    give opt_code
+    return opt_code
 
-fn initialize(e: X86Emitter, config: map) -> bool:
-    give true
+fn x86_peephole_optimize(code: array): array:
+    return x86_peephole_optimize_safe(code, len(code), [])
 
-fn emit_object(e: X86Emitter, prog: NthIRProgram) -> array:
+fn x86_initialize(e: X86Emitter, config: dict): int:
     e.code = []
-    x86_emit_prologue(e)
+    e.fixup_positions = []
+    e.fixup_labels = []
+    e.lbl_names = []
+    e.lbl_offsets = []
+    e.local_vars = []
+    e.stack_offset = 0
+    e.str_table = []
+    e.lbl_map = hash_map_new(1024)
+    e.func_names = []
+    e.func_offsets = []
+    e.func_map = hash_map_new(1024)
+    e.fixup_func_positions = []
+    e.fixup_func_names = []
+    return 1
+
+fn x86_emit_call_label(e: X86Emitter, label: str, dest_vreg: int):
+    x86_emit_byte(e, 0xE8)
+    e.fixup_positions.append(len(e.code))
+    e.fixup_labels.append(label)
+    x86_emit_i32(e, 0)
+    x86_inv_rax(e)
+    if dest_vreg >= 0:
+        x86_store_rax_vreg(e, dest_vreg)
+
+fn x86_emit_load_arg(e: X86Emitter, vreg: int, arg_idx: int):
+    x86_load_vreg_rax(e, vreg)
+    if arg_idx == 0:
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x89)
+        x86_emit_byte(e, 0xC7)
+    elif arg_idx == 1:
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x89)
+        x86_emit_byte(e, 0xC6)
+    elif arg_idx == 2:
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x89)
+        x86_emit_byte(e, 0xC2)
+    elif arg_idx == 3:
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x89)
+        x86_emit_byte(e, 0xC1)
+    elif arg_idx == 4:
+        x86_emit_byte(e, 0x49)
+        x86_emit_byte(e, 0x89)
+        x86_emit_byte(e, 0xC0)
+    elif arg_idx == 5:
+        x86_emit_byte(e, 0x49)
+        x86_emit_byte(e, 0x89)
+        x86_emit_byte(e, 0xC1)
+
+fn x86_emit_inst(e: X86Emitter, inst: NthIRInst):
+    global g_ra, g_checked_overflow, g_cur_fn_abi_mode, g_cur_fn_c_ret, g_x86_exported_names, g_x86_exported_offs
+    global IR_NOP, IR_LABEL, IR_CONST_INT, IR_MOV, IR_LOAD_VAR, IR_STORE_VAR, IR_ADDR_OF, IR_ADD, IR_SUB, IR_MUL, IR_DIV, IR_MOD, IR_NEG, IR_AND, IR_OR, IR_XOR, IR_SHL, IR_SHR, IR_URSHIFT, IR_CMP_EQ, IR_CMP_NE, IR_CMP_LT, IR_CMP_LE, IR_CMP_GT, IR_CMP_GE, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT, IR_RET, IR_PGO_PROBE, IR_FUNC_BEGIN, IR_FUNC_END, IR_CALL, IR_CONST_STR, IR_PRINT_STR, IR_PRINT_INT, IR_PRINT_NL, IR_ARRAY_NEW, IR_ARRAY_GET, IR_ARRAY_SET, IR_ARRAY_LEN, IR_STRUCT_NEW, IR_MEMBER_GET, IR_MEMBER_SET, IR_SYSCALL, IR_OS_ALLOC, IR_OS_FREE, IR_RAW_ALLOC, IR_RAW_FREE, IR_GC_ALLOC, IR_GC_COLLECT, IR_GUI_ALLOC, IR_GUI_PIXEL, IR_GUI_RECT, IR_GUI_SAVE_PPM, IR_JSON_PARSE, IR_JSON_STRINGIFY, IR_PANIC
+    global IR_SIMD_ADD, IR_SIMD_MUL, IR_SIMD_DOT, IR_VEC_LOAD256, IR_VEC_STORE256, IR_VEC_ADD256, IR_VEC_SUB256, IR_VEC_MUL256, IR_VEC_FMA256
+    global IR_LOAD_MEM8, IR_LOAD_MEM16, IR_LOAD_MEM32, IR_LOAD_MEM64, IR_STORE_MEM8, IR_STORE_MEM16, IR_STORE_MEM32, IR_STORE_MEM64
+    global IR_UDIV, IR_UMOD, IR_UCMP_LT, IR_UCMP_LE, IR_UCMP_GT, IR_UCMP_GE, IR_CAST_WIDTH
+    global IR_FADD, IR_FSUB, IR_FMUL, IR_FDIV, IR_FNEG, IR_FCMP_EQ, IR_FCMP_NE, IR_FCMP_LT, IR_FCMP_LE, IR_FCMP_GT, IR_FCMP_GE, IR_ITOF, IR_FTOI, IR_F32_ROUND, IR_PRINT_FLOAT, IR_FSQRT
+    global IR_WRAP_ADD, IR_WRAP_SUB, IR_WRAP_MUL, IR_TRY_ENTER, IR_TRY_EXIT, IR_THROW, IR_INLINE_ASM, IR_C_CALL
+    op = inst.op
+    if op == IR_NOP or op == IR_PGO_PROBE or (op >= 108 and op <= 113):
+        return
+
+    if op == IR_LABEL:
+        x86_inv_rax(e)
+        x86_add_label(e, inst.label)
+    elif op == IR_CONST_INT:
+        if inst.dest >= 0:
+            dp = x86_vreg_phys(e, inst.dest)
+            if dp >= 0:
+                if g_ra.rax_vreg == inst.dest:
+                    x86_inv_rax(e)
+                x86_emit_mov_phys_imm64(e, dp, inst.imm)
+            elif x86_vreg_is_remat(e, inst.dest) == 0:
+                x86_inv_rax(e)
+                if inst.imm == 0:
+                    x86_emit_xor_eax_eax(e)
+                else:
+                    x86_emit_mov_rax_imm64(e, inst.imm)
+                x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_MOV:
+        if inst.src1 >= 0 and inst.dest >= 0:
+            sp = x86_vreg_phys(e, inst.src1)
+            dp = x86_vreg_phys(e, inst.dest)
+            if sp >= 0 and dp >= 0 and g_ra.rax_vreg != inst.src1:
+                if g_ra.rax_vreg == inst.dest:
+                    x86_inv_rax(e)
+                x86_emit_mov_phys_phys(e, dp, sp)
+            else:
+                x86_load_vreg_rax(e, inst.src1)
+                x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_ADDR_OF:
+        x86_inv_rax(e)
+        if x86_should_use_global(e, inst.label) == 1:
+            addr = x86_global_addr(e, inst.label)
+            x86_emit_mov_rax_imm64(e, addr)
+        else:
+            slot = x86_var_slot(e, inst.label)
+            x86_emit_byte(e, 0x48)
+            x86_emit_byte(e, 0x8D)
+            x86_emit_byte(e, 0x85)
+            x86_emit_i32(e, 0 - slot)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_LOAD_VAR:
+        if x86_should_use_global(e, inst.label) == 1:
+            x86_inv_rax(e)
+            addr = x86_global_addr(e, inst.label)
+            // movabs $addr, %r11 (49 BB addr64)
+            x86_emit_byte(e, 0x49)
+            x86_emit_byte(e, 0xBB)
+            x86_emit_qword(e, addr)
+            // mov (%r11), %rax (49 8B 03)
+            x86_emit_byte(e, 0x49)
+            x86_emit_byte(e, 0x8B)
+            x86_emit_byte(e, 0x03)
+            x86_store_rax_vreg(e, inst.dest)
+        else:
+            vid = x86_vid(e, inst.label)
+            vp = x86_var_phys_by_vid(e, vid)
+            dp = x86_vreg_phys(e, inst.dest)
+            if inst.label != "" and x86_str_eq(g_ra.rax_var, inst.label) == 1:
+                x86_store_rax_vreg(e, inst.dest)
+            elif vp >= 0 and dp >= 0:
+                if g_ra.rax_vreg == inst.dest:
+                    x86_inv_rax(e)
+                x86_emit_mov_phys_phys(e, dp, vp)
+            else:
+                x86_inv_rax(e)
+                if vp >= 0:
+                    x86_emit_mov_rax_phys(e, vp)
+                else:
+                    slot = x86_var_slot(e, inst.label)
+                    x86_emit_load_rax_slot(e, slot)
+                if inst.label != "" and g_ra.var_addr_taken[vid] != e.fn_epoch:
+                    g_ra.rax_var = inst.label
+                    g_ra.rax_kind = 2
+                x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_STORE_VAR:
+        if x86_should_use_global(e, inst.label) == 1:
+            x86_load_vreg_rax(e, inst.src1)
+            addr = x86_global_addr(e, inst.label)
+            // movabs $addr, %r11 (49 BB addr64)
+            x86_emit_byte(e, 0x49)
+            x86_emit_byte(e, 0xBB)
+            x86_emit_qword(e, addr)
+            // mov %rax, (%r11) (49 89 03)
+            x86_emit_byte(e, 0x49)
+            x86_emit_byte(e, 0x89)
+            x86_emit_byte(e, 0x03)
+            g_ra.rax_var = ""
+        else:
+            vid = x86_vid(e, inst.label)
+            vp = x86_var_phys_by_vid(e, vid)
+            sp = x86_vreg_phys(e, inst.src1)
+            if vp >= 0 and sp >= 0 and g_ra.rax_vreg != inst.src1:
+                if inst.label != "" and x86_str_eq(g_ra.rax_var, inst.label) == 1:
+                    g_ra.rax_var = ""
+                x86_emit_mov_phys_phys(e, vp, sp)
+            else:
+                x86_load_vreg_rax(e, inst.src1)
+                if vp >= 0:
+                    x86_emit_mov_phys_rax(e, vp)
+                else:
+                    slot = x86_var_slot(e, inst.label)
+                    x86_emit_store_rax_slot(e, slot)
+                if inst.label != "" and g_ra.var_addr_taken[vid] != e.fn_epoch:
+                    g_ra.rax_var = inst.label
+                    if g_ra.rax_kind == 0:
+                        g_ra.rax_kind = 2
+    elif op == IR_ADD:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x01)
+        x86_emit_byte(e, 0xC8)
+        x86_emit_trap_if_overflow(e)
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_SUB:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x29)
+        x86_emit_byte(e, 0xC8)
+        x86_emit_trap_if_overflow(e)
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_MUL:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x0F)
+        x86_emit_byte(e, 0xAF)
+        x86_emit_byte(e, 0xC1)
+        x86_emit_trap_if_overflow(e)
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_DIV:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        if g_checked_overflow == 1:
+            x86_emit_bytes(e, [0x48, 0x85, 0xC9, 0x75, 0x05])
+            x86_emit_byte(e, 0xE8)
+            e.fixup_positions.append(len(e.code))
+            e.fixup_labels.append("__nth_rt_overflow_trap")
+            x86_emit_i32(e, 0)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x99)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0xF7)
+        x86_emit_byte(e, 0xF9)
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_MOD:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        if g_checked_overflow == 1:
+            x86_emit_bytes(e, [0x48, 0x85, 0xC9, 0x75, 0x05])
+            x86_emit_byte(e, 0xE8)
+            e.fixup_positions.append(len(e.code))
+            e.fixup_labels.append("__nth_rt_overflow_trap")
+            x86_emit_i32(e, 0)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x99)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0xF7)
+        x86_emit_byte(e, 0xF9)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x89)
+        x86_emit_byte(e, 0xD0)
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_NEG:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0xF7)
+        x86_emit_byte(e, 0xD8)
+        x86_emit_trap_if_overflow(e)
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_AND:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x21)
+        x86_emit_byte(e, 0xC8)
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_OR:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x09)
+        x86_emit_byte(e, 0xC8)
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_XOR:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x31)
+        x86_emit_byte(e, 0xC8)
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_SHL:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0xD3)
+        x86_emit_byte(e, 0xE0)
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_SHR:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0xD3)
+        x86_emit_byte(e, 0xF8) // sar %cl, %rax
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_URSHIFT:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0xD3)
+        x86_emit_byte(e, 0xE8) // shr %cl, %rax
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op >= IR_CMP_EQ and op <= IR_CMP_GE:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x39)
+        x86_emit_byte(e, 0xC8)
+        x86_emit_byte(e, 0x0F)
+        if op == IR_CMP_EQ:
+            x86_emit_byte(e, 0x94)
+        elif op == IR_CMP_NE:
+            x86_emit_byte(e, 0x95)
+        elif op == IR_CMP_LT:
+            x86_emit_byte(e, 0x9C)
+        elif op == IR_CMP_LE:
+            x86_emit_byte(e, 0x9E)
+        elif op == IR_CMP_GT:
+            x86_emit_byte(e, 0x9F)
+        else:
+            x86_emit_byte(e, 0x9D)
+        x86_emit_byte(e, 0xC0)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x0F)
+        x86_emit_byte(e, 0xB6)
+        x86_emit_byte(e, 0xC0)
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_JUMP:
+        x86_inv_rax(e)
+        x86_emit_byte(e, 0xE9)
+        e.fixup_positions.append(len(e.code))
+        e.fixup_labels.append(inst.label)
+        x86_emit_i32(e, 0)
+    elif op == IR_JUMP_IF:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x85)
+        x86_emit_byte(e, 0xC0)
+        x86_emit_byte(e, 0x0F)
+        x86_emit_byte(e, 0x85)
+        e.fixup_positions.append(len(e.code))
+        e.fixup_labels.append(inst.label)
+        x86_emit_i32(e, 0)
+        x86_inv_rax(e)
+    elif op == IR_JUMP_IF_NOT:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x85)
+        x86_emit_byte(e, 0xC0)
+        x86_emit_byte(e, 0x0F)
+        x86_emit_byte(e, 0x84)
+        e.fixup_positions.append(len(e.code))
+        e.fixup_labels.append(inst.label)
+        x86_emit_i32(e, 0)
+        x86_inv_rax(e)
+    elif op == IR_RET:
+        if inst.src1 >= 0:
+            x86_load_vreg_rax(e, inst.src1)
+        else:
+            x86_emit_xor_eax_eax(e)
+        if e.in_func > 0:
+            if g_cur_fn_c_ret == 100 or g_cur_fn_c_ret == 102:
+                // movq xmm0, rax (66 48 0F 6E C0)
+                x86_emit_bytes(e, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+                if g_cur_fn_c_ret == 102:
+                    // cvtsd2ss xmm0, xmm0 (F2 0F 5A C0)
+                    x86_emit_bytes(e, [0xF2, 0x0F, 0x5A, 0xC0])
+            x86_inv_rax(e)
+            if g_cur_fn_abi_mode == 2:
+                x86_emit_byte(e, 0xC3)
+            elif g_cur_fn_abi_mode == 3 or g_cur_fn_abi_mode == 4:
+                x86_emit_restore_callee_regs(e)
+                x86_emit_bytes(e, [0x48, 0x89, 0xEC, 0x5D])
+                x86_emit_bytes(e, [0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5F, 0x5E, 0x5A, 0x59, 0x58])
+                if g_cur_fn_abi_mode == 4:
+                    x86_emit_bytes(e, [0x48, 0x83, 0xC4, 0x08])
+                x86_emit_bytes(e, [0x48, 0xCF])
+            else:
+                x86_emit_restore_callee_regs(e)
+                x86_emit_epilogue(e)
+        else:
+            x86_inv_rax(e)
+            x86_emit_sys_exit_rax(e)
+    elif op == IR_PGO_PROBE:
+        x86_emit_byte(e, 0x90)
+    elif op == IR_FUNC_BEGIN:
+        x86_inv_rax(e)
+        // Record function offset for -shared .so dynamic symbol table
+        if inst.label != "":
+            g_x86_exported_names.append(inst.label)
+            g_x86_exported_offs.append(len(e.code))
+        e.in_func = e.in_func + 1
+        e.fn_epoch = e.fn_epoch + 1
+        e.cur_epoch = e.fn_epoch
+        // Reserve slots 1..5 ([rbp - 8]..[rbp - 40]) for saved callee registers
+        e.cur_vreg_cnt = 5
+        e.current_params = inst.param_names
+
+        g_cur_fn_abi_mode = 0
+        g_cur_fn_c_ret = 0
+        c_sig_fn = ""
+        if x86_str_eq(inst.comment, "naked") == 1:
+            g_cur_fn_abi_mode = 2
+        elif x86_str_eq(inst.comment, "interrupt") == 1:
+            g_cur_fn_abi_mode = 3
+        elif x86_str_eq(inst.comment, "interrupt_err") == 1:
+            g_cur_fn_abi_mode = 4
+        elif x86_str_starts_with(inst.comment, "c_abi:") == 1:
+            g_cur_fn_abi_mode = 1
+            c_sig_fn = inst.comment[6:len(inst.comment)]
+            if len(c_sig_fn) > 0:
+                g_cur_fn_c_ret = c_sig_fn[0] & 255
+
+        scan_j = e.cur_inst_idx + 1
+        fn_end = scan_j
+        fn_depth = 1
+        while scan_j < e.prog_count:
+            s_inst = e.prog_insts[scan_j]
+            s_op = ir_inst_get_op(s_inst)
+            if s_op == IR_FUNC_BEGIN:
+                fn_depth = fn_depth + 1
+            elif s_op == IR_FUNC_END:
+                fn_depth = fn_depth - 1
+                if fn_depth == 0:
+                    fn_end = scan_j
+                    break
+            elif fn_depth == 1:
+                if s_op == IR_NOP and hash_map_str_eq(ir_inst_get_label(s_inst), "__nth_global__") == 1:
+                    gn_list = x86_inst_pnames(s_inst)
+                    gn_cnt = len(gn_list)
+                    gi = 0
+                    while gi < gn_cnt:
+                        gvid = x86_vid(e, gn_list[gi])
+                        e.var_glob_epoch[gvid] = e.fn_epoch
+                        gi = gi + 1
+                elif s_op == IR_STORE_VAR:
+                    svid = x86_vid(e, ir_inst_get_label(s_inst))
+                    e.var_assign_epoch[svid] = e.fn_epoch
+            scan_j = scan_j + 1
+
+        if g_cur_fn_abi_mode == 2:
+            g_ra.used_callee_mask = 0
+            e.frame_imm_pos = -1
+        else:
+            if g_cur_fn_abi_mode == 3 or g_cur_fn_abi_mode == 4:
+                x86_emit_bytes(e, [0x50, 0x51, 0x52, 0x56, 0x57, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53])
+            x86_reg_alloc_func(e, e.cur_inst_idx, fn_end)
+            e.frame_imm_pos = x86_emit_prologue(e)
+            x86_emit_save_callee_regs(e)
+
+            p_count = len(inst.param_names)
+            if g_cur_fn_abi_mode == 1:
+                gp_i = 0
+                fp_i = 0
+                stk_i = 0
+                pi = 0
+                while pi < p_count:
+                    p_name = inst.param_names[pi]
+                    pc = 105
+                    if (pi + 2) < len(c_sig_fn):
+                        pc = c_sig_fn[pi + 2] & 255
+                    if pc == 100 or pc == 102:
+                        if fp_i < 8:
+                            if pc == 102:
+                                // cvtss2sd xmm(fp_i), xmm(fp_i)
+                                x86_emit_bytes(e, [0xF3, 0x0F, 0x5A, 0xC0 + fp_i * 9])
+                            // movq rax, xmm(fp_i)
+                            x86_emit_bytes(e, [0x66, 0x48, 0x0F, 0x7E, 0xC0 + fp_i * 8])
+                            fp_i = fp_i + 1
+                        else:
+                            x86_emit_byte(e, 0x48)
+                            x86_emit_byte(e, 0x8B)
+                            x86_emit_byte(e, 0x85)
+                            x86_emit_i32(e, 16 + stk_i * 8)
+                            if pc == 102:
+                                x86_emit_bytes(e, [0x66, 0x48, 0x0F, 0x6E, 0xC0, 0xF3, 0x0F, 0x5A, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0])
+                            stk_i = stk_i + 1
+                    else:
+                        if gp_i == 0:
+                            x86_emit_bytes(e, [0x48, 0x89, 0xF8])
+                        elif gp_i == 1:
+                            x86_emit_bytes(e, [0x48, 0x89, 0xF0])
+                        elif gp_i == 2:
+                            x86_emit_bytes(e, [0x48, 0x89, 0xD0])
+                        elif gp_i == 3:
+                            x86_emit_bytes(e, [0x48, 0x89, 0xC8])
+                        elif gp_i == 4:
+                            x86_emit_bytes(e, [0x4C, 0x89, 0xC0])
+                        elif gp_i == 5:
+                            x86_emit_bytes(e, [0x4C, 0x89, 0xC8])
+                        else:
+                            x86_emit_byte(e, 0x48)
+                            x86_emit_byte(e, 0x8B)
+                            x86_emit_byte(e, 0x85)
+                            x86_emit_i32(e, 16 + stk_i * 8)
+                            stk_i = stk_i + 1
+                        if gp_i < 6:
+                            gp_i = gp_i + 1
+                    pvid = x86_vid(e, p_name)
+                    pvp = x86_var_phys_by_vid(e, pvid)
+                    if pvp >= 0:
+                        x86_emit_mov_phys_rax(e, pvp)
+                    else:
+                        slot = x86_var_slot(e, p_name)
+                        x86_emit_store_rax_slot(e, slot)
+                    pi = pi + 1
+            else:
+                pi = 0
+                while pi < p_count:
+                    p_name = inst.param_names[pi]
+                    if pi == 0:
+                        x86_emit_bytes(e, [0x48, 0x89, 0xF8])
+                    elif pi == 1:
+                        x86_emit_bytes(e, [0x48, 0x89, 0xF0])
+                    elif pi == 2:
+                        x86_emit_bytes(e, [0x48, 0x89, 0xD0])
+                    elif pi == 3:
+                        x86_emit_bytes(e, [0x48, 0x89, 0xC8])
+                    elif pi == 4:
+                        x86_emit_bytes(e, [0x4C, 0x89, 0xC0])
+                    elif pi == 5:
+                        x86_emit_bytes(e, [0x4C, 0x89, 0xC8])
+                    else:
+                        x86_emit_byte(e, 0x48)
+                        x86_emit_byte(e, 0x8B)
+                        x86_emit_byte(e, 0x85)
+                        x86_emit_i32(e, 16 + (pi - 6) * 8)
+                    pvid = x86_vid(e, p_name)
+                    pvp = x86_var_phys_by_vid(e, pvid)
+                    if pvp >= 0:
+                        x86_emit_mov_phys_rax(e, pvp)
+                    else:
+                        slot = x86_var_slot(e, p_name)
+                        x86_emit_store_rax_slot(e, slot)
+                    pi = pi + 1
+        x86_inv_rax(e)
+    elif op == IR_FUNC_END:
+        x86_inv_rax(e)
+        if g_cur_fn_abi_mode == 2:
+            x86_emit_byte(e, 0xC3)
+        else:
+            frame_bytes = ((e.cur_vreg_cnt + 9) / 2) * 16
+            if frame_bytes < 64:
+                frame_bytes = 64
+            if e.frame_imm_pos >= 0:
+                x86_patch_i32(e.code, e.frame_imm_pos, frame_bytes)
+            x86_emit_xor_eax_eax(e)
+            if g_cur_fn_c_ret == 100 or g_cur_fn_c_ret == 102:
+                x86_emit_bytes(e, [0x66, 0x0F, 0xEF, 0xC0])
+            if g_cur_fn_abi_mode == 3 or g_cur_fn_abi_mode == 4:
+                x86_emit_restore_callee_regs(e)
+                x86_emit_bytes(e, [0x48, 0x89, 0xEC, 0x5D])
+                x86_emit_bytes(e, [0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5F, 0x5E, 0x5A, 0x59, 0x58])
+                if g_cur_fn_abi_mode == 4:
+                    x86_emit_bytes(e, [0x48, 0x83, 0xC4, 0x08])
+                x86_emit_bytes(e, [0x48, 0xCF])
+            else:
+                x86_emit_restore_callee_regs(e)
+                x86_emit_epilogue(e)
+        g_cur_fn_abi_mode = 0
+        g_cur_fn_c_ret = 0
+        g_ra.used_callee_mask = 0
+        if e.in_func > 0:
+            e.in_func = e.in_func - 1
+        e.cur_epoch = 1
+        e.cur_vreg_cnt = 0
+        e.current_params = []
+    elif op == IR_CALL:
+        c_count = len(inst.args)
+        total_stack_bytes = 0
+        if c_count > 6:
+            stack_cnt = c_count - 6
+            stack_pad = stack_cnt & 1
+            total_stack_bytes = (stack_cnt + stack_pad) * 8
+            if stack_pad == 1:
+                x86_emit_bytes(e, [0x48, 0x83, 0xEC, 0x08])
+            si = c_count - 1
+            while si >= 6:
+                x86_load_vreg_rax(e, inst.args[si])
+                x86_emit_byte(e, 0x50)
+                si = si - 1
+        ci = 0
+        while ci < c_count and ci < 6:
+            x86_emit_load_arg(e, inst.args[ci], ci)
+            ci = ci + 1
+        x86_emit_call_label(e, inst.label, inst.dest)
+        if total_stack_bytes > 0:
+            x86_emit_byte(e, 0x48)
+            x86_emit_byte(e, 0x81)
+            x86_emit_byte(e, 0xC4)
+            x86_emit_i32(e, total_stack_bytes)
+    elif op == IR_C_CALL:
+        c_sig = inst.comment
+        c_count = len(inst.args)
+        gp_vregs = []
+        fp_vregs = []
+        fp_kinds = []
+        stk_vregs = []
+        stk_kinds = []
+        ci = 0
+        while ci < c_count:
+            pc = 105
+            if (ci + 2) < len(c_sig):
+                pc = c_sig[ci + 2] & 255
+            if pc == 100 or pc == 102:
+                if len(fp_vregs) < 8:
+                    fp_vregs.append(inst.args[ci])
+                    fp_kinds.append(pc)
+                else:
+                    stk_vregs.append(inst.args[ci])
+                    stk_kinds.append(pc)
+            else:
+                if len(gp_vregs) < 6:
+                    gp_vregs.append(inst.args[ci])
+                else:
+                    stk_vregs.append(inst.args[ci])
+                    stk_kinds.append(105)
+            ci = ci + 1
+        total_stack_bytes = 0
+        stk_cnt = len(stk_vregs)
+        if stk_cnt > 0:
+            stack_pad = stk_cnt & 1
+            total_stack_bytes = (stk_cnt + stack_pad) * 8
+            if stack_pad == 1:
+                x86_emit_bytes(e, [0x48, 0x83, 0xEC, 0x08])
+            si = stk_cnt - 1
+            while si >= 0:
+                x86_load_vreg_rax(e, stk_vregs[si])
+                if stk_kinds[si] == 102:
+                    x86_emit_bytes(e, [0x66, 0x48, 0x0F, 0x6E, 0xC0, 0xF2, 0x0F, 0x5A, 0xC0, 0x66, 0x0F, 0x7E, 0xC0])
+                x86_emit_byte(e, 0x50)
+                si = si - 1
+        fi = 0
+        while fi < len(fp_vregs):
+            x86_load_vreg_rax(e, fp_vregs[fi])
+            x86_emit_bytes(e, [0x66, 0x48, 0x0F, 0x6E, 0xC0 + fi * 8])
+            if fp_kinds[fi] == 102:
+                x86_emit_bytes(e, [0xF2, 0x0F, 0x5A, 0xC0 + fi * 9])
+            fi = fi + 1
+        gi = 0
+        while gi < len(gp_vregs):
+            x86_emit_load_arg(e, gp_vregs[gi], gi)
+            gi = gi + 1
+        // Emit call; capture return value (RAX or XMM0)
+        x86_emit_byte(e, 0xE8)
+        e.fixup_positions.append(len(e.code))
+        e.fixup_labels.append(inst.label)
+        x86_emit_i32(e, 0)
+        if total_stack_bytes > 0:
+            x86_emit_byte(e, 0x48)
+            x86_emit_byte(e, 0x81)
+            x86_emit_byte(e, 0xC4)
+            x86_emit_i32(e, total_stack_bytes)
+        rc = 105
+        if len(c_sig) > 0:
+            rc = c_sig[0] & 255
+        if rc == 102:
+            x86_emit_bytes(e, [0xF3, 0x0F, 0x5A, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0])
+        elif rc == 100:
+            x86_emit_bytes(e, [0x66, 0x48, 0x0F, 0x7E, 0xC0])
+        x86_inv_rax(e)
+        if inst.dest >= 0:
+            x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_SYSCALL:
+        x86_emit_load_arg(e, inst.src1, 0)
+        c_count = len(inst.args)
+        ci = 0
+        while ci < c_count and ci < 5:
+            x86_emit_load_arg(e, inst.args[ci], ci + 1)
+            ci = ci + 1
+        x86_emit_call_label(e, "syscall", inst.dest)
+    elif op == IR_PANIC:
+        pmsg = inst.label
+        if pmsg == "":
+            pmsg = "[NTH Safety Violation] Runtime contract or refinement failed!\n"
+        x86_inv_rax(e)
+        x86_emit_load_str_rax(e, pmsg)
+        x86_emit_bytes(e, [0x48, 0x89, 0xC7])
+        x86_emit_call_label(e, "__nth_rt_panic_msg", -1)
+    elif op == IR_RAW_ALLOC or op == IR_OS_ALLOC:
+        x86_emit_load_arg(e, inst.src1, 0)
+        x86_emit_call_label(e, "raw.alloc", inst.dest)
+    elif op == IR_RAW_FREE or op == IR_OS_FREE:
+        x86_emit_load_arg(e, inst.src1, 0)
+        if inst.src2 >= 0:
+            x86_emit_load_arg(e, inst.src2, 1)
+        x86_emit_call_label(e, "raw.free", inst.dest)
+    elif op == IR_GC_ALLOC:
+        x86_emit_load_arg(e, inst.src1, 0)
+        x86_emit_call_label(e, "gc.alloc", inst.dest)
+    elif op == IR_GC_COLLECT:
+        x86_emit_call_label(e, "gc.collect", inst.dest)
+    elif op == IR_GUI_ALLOC:
+        x86_emit_load_arg(e, inst.src1, 0)
+        x86_emit_load_arg(e, inst.src2, 1)
+        x86_emit_call_label(e, "gui.alloc", inst.dest)
+    elif op == IR_GUI_PIXEL:
+        c_count = len(inst.args)
+        ci = 0
+        while ci < c_count and ci < 6:
+            x86_emit_load_arg(e, inst.args[ci], ci)
+            ci = ci + 1
+        x86_emit_call_label(e, "gui.pixel", inst.dest)
+    elif op == IR_GUI_RECT:
+        if len(inst.args) >= 8:
+            x86_load_vreg_rax(e, inst.args[7])
+            x86_emit_byte(e, 0x50)
+            x86_load_vreg_rax(e, inst.args[6])
+            x86_emit_byte(e, 0x50)
+        c_count = len(inst.args)
+        ci = 0
+        while ci < c_count and ci < 6:
+            x86_emit_load_arg(e, inst.args[ci], ci)
+            ci = ci + 1
+        x86_emit_call_label(e, "gui.rect", inst.dest)
+        if len(inst.args) >= 8:
+            x86_emit_byte(e, 0x48)
+            x86_emit_byte(e, 0x83)
+            x86_emit_byte(e, 0xC4)
+            x86_emit_byte(e, 0x10)
+    elif op == IR_GUI_SAVE_PPM:
+        c_count = len(inst.args)
+        ci = 0
+        while ci < c_count and ci < 6:
+            x86_emit_load_arg(e, inst.args[ci], ci)
+            ci = ci + 1
+        x86_emit_call_label(e, "gui.save_ppm", inst.dest)
+    elif op == IR_JSON_PARSE:
+        x86_emit_load_arg(e, inst.src1, 0)
+        x86_emit_call_label(e, "json.parse", inst.dest)
+    elif op == IR_JSON_STRINGIFY:
+        x86_emit_load_arg(e, inst.src1, 0)
+        x86_emit_call_label(e, "json.stringify", inst.dest)
+    elif op == IR_SIMD_ADD:
+        if len(inst.args) >= 3:
+            x86_emit_load_arg(e, inst.args[0], 0)
+            x86_emit_load_arg(e, inst.args[1], 1)
+            x86_emit_load_arg(e, inst.args[2], 2)
+        else:
+            x86_emit_load_arg(e, inst.dest, 0)
+            x86_emit_load_arg(e, inst.src1, 1)
+            x86_emit_load_arg(e, inst.src2, 2)
+        x86_emit_call_label(e, "simd.i64x4_add", inst.dest)
+    elif op == IR_VEC_LOAD256 or op == IR_VEC_STORE256:
+        // src1: src ptr, dest: dst ptr -> vmovdqu [rax], ymm0; vmovdqu ymm0, [rcx]; vzeroupper
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.dest)
+        x86_emit_bytes(e, [0xC5, 0xFE, 0x6F, 0x00, 0xC5, 0xFE, 0x7F, 0x01, 0xC5, 0xF8, 0x77])
+        x86_inv_rax(e)
+    elif op == IR_VEC_ADD256 or op == IR_VEC_SUB256 or op == IR_VEC_MUL256:
+        // src1: ptr_a, src2: ptr_b, dest: ptr_out (i64x4 add/sub or i32x8 mul)
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_bytes(e, [0xC5, 0xFE, 0x6F, 0x00, 0xC5, 0xFE, 0x6F, 0x09])
+        if op == IR_VEC_ADD256:
+            x86_emit_bytes(e, [0xC5, 0xFD, 0xD4, 0xC1])
+        elif op == IR_VEC_SUB256:
+            x86_emit_bytes(e, [0xC5, 0xFD, 0xFB, 0xC1])
+        else:
+            x86_emit_bytes(e, [0xC4, 0xE2, 0x7D, 0x40, 0xC1])
+        x86_load_vreg_rax(e, inst.dest)
+        x86_emit_bytes(e, [0xC5, 0xFE, 0x7F, 0x00, 0xC5, 0xF8, 0x77])
+        x86_inv_rax(e)
+    elif op == IR_CONST_STR:
+        x86_inv_rax(e)
+        str_off = x86_add_string(e, inst.label)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x8D)
+        x86_emit_byte(e, 0x05)
+        e.str_fixup_pos.append(len(e.code))
+        e.str_fixup_off.append(str_off)
+        x86_emit_i32(e, 0)
+        if inst.dest >= 0:
+            x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_PRINT_STR:
+        if inst.src1 >= 0:
+            x86_load_vreg_rax(e, inst.src1)
+            x86_emit_byte(e, 0x48)
+            x86_emit_byte(e, 0x89)
+            x86_emit_byte(e, 0xC6)
+        x86_emit_byte(e, 0xE8)
+        e.fixup_positions.append(len(e.code))
+        e.fixup_labels.append("__nth_rt_print_str")
+        x86_emit_i32(e, 0)
+        x86_inv_rax(e)
+    elif op == IR_PRINT_INT:
+        if inst.src1 >= 0:
+            x86_load_vreg_rax(e, inst.src1)
+        else:
+            x86_emit_xor_eax_eax(e)
+        x86_emit_byte(e, 0xE8)
+        e.fixup_positions.append(len(e.code))
+        e.fixup_labels.append("__nth_rt_print_int")
+        x86_emit_i32(e, 0)
+        x86_inv_rax(e)
+    elif op == IR_PRINT_FLOAT:
+        if inst.src1 >= 0:
+            x86_emit_load_arg(e, inst.src1, 0)
+        else:
+            x86_emit_bytes(e, [0x48, 0x31, 0xFF])
+        x86_emit_call_label(e, "__nth_rt_print_float", -1)
+    elif op == IR_PRINT_NL:
+        x86_emit_byte(e, 0xE8)
+        e.fixup_positions.append(len(e.code))
+        e.fixup_labels.append("__nth_rt_print_nl")
+        x86_emit_i32(e, 0)
+        x86_inv_rax(e)
+    elif op == IR_ARRAY_NEW:
+        x86_emit_mmap(e, 33554432)
+        // Tag array with 16-byte prefix: [base+8] = NTHARRAY magic, rax = base + 16
+        x86_emit_bytes(e, [0x48, 0xB9, 0x59, 0x41, 0x52, 0x52, 0x41, 0x48, 0x54, 0x4E, 0x48, 0x89, 0x48, 0x08, 0x48, 0x83, 0xC0, 0x10])
+        x86_inv_rax(e)
+        if inst.dest >= 0:
+            x86_store_rax_vreg(e, inst.dest)
+        count = inst.imm
+        if count == 0:
+            x86_emit_bytes(e, [0x48, 0x31, 0xC9])
+        else:
+            x86_emit_byte(e, 0x48)
+            x86_emit_byte(e, 0xC7)
+            x86_emit_byte(e, 0xC1)
+            x86_emit_i32(e, count)
+        x86_emit_bytes(e, [0x48, 0x89, 0x08])
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0xC7)
+        x86_emit_byte(e, 0xC1)
+        x86_emit_i32(e, 4194300)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x89)
+        x86_emit_byte(e, 0x88)
+        x86_emit_i32(e, 8)
+        elem_cnt = len(inst.args)
+        ei = 0
+        while ei < elem_cnt:
+            elem_v = inst.args[ei]
+            x86_load_vreg_rcx(e, elem_v)
+            if inst.dest >= 0:
+                x86_load_vreg_rax(e, inst.dest)
+            x86_emit_byte(e, 0x48)
+            x86_emit_byte(e, 0x89)
+            x86_emit_byte(e, 0x88)
+            x86_emit_i32(e, 16 + ei * 8)
+            ei = ei + 1
+    elif op == IR_ARRAY_GET:
+        x86_emit_load_arg(e, inst.src1, 0)
+        x86_emit_load_arg(e, inst.src2, 1)
+        x86_emit_call_label(e, "__nth_rt_index", inst.dest)
+    elif op == IR_ARRAY_SET:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_bytes(e, [0x48, 0x89, 0xC7])
+        x86_load_vreg_rcx(e, inst.src2)
+        if inst.dest >= 0:
+            x86_load_vreg_rax(e, inst.dest)
+        else:
+            x86_load_vreg_rax(e, inst.imm)
+        x86_emit_bytes(e, [0x48, 0x89, 0x44, 0xCF, 0x10])
+    elif op == IR_ARRAY_LEN:
+        x86_emit_load_arg(e, inst.src1, 0)
+        x86_emit_call_label(e, "__nth_rt_len", inst.dest)
+    elif op == IR_STRUCT_NEW:
+        f_cnt = len(inst.args)
+        s_sz = (f_cnt + 2) * 8
+        if inst.imm + 16 > s_sz:
+            s_sz = inst.imm + 16
+        if s_sz < 64:
+            s_sz = 64
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0xC7)
+        x86_emit_byte(e, 0xC7)
+        x86_emit_i32(e, s_sz)
+        x86_emit_call_label(e, "__nth_rt_bump_alloc", -1)
+        x86_inv_rax(e)
+        if inst.dest >= 0:
+            x86_store_rax_vreg(e, inst.dest)
+        fi = 0
+        while fi < f_cnt:
+            fv = inst.args[fi]
+            x86_load_vreg_rcx(e, fv)
+            if inst.dest >= 0:
+                x86_load_vreg_rax(e, inst.dest)
+            x86_emit_byte(e, 0x48)
+            x86_emit_byte(e, 0x89)
+            x86_emit_byte(e, 0x88)
+            x86_emit_i32(e, fi * 8)
+            fi = fi + 1
+    elif op == IR_MEMBER_GET:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x8B)
+        x86_emit_byte(e, 0x80)
+        x86_emit_i32(e, inst.imm)
+        x86_inv_rax(e)
+        if inst.dest >= 0:
+            x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_MEMBER_SET:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_bytes(e, [0x48, 0x89, 0xC7])
+        x86_load_vreg_rax(e, inst.src2)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0x89)
+        x86_emit_byte(e, 0x87)
+        x86_emit_i32(e, inst.imm)
+    else:
+        x86_emit_inst_ext(e, inst)
+
+fn x86_emit_inst_ext(e: X86Emitter, inst: NthIRInst):
+    global IR_LOAD_MEM8, IR_LOAD_MEM16, IR_LOAD_MEM32, IR_LOAD_MEM64, IR_STORE_MEM8, IR_STORE_MEM16, IR_STORE_MEM32, IR_STORE_MEM64
+    global IR_UDIV, IR_UMOD, IR_UCMP_LT, IR_UCMP_LE, IR_UCMP_GT, IR_UCMP_GE, IR_CAST_WIDTH
+    global IR_FADD, IR_FSUB, IR_FMUL, IR_FDIV, IR_FNEG, IR_FCMP_EQ, IR_FCMP_NE, IR_FCMP_LT, IR_FCMP_LE, IR_FCMP_GT, IR_FCMP_GE, IR_ITOF, IR_FTOI, IR_F32_ROUND, IR_PRINT_FLOAT, IR_FSQRT
+    global IR_WRAP_ADD, IR_WRAP_SUB, IR_WRAP_MUL, IR_TRY_ENTER, IR_TRY_EXIT, IR_THROW, IR_INLINE_ASM
+    op = inst.op
+    if op == IR_LOAD_MEM8:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_bytes(e, [0x48, 0x0F, 0xB6, 0x00])
+        x86_inv_rax(e)
+        if inst.dest >= 0:
+            x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_LOAD_MEM16:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_bytes(e, [0x48, 0x0F, 0xB7, 0x00])
+        x86_inv_rax(e)
+        if inst.dest >= 0:
+            x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_LOAD_MEM32:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_bytes(e, [0x8B, 0x00])
+        x86_inv_rax(e)
+        if inst.dest >= 0:
+            x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_LOAD_MEM64:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_bytes(e, [0x48, 0x8B, 0x00])
+        x86_inv_rax(e)
+        if inst.dest >= 0:
+            x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_STORE_MEM8:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_bytes(e, [0x88, 0x08])
+    elif op == IR_STORE_MEM16:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_bytes(e, [0x66, 0x89, 0x08])
+    elif op == IR_STORE_MEM32:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_bytes(e, [0x89, 0x08])
+    elif op == IR_STORE_MEM64:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_bytes(e, [0x48, 0x89, 0x08])
+    elif op == IR_WRAP_ADD:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_bytes(e, [0x48, 0x01, 0xC8])
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_WRAP_SUB:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_bytes(e, [0x48, 0x29, 0xC8])
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_WRAP_MUL:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_bytes(e, [0x48, 0x0F, 0xAF, 0xC1])
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_CAST_WIDTH:
+        x86_load_vreg_rax(e, inst.src1)
+        cw = inst.imm & 255
+        cu = (inst.imm >> 8) & 1
+        if cw == 1:
+            if cu == 1:
+                x86_emit_bytes(e, [0x48, 0x0F, 0xB6, 0xC0])
+            else:
+                x86_emit_bytes(e, [0x48, 0x0F, 0xBE, 0xC0])
+        elif cw == 2:
+            if cu == 1:
+                x86_emit_bytes(e, [0x48, 0x0F, 0xB7, 0xC0])
+            else:
+                x86_emit_bytes(e, [0x48, 0x0F, 0xBF, 0xC0])
+        elif cw == 4:
+            if cu == 1:
+                x86_emit_bytes(e, [0x89, 0xC0])
+            else:
+                x86_emit_bytes(e, [0x48, 0x63, 0xC0])
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_UDIV:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_bytes(e, [0x48, 0x85, 0xC9, 0x75, 0x05])
+        x86_emit_byte(e, 0xE8)
+        e.fixup_positions.append(len(e.code))
+        e.fixup_labels.append("__nth_rt_overflow_trap")
+        x86_emit_i32(e, 0)
+        x86_emit_bytes(e, [0x31, 0xD2, 0x48, 0xF7, 0xF1])
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_UMOD:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_bytes(e, [0x48, 0x85, 0xC9, 0x75, 0x05])
+        x86_emit_byte(e, 0xE8)
+        e.fixup_positions.append(len(e.code))
+        e.fixup_labels.append("__nth_rt_overflow_trap")
+        x86_emit_i32(e, 0)
+        x86_emit_bytes(e, [0x31, 0xD2, 0x48, 0xF7, 0xF1, 0x48, 0x89, 0xD0])
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op >= IR_UCMP_LT and op <= IR_UCMP_GE:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_bytes(e, [0x48, 0x39, 0xC8, 0x0F])
+        if op == IR_UCMP_LT:
+            x86_emit_byte(e, 0x92)
+        elif op == IR_UCMP_LE:
+            x86_emit_byte(e, 0x96)
+        elif op == IR_UCMP_GT:
+            x86_emit_byte(e, 0x97)
+        else:
+            x86_emit_byte(e, 0x93)
+        x86_emit_bytes(e, [0xC0, 0x48, 0x0F, 0xB6, 0xC0])
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op >= IR_FADD and op <= IR_FDIV:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_bytes(e, [0x66, 0x48, 0x0F, 0x6E, 0xC0, 0x66, 0x48, 0x0F, 0x6E, 0xC9])
+        if op == IR_FADD:
+            x86_emit_bytes(e, [0xF2, 0x0F, 0x58, 0xC1])
+        elif op == IR_FSUB:
+            x86_emit_bytes(e, [0xF2, 0x0F, 0x5C, 0xC1])
+        elif op == IR_FMUL:
+            x86_emit_bytes(e, [0xF2, 0x0F, 0x59, 0xC1])
+        else:
+            x86_emit_bytes(e, [0xF2, 0x0F, 0x5E, 0xC1])
+        x86_emit_bytes(e, [0x66, 0x48, 0x0F, 0x7E, 0xC0])
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_FNEG:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_bytes(e, [0x48, 0xB9, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x48, 0x31, 0xC8])
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_FSQRT:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_bytes(e, [0x66, 0x48, 0x0F, 0x6E, 0xC0, 0xF2, 0x0F, 0x51, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0])
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_ITOF:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_bytes(e, [0xF2, 0x48, 0x0F, 0x2A, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0])
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_FTOI:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_bytes(e, [0x66, 0x48, 0x0F, 0x6E, 0xC0, 0xF2, 0x48, 0x0F, 0x2C, 0xC0])
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_F32_ROUND:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_emit_bytes(e, [0x66, 0x48, 0x0F, 0x6E, 0xC0, 0xF2, 0x0F, 0x5A, 0xC0, 0xF3, 0x0F, 0x5A, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0])
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op >= IR_FCMP_EQ and op <= IR_FCMP_GE:
+        x86_load_vreg_rax(e, inst.src1)
+        x86_load_vreg_rcx(e, inst.src2)
+        x86_emit_bytes(e, [0x66, 0x48, 0x0F, 0x6E, 0xC0, 0x66, 0x48, 0x0F, 0x6E, 0xC9, 0x66, 0x0F, 0x2E, 0xC1])
+        if op == IR_FCMP_EQ:
+            x86_emit_bytes(e, [0x0F, 0x94, 0xC0, 0x0F, 0x9B, 0xC1, 0x20, 0xC8])
+        elif op == IR_FCMP_NE:
+            x86_emit_bytes(e, [0x0F, 0x95, 0xC0, 0x0F, 0x9A, 0xC1, 0x08, 0xC8])
+        elif op == IR_FCMP_LT:
+            x86_emit_bytes(e, [0x0F, 0x92, 0xC0, 0x0F, 0x9B, 0xC1, 0x20, 0xC8])
+        elif op == IR_FCMP_LE:
+            x86_emit_bytes(e, [0x0F, 0x96, 0xC0, 0x0F, 0x9B, 0xC1, 0x20, 0xC8])
+        elif op == IR_FCMP_GT:
+            x86_emit_bytes(e, [0x0F, 0x97, 0xC0])
+        else:
+            x86_emit_bytes(e, [0x0F, 0x93, 0xC0])
+        x86_emit_bytes(e, [0x48, 0x0F, 0xB6, 0xC0])
+        x86_inv_rax(e)
+        x86_store_rax_vreg(e, inst.dest)
+    elif op == IR_TRY_ENTER:
+        x86_inv_rax(e)
+        // lea rdi, [rip + catch_lbl] (48 8D 3D rel32)
+        x86_emit_bytes(e, [0x48, 0x8D, 0x3D])
+        e.fixup_positions.append(len(e.code))
+        e.fixup_labels.append(inst.label)
+        x86_emit_i32(e, 0)
+        x86_emit_call_label(e, "__nth_rt_try_push", -1)
+    elif op == IR_TRY_EXIT:
+        x86_emit_call_label(e, "__nth_rt_try_pop", -1)
+    elif op == IR_THROW:
+        x86_emit_call_label(e, "__nth_rt_throw", -1)
+    elif op == IR_INLINE_ASM:
+        x86_inv_rax(e)
+        atxt = inst.label
+        if x86_str_starts_with(atxt, "__hw_") == 1:
+            x86_emit_hw_asm(e, inst)
+        elif x86_str_starts_with(atxt, "__vga_") == 1:
+            x86_emit_vga_asm(e, inst)
+        elif x86_str_eq(atxt, "outb") == 1:
+            x86_load_vreg_rax(e, inst.src1)
+            x86_emit_bytes(e, [0x48, 0x89, 0xC2])
+            x86_load_vreg_rax(e, inst.src2)
+            x86_emit_byte(e, 0xEE)
+        elif x86_str_eq(atxt, "inb") == 1:
+            x86_load_vreg_rax(e, inst.src1)
+            x86_emit_bytes(e, [0x48, 0x89, 0xC2, 0x31, 0xC0, 0xEC])
+            x86_inv_rax(e)
+            if inst.dest >= 0:
+                x86_store_rax_vreg(e, inst.dest)
+        else:
+            x86_emit_ext_asm(e, inst)
+
+fn x86_asm_trim(s: str): str:
+    n = len(s)
+    l = 0
+    while l < n and (s[l] & 255) <= 32:
+        l = l + 1
+    r = n
+    while r > l and (s[r - 1] & 255) <= 32:
+        r = r - 1
+    if l == 0 and r == n:
+        return s
+    return s[l:r]
+
+fn x86_asm_split(s: str, sep: int, keep_empty: int): array:
+    parts_out = []
+    n = len(s)
+    st = 0
+    i = 0
+    while i <= n:
+        if i == n or (s[i] & 255) == sep:
+            part = x86_asm_trim(s[st:i])
+            if part != "" or keep_empty == 1:
+                parts_out.append(part)
+            st = i + 1
+        i = i + 1
+    return parts_out
+
+fn x86_asm_split_first_space(s: str): array:
+    t = x86_asm_trim(s)
+    n = len(t)
+    i = 0
+    while i < n and (t[i] & 255) > 32:
+        i = i + 1
+    if i >= n:
+        return [t, ""]
+    return [t[0:i], x86_asm_trim(t[i:n])]
+
+fn x86_asm_table_find(tbl: str, key: str): int:
+    tlen = len(tbl)
+    klen = len(key)
+    if klen == 0:
+        return -1
+    idx = 0
+    i = 1
+    while i < tlen:
+        j = i
+        while j < tlen and (tbl[j] & 255) != 124:
+            j = j + 1
+        if j - i == klen:
+            ok = 1
+            k = 0
+            while k < klen:
+                if (tbl[i + k] & 255) != (key[k] & 255):
+                    ok = 0
+                    break
+                k = k + 1
+            if ok == 1:
+                return idx
+        idx = idx + 1
+        i = j + 1
+    return -1
+
+fn x86_asm_reg_id(name: str): int:
+    t = x86_asm_trim(name)
+    idx = x86_asm_table_find("|rax|eax|ax|al|rcx|ecx|cx|cl|rdx|edx|dx|dl|rbx|ebx|bx|bl|rsp|esp|sp|spl|rbp|ebp|bp|bpl|rsi|esi|si|sil|rdi|edi|di|dil|r8|r8d|r8w|r8b|r9|r9d|r9w|r9b|r10|r10d|r10w|r10b|r11|r11d|r11w|r11b|r12|r12d|r12w|r12b|r13|r13d|r13w|r13b|r14|r14d|r14w|r14b|r15|r15d|r15w|r15b|", t)
+    if idx < 0:
+        return -1
+    return idx / 4
+
+fn x86_asm_cr_id(name: str): int:
+    t = x86_asm_trim(name)
+    idx = x86_asm_table_find("|cr0|cr2|cr3|cr4|cr8|", t)
+    if idx >= 0:
+        crs = [0, 2, 3, 4, 8]
+        return crs[idx]
+    return -1
+
+fn x86_asm_parse_imm(s: str, ok_out: array): int:
+    t = x86_asm_trim(s)
+    n = len(t)
+    ok_out[0] = 0
+    if n == 0:
+        return 0
+    neg = 0
+    i = 0
+    if (t[0] & 255) == 45:
+        neg = 1
+        i = 1
+    if i >= n:
+        return 0
+    val = 0
+    if i + 2 <= n and (t[i] & 255) == 48 and ((t[i + 1] & 255) == 120 or (t[i + 1] & 255) == 88):
+        i = i + 2
+        if i >= n:
+            return 0
+        while i < n:
+            ch = t[i] & 255
+            d = -1
+            if ch >= 48 and ch <= 57:
+                d = ch - 48
+            elif ch >= 97 and ch <= 102:
+                d = ch - 87
+            elif ch >= 65 and ch <= 70:
+                d = ch - 55
+            if d < 0:
+                return 0
+            val = val * 16 + d
+            i = i + 1
+        ok_out[0] = 1
+        if neg == 1:
+            return 0 - val
+        return val
+    while i < n:
+        ch = t[i] & 255
+        if ch < 48 or ch > 57:
+            return 0
+        val = val * 10 + (ch - 48)
+        i = i + 1
+    ok_out[0] = 1
+    if neg == 1:
+        return 0 - val
+    return val
+
+fn x86_asm_rex(w: int, reg: int, rm: int): int:
+    rex = 0x40
+    if w == 1:
+        rex = rex + 8
+    if reg >= 8:
+        rex = rex + 4
+    if rm >= 8:
+        rex = rex + 1
+    return rex
+
+fn x86_asm_emit_push_reg(e: X86Emitter, r: int):
+    if r >= 8:
+        x86_emit_byte(e, 0x41)
+    x86_emit_byte(e, 0x50 + (r & 7))
+
+fn x86_asm_emit_pop_reg(e: X86Emitter, r: int):
+    if r >= 8:
+        x86_emit_byte(e, 0x41)
+    x86_emit_byte(e, 0x58 + (r & 7))
+
+fn x86_asm_emit_load_reg_rsp_off(e: X86Emitter, r: int, off: int):
+    x86_emit_bytes(e, [x86_asm_rex(1, r, 4), 0x8B])
+    if off == 0:
+        x86_emit_bytes(e, [(r & 7) * 8 + 4, 0x24])
+    elif off >= -128 and off <= 127:
+        x86_emit_bytes(e, [0x44 + (r & 7) * 8, 0x24, off & 0xFF])
+    else:
+        x86_emit_bytes(e, [0x84 + (r & 7) * 8, 0x24])
+        x86_emit_i32(e, off)
+
+fn x86_asm_emit_rr(e: X86Emitter, op: int, dst_rm: int, src_reg: int):
+    x86_emit_bytes(e, [x86_asm_rex(1, src_reg, dst_rm), op, 0xC0 + (src_reg & 7) * 8 + (dst_rm & 7)])
+
+fn x86_asm_emit_mem_rr(e: X86Emitter, op: int, reg: int, base_r: int):
+    b = base_r & 7
+    x86_emit_bytes(e, [x86_asm_rex(1, reg, base_r), op])
+    if b == 4:
+        x86_emit_bytes(e, [(reg & 7) * 8 + 4, 0x24])
+    elif b == 5:
+        x86_emit_bytes(e, [0x40 + (reg & 7) * 8 + 5, 0])
+    else:
+        x86_emit_byte(e, (reg & 7) * 8 + b)
+
+fn x86_asm_emit_sys_mem(e: X86Emitter, ext: int, base_r: int):
+    if base_r >= 8:
+        x86_emit_byte(e, 0x41)
+    x86_emit_bytes(e, [0x0F, 0x01])
+    b = base_r & 7
+    if b == 4:
+        x86_emit_bytes(e, [ext * 8 + 4, 0x24])
+    elif b == 5:
+        x86_emit_bytes(e, [0x40 + ext * 8 + 5, 0])
+    else:
+        x86_emit_byte(e, ext * 8 + b)
+
+fn x86_asm_store_reg_var(e: X86Emitter, src_r: int, vname: str):
+    if x86_should_use_global(e, vname) == 1:
+        gaddr = x86_global_addr(e, vname)
+        x86_emit_bytes(e, [0x49, 0xBB])
+        x86_emit_qword(e, gaddr)
+        rex = 0x49
+        if src_r >= 8:
+            rex = rex + 4
+        x86_emit_bytes(e, [rex, 0x89, 0x03 + (src_r & 7) * 8])
+        return
+    vid = x86_vid(e, vname)
+    p = x86_var_phys_by_vid(e, vid)
+    if p >= 0:
+        dhw = x86_phys_hw(p)
+        if p > 0:
+            dhw = dhw + 8
+        x86_asm_emit_rr(e, 0x89, dhw, src_r)
+        return
+    slot = x86_var_slot(e, vname)
+    x86_emit_bytes(e, [x86_asm_rex(1, src_r, 5), 0x89, 0x85 + (src_r & 7) * 8])
+    x86_emit_i32(e, 0 - slot)
+
+fn x86_asm_load_var_reg(e: X86Emitter, vname: str, dst_r: int):
+    if x86_should_use_global(e, vname) == 1:
+        gaddr = x86_global_addr(e, vname)
+        x86_emit_bytes(e, [0x49, 0xBB])
+        x86_emit_qword(e, gaddr)
+        rex = 0x49
+        if dst_r >= 8:
+            rex = rex + 4
+        x86_emit_bytes(e, [rex, 0x8B, 0x03 + (dst_r & 7) * 8])
+        return
+    vid = x86_vid(e, vname)
+    p = x86_var_phys_by_vid(e, vid)
+    if p >= 0:
+        shw = x86_phys_hw(p)
+        if p > 0:
+            shw = shw + 8
+        x86_asm_emit_rr(e, 0x89, dst_r, shw)
+        return
+    slot = x86_var_slot(e, vname)
+    x86_emit_bytes(e, [x86_asm_rex(1, dst_r, 5), 0x8B, 0x85 + (dst_r & 7) * 8])
+    x86_emit_i32(e, 0 - slot)
+
+fn x86_asm_emit_alu(e: X86Emitter, rr_op: int, ext: int, dst_s: str, src_s: str):
+    dr = x86_asm_reg_id(dst_s)
+    if dr < 0:
+        return
+    sr = x86_asm_reg_id(src_s)
+    if sr >= 0:
+        x86_asm_emit_rr(e, rr_op, dr, sr)
+        return
+    ok_arr = [0]
+    imm = x86_asm_parse_imm(src_s, ok_arr)
+    if ok_arr[0] == 1:
+        x86_emit_bytes(e, [x86_asm_rex(1, 0, dr), 0x81, 0xC0 + ext * 8 + (dr & 7)])
+        x86_emit_i32(e, imm)
+        return
+    x86_asm_load_var_reg(e, src_s, 11)
+    x86_asm_emit_rr(e, rr_op, dr, 11)
+
+fn x86_asm_strip_mem_reg(opnd: str): int:
+    t = x86_asm_trim(opnd)
+    n = len(t)
+    if n >= 3 and (t[0] & 255) == 91 and (t[n - 1] & 255) == 93:
+        return x86_asm_reg_id(t[1:(n - 1)])
+    return -1
+
+fn x86_asm_emit_mov(e: X86Emitter, dst_s: str, src_s: str):
+    dr = x86_asm_reg_id(dst_s)
+    sr = x86_asm_reg_id(src_s)
+    if dr >= 0 and sr >= 0:
+        x86_asm_emit_rr(e, 0x89, dr, sr)
+        return
+    cr_src = x86_asm_cr_id(src_s)
+    if dr >= 0 and cr_src >= 0:
+        rex = x86_asm_rex(0, cr_src, dr)
+        if rex != 0x40:
+            x86_emit_byte(e, rex)
+        x86_emit_bytes(e, [0x0F, 0x20, 0xC0 + (cr_src & 7) * 8 + (dr & 7)])
+        return
+    cr_dst = x86_asm_cr_id(dst_s)
+    if cr_dst >= 0 and sr >= 0:
+        rex = x86_asm_rex(0, cr_dst, sr)
+        if rex != 0x40:
+            x86_emit_byte(e, rex)
+        x86_emit_bytes(e, [0x0F, 0x22, 0xC0 + (cr_dst & 7) * 8 + (sr & 7)])
+        return
+    mr_s = x86_asm_strip_mem_reg(src_s)
+    if dr >= 0 and mr_s >= 0:
+        x86_asm_emit_mem_rr(e, 0x8B, dr, mr_s)
+        return
+    mr_d = x86_asm_strip_mem_reg(dst_s)
+    if mr_d >= 0 and sr >= 0:
+        x86_asm_emit_mem_rr(e, 0x89, sr, mr_d)
+        return
+    if dr >= 0:
+        ok_arr = [0]
+        imm = x86_asm_parse_imm(src_s, ok_arr)
+        if ok_arr[0] == 1:
+            if imm >= -2147483648 and imm <= 2147483647:
+                x86_emit_bytes(e, [x86_asm_rex(1, 0, dr), 0xC7, 0xC0 + (dr & 7)])
+                x86_emit_i32(e, imm)
+            else:
+                x86_emit_bytes(e, [x86_asm_rex(1, 0, dr), 0xB8 + (dr & 7)])
+                x86_emit_qword(e, imm)
+            return
+        x86_asm_load_var_reg(e, src_s, dr)
+        return
+    if sr >= 0:
+        x86_asm_store_reg_var(e, sr, dst_s)
+
+fn x86_asm_emit_zero_op(e: X86Emitter, mnem: str): int:
+    idx = x86_asm_table_find("|nop|cli|sti|hlt|ret|pause|iretq|mfence|lfence|sfence|wbinvd|swapgs|cpuid|rdtsc|rdmsr|wrmsr|syscall|pushfq|popfq|vmx_off|vm_launch|vm_resume|iret|fence|sysretq|", mnem)
+    if idx < 0:
+        return 0
+    bytes_tbl = [1, 0x90, 0, 0, 1, 0xFA, 0, 0, 1, 0xFB, 0, 0, 1, 0xF4, 0, 0, 1, 0xC3, 0, 0, 2, 0xF3, 0x90, 0, 2, 0x48, 0xCF, 0, 3, 0x0F, 0xAE, 0xF0, 3, 0x0F, 0xAE, 0xE8, 3, 0x0F, 0xAE, 0xF8, 2, 0x0F, 0x09, 0, 3, 0x0F, 0x01, 0xF8, 2, 0x0F, 0xA2, 0, 2, 0x0F, 0x31, 0, 2, 0x0F, 0x32, 0, 2, 0x0F, 0x30, 0, 2, 0x0F, 0x05, 0, 1, 0x9C, 0, 0, 1, 0x9D, 0, 0, 3, 0x0F, 0x01, 0xC4, 3, 0x0F, 0x01, 0xC2, 3, 0x0F, 0x01, 0xC3, 2, 0x48, 0xCF, 0, 3, 0x0F, 0xAE, 0xF0, 3, 0x48, 0x0F, 0x07]
+    base = idx * 4
+    blen = bytes_tbl[base]
+    bi = 0
+    while bi < blen:
+        x86_emit_byte(e, bytes_tbl[base + 1 + bi])
+        bi = bi + 1
+    return 1
+
+fn x86_asm_emit_one_insn(e: X86Emitter, raw: str):
+    t = x86_asm_trim(raw)
+    if t == "":
+        return
+    parts = x86_asm_split_first_space(t)
+    mnem = parts[0]
+    rest = parts[1]
+    if x86_asm_emit_zero_op(e, mnem) == 1:
+        return
+    if x86_str_eq(mnem, "db") == 1:
+        bparts = x86_asm_split(rest, 44, 0)
+        bi = 0
+        ok_b = [0]
+        while bi < len(bparts):
+            bv = x86_asm_parse_imm(bparts[bi], ok_b)
+            if ok_b[0] == 1:
+                x86_emit_byte(e, bv & 0xFF)
+            bi = bi + 1
+        return
+
+    ops = x86_asm_split(rest, 44, 0)
+    if len(ops) == 1:
+        op0 = ops[0]
+        mr0 = x86_asm_strip_mem_reg(op0)
+        sm_idx = x86_asm_table_find("|lgdt|lidt|invlpg|", mnem)
+        if sm_idx >= 0 and mr0 >= 0:
+            sm_exts = [2, 3, 7]
+            x86_asm_emit_sys_mem(e, sm_exts[sm_idx], mr0)
+            return
+        r0 = x86_asm_reg_id(op0)
+        if r0 >= 0:
+            if x86_str_eq(mnem, "ltr") == 1:
+                if r0 >= 8:
+                    x86_emit_byte(e, 0x41)
+                x86_emit_bytes(e, [0x0F, 0x00, 0xD8 + (r0 & 7)])
+            elif x86_str_eq(mnem, "push") == 1:
+                x86_asm_emit_push_reg(e, r0)
+            elif x86_str_eq(mnem, "pop") == 1:
+                x86_asm_emit_pop_reg(e, r0)
+            else:
+                u1_idx = x86_asm_table_find("|inc|dec|neg|not|", mnem)
+                if u1_idx >= 0:
+                    u1_ops = [0xFF, 0xFF, 0xF7, 0xF7]
+                    u1_exts = [0xC0, 0xC8, 0xD8, 0xD0]
+                    x86_emit_bytes(e, [x86_asm_rex(1, 0, r0), u1_ops[u1_idx], u1_exts[u1_idx] + (r0 & 7)])
+        return
+
+    if len(ops) >= 2:
+        d = ops[0]
+        s = ops[1]
+        if x86_str_eq(mnem, "mov") == 1:
+            x86_asm_emit_mov(e, d, s)
+            return
+        alu_idx = x86_asm_table_find("|add|or|and|sub|xor|cmp|", mnem)
+        if alu_idx >= 0:
+            rr_ops = [0x01, 0x09, 0x21, 0x29, 0x31, 0x39]
+            alu_exts = [0, 1, 4, 5, 6, 7]
+            x86_asm_emit_alu(e, rr_ops[alu_idx], alu_exts[alu_idx], d, s)
+            return
+        if x86_str_eq(mnem, "in") == 1:
+            if x86_str_eq(d, "ax") == 1:
+                x86_emit_byte(e, 0x66)
+            if x86_str_eq(s, "dx") == 1:
+                if x86_str_eq(d, "al") == 1:
+                    x86_emit_byte(e, 0xEC)
+                else:
+                    x86_emit_byte(e, 0xED)
+            else:
+                ok_p = [0]
+                pv = x86_asm_parse_imm(s, ok_p)
+                if x86_str_eq(d, "al") == 1:
+                    x86_emit_bytes(e, [0xE4, pv & 0xFF])
+                else:
+                    x86_emit_bytes(e, [0xE5, pv & 0xFF])
+            return
+        if x86_str_eq(mnem, "out") == 1:
+            if x86_str_eq(s, "ax") == 1:
+                x86_emit_byte(e, 0x66)
+            if x86_str_eq(d, "dx") == 1:
+                if x86_str_eq(s, "al") == 1:
+                    x86_emit_byte(e, 0xEE)
+                else:
+                    x86_emit_byte(e, 0xEF)
+            else:
+                ok_p = [0]
+                pv = x86_asm_parse_imm(d, ok_p)
+                if x86_str_eq(s, "al") == 1:
+                    x86_emit_bytes(e, [0xE6, pv & 0xFF])
+                else:
+                    x86_emit_bytes(e, [0xE7, pv & 0xFF])
+            return
+        dr = x86_asm_reg_id(d)
+        if x86_str_eq(mnem, "imul") == 1 and dr >= 0:
+            sr = x86_asm_reg_id(s)
+            if sr >= 0:
+                x86_emit_bytes(e, [x86_asm_rex(1, dr, sr), 0x0F, 0xAF, 0xC0 + (dr & 7) * 8 + (sr & 7)])
+            else:
+                ok_i = [0]
+                iv = x86_asm_parse_imm(s, ok_i)
+                if ok_i[0] == 1:
+                    x86_emit_bytes(e, [x86_asm_rex(1, dr, dr), 0x69, 0xC0 + (dr & 7) * 8 + (dr & 7)])
+                    x86_emit_i32(e, iv)
+            return
+        if dr >= 0 and (x86_str_eq(mnem, "shl") == 1 or x86_str_eq(mnem, "shr") == 1):
+            ok_sh = [0]
+            shv = x86_asm_parse_imm(s, ok_sh)
+            ext_sh = 4
+            if x86_str_eq(mnem, "shr") == 1:
+                ext_sh = 5
+            if ok_sh[0] == 1:
+                x86_emit_bytes(e, [x86_asm_rex(1, 0, dr), 0xC1, 0xC0 + ext_sh * 8 + (dr & 7), shv & 0xFF])
+            return
+    x86_emit_byte(e, 0x90)
+
+fn x86_emit_ext_asm(e: X86Emitter, inst: NthIRInst):
+    out_regs = []
+    out_vars = []
+    clob_gprs = []
+    cmt = inst.comment
+    if x86_str_starts_with(cmt, "ext|") == 1:
+        segs = x86_asm_split(cmt, 124, 1)
+        if len(segs) >= 2 and segs[1] != "":
+            opairs = x86_asm_split(segs[1], 44, 0)
+            oi = 0
+            while oi < len(opairs):
+                kv = x86_asm_split(opairs[oi], 58, 1)
+                if len(kv) >= 2:
+                    or_id = x86_asm_reg_id(kv[0])
+                    if or_id >= 0:
+                        out_regs.append(or_id)
+                        out_vars.append(kv[1])
+                oi = oi + 1
+        if len(segs) >= 3 and segs[2] != "":
+            cparts = x86_asm_split(segs[2], 44, 0)
+            ci = 0
+            while ci < len(cparts):
+                cr = x86_asm_reg_id(cparts[ci])
+                if cr == 3 or (cr >= 12 and cr <= 15):
+                    clob_gprs.append(cr)
+                ci = ci + 1
+
+    nc = len(clob_gprs)
+    ci = 0
+    while ci < nc:
+        x86_asm_emit_push_reg(e, clob_gprs[ci])
+        ci = ci + 1
+
+    // Push inputs onto stack then pop into target registers
+    in_cnt = len(inst.args)
+    in_regs = []
+    ii = 0
+    while ii < in_cnt:
+        x86_load_vreg_rax(e, inst.args[ii])
+        x86_emit_byte(e, 0x50)
+        in_r = 0
+        if ii < len(inst.param_names):
+            pn = inst.param_names[ii]
+            if x86_str_starts_with(pn, "in:") == 1:
+                pr = x86_asm_reg_id(pn[3:len(pn)])
+                if pr >= 0:
+                    in_r = pr
+        in_regs.append(in_r)
+        ii = ii + 1
+    ri = in_cnt - 1
+    while ri >= 0:
+        x86_asm_emit_pop_reg(e, in_regs[ri])
+        ri = ri - 1
+
+    // Execute semicolon-separated assembly template
+    insns = x86_asm_split(inst.label, 59, 0)
+    ki = 0
+    while ki < len(insns):
+        x86_asm_emit_one_insn(e, insns[ki])
+        ki = ki + 1
+
+    no = len(out_regs)
+    oi = 0
+    while oi < no:
+        x86_asm_emit_push_reg(e, out_regs[oi])
+        oi = oi + 1
+
+    // Restore clobbered callee-saved registers before storing outputs so clobber never overwrites out dest
+    cj = 0
+    while cj < nc:
+        x86_asm_emit_load_reg_rsp_off(e, clob_gprs[cj], (no + nc - 1 - cj) * 8)
+        cj = cj + 1
+
+    si = no - 1
+    while si >= 0:
+        x86_emit_byte(e, 0x58)
+        ov = out_vars[si]
+        if ov != "":
+            x86_asm_store_reg_var(e, 0, ov)
+        if si == 0 and inst.dest >= 0:
+            x86_store_rax_vreg(e, inst.dest)
+        si = si - 1
+
+    if nc > 0:
+        x86_emit_bytes(e, [0x48, 0x83, 0xC4, (nc * 8) & 0xFF])
+    x86_inv_rax(e)
+    if no == 0 and inst.dest >= 0:
+        x86_emit_xor_eax_eax(e)
+        x86_store_rax_vreg(e, inst.dest)
+
+fn x86_emit_hw_load_2args_rdi_rax(e: X86Emitter, ia: array):
+    if len(ia) >= 2:
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_byte(e, 0x50)
+        x86_load_vreg_rax(e, ia[1])
+        x86_emit_byte(e, 0x5F)
+
+fn x86_hw_push3_load4(e: X86Emitter, ia: array):
+    i = 0
+    while i < 3:
+        x86_load_vreg_rax(e, ia[i])
+        x86_emit_byte(e, 0x50)
+        i = i + 1
+    x86_load_vreg_rax(e, ia[3])
+
+fn x86_emit_hw_asm(e: X86Emitter, inst: NthIRInst):
+    m = inst.label[5:len(inst.label)]
+    ia = inst.args
+    has_dest = 1
+    in_idx = x86_asm_table_find("|inb|in8|inw|in16|inl|in32|", m)
+    out_idx = x86_asm_table_find("|outb|out8|outw|out16|outl|out32|", m)
+    rcr_idx = x86_asm_table_find("|read_cr0|read_cr2|read_cr3|read_cr4|", m)
+    wcr_idx = x86_asm_table_find("|write_cr0|write_cr2|write_cr3|write_cr4|", m)
+    dt_idx = x86_asm_table_find("|lgdt|lidt|invlpg|", m)
+    if x86_asm_table_find("|cli|sti|hlt|pause|mfence|lfence|sfence|wbinvd|swapgs|sysretq|iret|iretq|fence|vmx_off|vm_launch|vm_resume|", m) >= 0:
+        x86_asm_emit_zero_op(e, m)
+        has_dest = 0
+    elif x86_str_eq(m, "compiler_barrier") == 1:
+        has_dest = 0
+    elif in_idx >= 0:
+        in_sz = in_idx / 2
+        x86_load_vreg_rax(e, ia[0])
+        if in_sz == 0:
+            x86_emit_bytes(e, [0x89, 0xC2, 0x31, 0xC0, 0xEC])
+        elif in_sz == 1:
+            x86_emit_bytes(e, [0x89, 0xC2, 0x31, 0xC0, 0x66, 0xED])
+        else:
+            x86_emit_bytes(e, [0x89, 0xC2, 0xED])
+    elif out_idx >= 0:
+        out_sz = out_idx / 2
+        x86_emit_hw_load_2args_rdi_rax(e, ia)
+        if out_sz == 0:
+            x86_emit_bytes(e, [0x89, 0xFA, 0xEE])
+        elif out_sz == 1:
+            x86_emit_bytes(e, [0x89, 0xFA, 0x66, 0xEF])
+        else:
+            x86_emit_bytes(e, [0x89, 0xFA, 0xEF])
+        has_dest = 0
+    elif rcr_idx >= 0:
+        crm = [0xC0, 0xD0, 0xD8, 0xE0]
+        x86_emit_bytes(e, [0x0F, 0x20, crm[rcr_idx]])
+    elif wcr_idx >= 0:
+        wrm = [0xC0, 0xD0, 0xD8, 0xE0]
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_bytes(e, [0x0F, 0x22, wrm[wcr_idx]])
+        has_dest = 0
+    elif dt_idx >= 0:
+        dtm = [0x10, 0x18, 0x38]
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_bytes(e, [0x0F, 0x01, dtm[dt_idx]])
+        has_dest = 0
+    elif x86_str_eq(m, "rdtsc") == 1:
+        x86_emit_bytes(e, [0x0F, 0x31, 0x48, 0xC1, 0xE2, 0x20, 0x48, 0x09, 0xD0])
+    elif x86_str_eq(m, "cpuid") == 1 or x86_str_starts_with(m, "cpuid_") == 1:
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_bytes(e, [0x53, 0x31, 0xC9, 0x0F, 0xA2])
+        cp_idx = x86_asm_table_find("|cpuid_ebx|cpuid_ecx|cpuid_edx|", m)
+        if cp_idx >= 0:
+            cp_op = [0xD8, 0xC8, 0xD0]
+            x86_emit_bytes(e, [0x89, cp_op[cp_idx]])
+        x86_emit_byte(e, 0x5B)
+    elif x86_str_eq(m, "rdmsr") == 1:
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_bytes(e, [0x89, 0xC1, 0x0F, 0x32, 0x48, 0xC1, 0xE2, 0x20, 0x48, 0x09, 0xD0])
+    elif x86_str_eq(m, "wrmsr") == 1:
+        x86_emit_hw_load_2args_rdi_rax(e, ia)
+        x86_emit_bytes(e, [0x89, 0xF9, 0x48, 0x89, 0xC2, 0x48, 0xC1, 0xEA, 0x20, 0x0F, 0x30])
+        has_dest = 0
+    elif x86_str_eq(m, "read_rsp") == 1:
+        x86_emit_bytes(e, [0x48, 0x89, 0xE0])
+    elif x86_str_eq(m, "read_rflags") == 1:
+        x86_emit_bytes(e, [0x9C, 0x58])
+    elif x86_str_eq(m, "write_rflags") == 1:
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_bytes(e, [0x50, 0x9D])
+        has_dest = 0
+    elif x86_str_eq(m, "read_cs") == 1:
+        x86_emit_bytes(e, [0x31, 0xC0, 0x8C, 0xC8])
+    elif x86_str_eq(m, "ltr") == 1:
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_bytes(e, [0x0F, 0x00, 0xD8])
+        has_dest = 0
+    elif x86_str_eq(m, "bswap32") == 1:
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_bytes(e, [0x0F, 0xC8])
+    elif x86_str_eq(m, "bswap64") == 1:
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_bytes(e, [0x48, 0x0F, 0xC8])
+    elif x86_str_eq(m, "popcnt") == 1:
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_bytes(e, [0xF3, 0x48, 0x0F, 0xB8, 0xC0])
+    else:
+        has_dest = x86_emit_hw_ext_asm(e, m, ia)
+
+    x86_inv_rax(e)
+    d = inst.dest
+    if has_dest == 1 and d >= 0:
+        x86_store_rax_vreg(e, d)
+    elif d >= 0:
+        x86_emit_xor_eax_eax(e)
+        x86_store_rax_vreg(e, d)
+
+fn x86_emit_hw_ext_asm(e: X86Emitter, m: str, ia: array): int:
+    mr_idx = x86_asm_table_find("|mmio_read8|peek_raw|mmio_read16|mmio_read16|mmio_read32|mmio_read32|mmio_read64|mmio_read|", m)
+    mw_idx = x86_asm_table_find("|mmio_write8|poke_raw|mmio_write16|mmio_write16|mmio_write32|mmio_write32|mmio_write64|mmio_write|stream_write|", m)
+    res = 0
+    if mr_idx >= 0:
+        ms = mr_idx / 2
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_bytes(e, [0x48, 0x89, 0xC7])
+        if ms == 0:
+            x86_emit_bytes(e, [0x48, 0x0F, 0xB6, 0x07])
+        elif ms == 1:
+            x86_emit_bytes(e, [0x48, 0x0F, 0xB7, 0x07])
+        elif ms == 2:
+            x86_emit_bytes(e, [0x8B, 0x07])
+        else:
+            x86_emit_bytes(e, [0x48, 0x8B, 0x07])
+        res = 1
+    elif mw_idx >= 0:
+        ws = mw_idx / 2
+        x86_emit_hw_load_2args_rdi_rax(e, ia)
+        if ws == 0:
+            x86_emit_bytes(e, [0x88, 0x07])
+        elif ws == 1:
+            x86_emit_bytes(e, [0x66, 0x89, 0x07])
+        elif ws == 2:
+            x86_emit_bytes(e, [0x89, 0x07])
+        else:
+            x86_emit_bytes(e, [0x48, 0x89, 0x07])
+    elif x86_str_eq(m, "serial_init") == 1:
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_bytes(e, [0x89, 0xC2, 0x48, 0x89, 0xD7])
+        x86_emit_bytes(e, [0x8D, 0x57, 1, 0xB0, 0x00, 0xEE, 0x8D, 0x57, 3, 0xB0, 0x80, 0xEE])
+        x86_emit_bytes(e, [0x8D, 0x57, 0, 0xB0, 0x03, 0xEE, 0x8D, 0x57, 1, 0xB0, 0x00, 0xEE])
+        x86_emit_bytes(e, [0x8D, 0x57, 3, 0xB0, 0x03, 0xEE, 0x8D, 0x57, 2, 0xB0, 0xC7, 0xEE, 0x8D, 0x57, 4, 0xB0, 0x0B, 0xEE])
+    elif x86_str_eq(m, "serial_putc") == 1:
+        x86_emit_hw_load_2args_rdi_rax(e, ia)
+        x86_emit_bytes(e, [0x50, 0xB9, 0xFF, 0xFF, 0x00, 0x00, 0x8D, 0x57, 0x05])
+        wp = len(e.code)
+        x86_emit_bytes(e, [0xEC, 0xA8, 0x20, 0x75])
+        jnz_sp = len(e.code)
+        x86_emit_byte(e, 0)
+        x86_emit_bytes(e, [0xFF, 0xC9, 0x75])
+        x86_emit_byte(e, (wp - (len(e.code) + 1)) & 0xFF)
+        x86_patch_i8(e.code, jnz_sp, len(e.code) - (jnz_sp + 1))
+        x86_emit_bytes(e, [0x58, 0x89, 0xFA, 0xEE])
+    elif x86_str_eq(m, "idt_set_gate") == 1 and len(ia) >= 4:
+        x86_hw_push3_load4(e, ia)
+        x86_emit_bytes(e, [0x59, 0x5E, 0x5F])
+        x86_emit_bytes(e, [0x48, 0xC1, 0xE6, 0x04, 0x48, 0x01, 0xF7, 0x66, 0x89, 0x0F])
+        x86_emit_bytes(e, [0x66, 0xC7, 0x47, 0x02, 0x08, 0x00, 0xC6, 0x47, 0x04, 0x00, 0x88, 0x47, 0x05])
+        x86_emit_bytes(e, [0x48, 0x89, 0xC8, 0x48, 0xC1, 0xE8, 0x10, 0x66, 0x89, 0x47, 0x06])
+        x86_emit_bytes(e, [0x48, 0xC1, 0xE8, 0x10, 0x89, 0x47, 0x08, 0xC7, 0x47, 0x0C, 0x00, 0x00, 0x00, 0x00])
+    elif x86_str_eq(m, "prefetch") == 1:
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_bytes(e, [0x0F, 0x18, 0x08])
+    elif x86_str_eq(m, "vmx_on") == 1:
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_bytes(e, [0x50, 0xF3, 0x0F, 0xC7, 0x34, 0x24, 0x58])
+    return res
+
+fn x86_emit_vga_asm(e: X86Emitter, inst: NthIRInst):
+    m = inst.label[6:len(inst.label)]
+    ia = inst.args
+    if x86_str_eq(m, "clear") == 1 and len(ia) >= 1:
+        x86_load_vreg_rax(e, ia[0])
+        x86_emit_bytes(e, [0x25, 0xFF, 0x00, 0x00, 0x00, 0xC1, 0xE0, 0x08, 0x0D, 0x20, 0x00, 0x00, 0x00, 0x48, 0xBF])
+        x86_emit_qword(e, 0xB8000)
+        x86_emit_bytes(e, [0xB9, 0xD0, 0x07, 0x00, 0x00, 0x66, 0xF3, 0xAB])
+    elif (x86_str_eq(m, "put") == 1 or x86_str_eq(m, "put_char") == 1) and len(ia) >= 4:
+        x86_hw_push3_load4(e, ia)
+        x86_emit_bytes(e, [0x5A, 0x5E, 0x5F])
+        x86_emit_bytes(e, [0x48, 0x6B, 0xF6, 80, 0x48, 0x01, 0xFE, 0x48, 0xD1, 0xE6, 0x48, 0xBF])
+        x86_emit_qword(e, 0xB8000)
+        x86_emit_bytes(e, [0x48, 0x01, 0xF7, 0x81, 0xE2, 0xFF, 0x00, 0x00, 0x00, 0x25, 0xFF, 0x00, 0x00, 0x00, 0xC1, 0xE0, 0x08, 0x09, 0xD0, 0x66, 0x89, 0x07])
+    elif (x86_str_eq(m, "print") == 1 or x86_str_eq(m, "print_at") == 1) and len(ia) >= 4:
+        x86_hw_push3_load4(e, ia)
+        x86_emit_bytes(e, [0x41, 0x58, 0x5E, 0x5F])
+        x86_emit_bytes(e, [0x49, 0x89, 0xC1, 0x49, 0xC1, 0xE1, 0x08])
+        lt = len(e.code)
+        x86_emit_bytes(e, [0x41, 0x0F, 0xB6, 0x00, 0x84, 0xC0, 0x74])
+        jz_d = len(e.code)
+        x86_emit_byte(e, 0)
+        x86_emit_bytes(e, [0x49, 0xFF, 0xC0, 0x3C, 0x0A, 0x75])
+        jne_nl = len(e.code)
+        x86_emit_byte(e, 0)
+        x86_emit_bytes(e, [0x48, 0x31, 0xFF, 0x48, 0xFF, 0xC6, 0xEB])
+        j_nxt = len(e.code)
+        x86_emit_byte(e, 0)
+        x86_patch_i8(e.code, jne_nl, len(e.code) - (jne_nl + 1))
+        x86_emit_bytes(e, [0x48, 0x6B, 0xD6, 80, 0x48, 0x01, 0xFA, 0x48, 0xD1, 0xE2, 0x49, 0xBB])
+        x86_emit_qword(e, 0xB8000)
+        x86_emit_bytes(e, [0x4C, 0x01, 0xDA, 0x66, 0x44, 0x09, 0xC8, 0x66, 0x89, 0x02, 0x48, 0xFF, 0xC7, 0x48, 0x83, 0xFF, 80, 0x7C])
+        jl_c = len(e.code)
+        x86_emit_byte(e, 0)
+        x86_emit_bytes(e, [0x48, 0x31, 0xFF, 0x48, 0xFF, 0xC6])
+        x86_patch_i8(e.code, jl_c, len(e.code) - (jl_c + 1))
+        x86_patch_i8(e.code, j_nxt, len(e.code) - (j_nxt + 1))
+        x86_emit_byte(e, 0xEB)
+        x86_emit_byte(e, (lt - (len(e.code) + 1)) & 0xFF)
+        x86_patch_i8(e.code, jz_d, len(e.code) - (jz_d + 1))
+    x86_inv_rax(e)
+    d = inst.dest
+    if d >= 0:
+        x86_emit_xor_eax_eax(e)
+        x86_store_rax_vreg(e, d)
+
+fn x86_emit_sys_exit_rax(e: X86Emitter):
+    global g_x86_kernel_mode
+    if g_x86_kernel_mode > 0:
+        x86_emit_bytes(e, [0xFA, 0xF4, 0xEB, 0xFD])
+        return
+    // mov rdi, rax (48 89 C7)
+    x86_emit_byte(e, 0x48)
+    x86_emit_byte(e, 0x89)
+    x86_emit_byte(e, 0xC7)
+    // mov rax, 60 (48 C7 C0 3C 00 00 00)
+    x86_emit_byte(e, 0x48)
+    x86_emit_byte(e, 0xC7)
+    x86_emit_byte(e, 0xC0)
+    x86_emit_i32(e, 60)
+    // syscall (0F 05)
+    x86_emit_byte(e, 0x0F)
+    x86_emit_byte(e, 0x05)
+
+fn x86_init_emitter(e: X86Emitter, prog: NthIRProgram):
+    global g_ra, g_ra_remat_ep, g_ra_remat_val, g_x86_exported_names, g_x86_exported_offs, g_x86_text_only_len, g_x86_colored_total, g_x86_spilled_total
+    g_x86_exported_names = []
+    g_x86_exported_offs = []
+    g_x86_text_only_len = 0
+    g_x86_colored_total = 0
+    g_x86_spilled_total = 0
+    g_ra_remat_ep = []
+    g_ra_remat_val = []
+    e.code = []
+    e.str_pool = []
+    e.str_pool_texts = []
+    e.str_pool_offsets = []
+    e.str_fixup_pos = []
+    e.str_fixup_off = []
+    e.in_func = 0
+    e.var_names = []
+    e.var_map = hash_map_new(1024)
+    e.lbl_names = []
+    e.lbl_offsets = []
+    e.lbl_map = hash_map_new(1024)
+    e.fixup_positions = []
+    e.fixup_labels = []
+    e.global_names = []
+    e.global_map = hash_map_new(1024)
+    e.current_params = []
+    e.vreg_epoch = []
+    e.vreg_slot = []
+    e.cur_epoch = 1
+    e.cur_vreg_cnt = 0
+    e.var_epoch = []
+    e.var_slot_arr = []
+    e.fn_epoch = 1
+    e.top_slot_cnt = 0
+    e.frame_imm_pos = 0
+    e.top_frame_imm_pos = 0
+    e.var_glob_epoch = []
+    e.var_assign_epoch = []
+    e.prog_insts = prog.insts
+    e.prog_count = prog.count
+    e.cur_inst_idx = 0
+    g_ra = X86RegState([], [], [], [], [], 0, 0, -1, "", [], [], [], [], [], [], [], [], [], 0, [])
+
+    max_vr = prog.next_vreg + 32
+    vi = 0
+    while vi < max_vr:
+        e.vreg_epoch.append(0)
+        e.vreg_slot.append(0)
+        g_ra.vreg_reg_epoch.append(0)
+        g_ra.vreg_phys.append(-1)
+        g_ra.vr_to_iv.append(-1)
+        g_ra.vr_stamp.append(0)
+        g_ra_remat_ep.append(0)
+        g_ra_remat_val.append(0)
+        vi = vi + 1
+
+fn x86_emit_object(e: X86Emitter, prog: NthIRProgram): array:
+    global g_ra, g_x86_kernel_mode, g_x86_exported_names, g_x86_exported_offs, g_x86_text_only_len, IR_FUNC_BEGIN, IR_FUNC_END, IR_STORE_VAR, IR_LOAD_VAR
+    x86_init_emitter(e, prog)
+
+    // Register 'args' global early so argv array is always available
+    args_gaddr = x86_global_addr(e, "args")
+
+    // Pre-scan top-level statements outside functions to register all static globals
+    scan_in_fn = 0
+    si = 0
+    while si < prog.count:
+        sinst = prog.insts[si]
+        op = ir_inst_get_op(sinst)
+        if op == 43 or op == IR_FUNC_BEGIN:
+            scan_in_fn = scan_in_fn + 1
+        elif op == 44 or op == IR_FUNC_END:
+            if scan_in_fn > 0:
+                scan_in_fn = scan_in_fn - 1
+        elif scan_in_fn == 0:
+            if op == 8 or op == IR_STORE_VAR or op == 7 or op == IR_LOAD_VAR:
+                lbl = ir_inst_get_label(sinst)
+                x86_global_addr(e, lbl)
+        si = si + 1
+
+    if g_x86_kernel_mode > 0:
+        if g_x86_kernel_mode == 1:
+            // Bare-metal Multiboot2 kernel entry: lgdt [0x1000B8]; ds/es/ss = 0x10; rsp = 0x200000
+            x86_emit_bytes(e, [0x0F, 0x01, 0x14, 0x25, 0xB8, 0x00, 0x10, 0x00])
+            x86_emit_bytes(e, [0x66, 0xB8, 0x10, 0x00, 0x8E, 0xD8, 0x8E, 0xC0, 0x8E, 0xD0])
+            x86_emit_bytes(e, [0x48, 0xBC])
+            x86_emit_qword(e, 0x200000)
+        e.top_frame_imm_pos = x86_emit_prologue(e)
+    else:
+        // Capture argc (r12) and argv (r13) from Linux entry stack before prologue shifts rsp
+        x86_emit_bytes(e, [0x4C, 0x8B, 0x24, 0x24])             // mov r12, [rsp]
+        x86_emit_bytes(e, [0x4C, 0x8D, 0x6C, 0x24, 0x08])       // lea r13, [rsp + 8]
+
+        e.top_frame_imm_pos = x86_emit_prologue(e)
+
+        // Map 128KB RW memory at fixed address 0x600000 for GC header and static global variables
+        // sys_mmap(0x600000, 131072, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED, -1, 0)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0xBF)
+        x86_emit_qword(e, 0x600000)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0xC7)
+        x86_emit_byte(e, 0xC6)
+        x86_emit_i32(e, 131072)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0xC7)
+        x86_emit_byte(e, 0xC2)
+        x86_emit_i32(e, 3)
+        x86_emit_byte(e, 0x49)
+        x86_emit_byte(e, 0xC7)
+        x86_emit_byte(e, 0xC2)
+        x86_emit_i32(e, 0x32)
+        x86_emit_byte(e, 0x49)
+        x86_emit_byte(e, 0xC7)
+        x86_emit_byte(e, 0xC0)
+        x86_emit_i32(e, -1)
+        x86_emit_byte(e, 0x4D)
+        x86_emit_byte(e, 0x31)
+        x86_emit_byte(e, 0xC9)
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0xC7)
+        x86_emit_byte(e, 0xC0)
+        x86_emit_i32(e, 9)
+        x86_emit_byte(e, 0x0F)
+        x86_emit_byte(e, 0x05)
+
+        x86_emit_gc_init(e)
+
+        // Populate global 'args' array from r12 (argc) and r13 (argv)
+        x86_emit_mmap(e, 1048576)
+        x86_emit_bytes(e, [0x48, 0xB9, 0x59, 0x41, 0x52, 0x52, 0x41, 0x48, 0x54, 0x4E, 0x48, 0x89, 0x48, 0x08, 0x48, 0x83, 0xC0, 0x10])
+        x86_emit_bytes(e, [0x4C, 0x89, 0x20])                   // mov [rax], r12
+        x86_emit_bytes(e, [0x48, 0xC7, 0xC1, 0xB8, 0xFF, 0x01, 0x00]) // mov rcx, 131000
+        x86_emit_bytes(e, [0x48, 0x89, 0x48, 0x08])             // mov [rax+8], rcx
+        x86_emit_bytes(e, [0x31, 0xC9])                         // xor ecx, ecx
+        x86_emit_bytes(e, [0x4C, 0x39, 0xE1])                   // cmp rcx, r12
+        x86_emit_bytes(e, [0x7D, 0x0F])                         // jge +15
+        x86_emit_bytes(e, [0x49, 0x8B, 0x5C, 0xCD, 0x00])       // mov rbx, [r13 + rcx*8]
+        x86_emit_bytes(e, [0x48, 0x89, 0x5C, 0xC8, 0x10])       // mov [rax + rcx*8 + 16], rbx
+        x86_emit_bytes(e, [0x48, 0xFF, 0xC1])                   // inc rcx
+        x86_emit_bytes(e, [0xEB, 0xEC])                         // jmp -20
+        x86_emit_byte(e, 0x48)
+        x86_emit_byte(e, 0xBB)
+        x86_emit_qword(e, args_gaddr)
+        x86_emit_bytes(e, [0x48, 0x89, 0x03])                   // mov [rbx], rax
 
     i = 0
-    jabtak i < prog.count:
-        inst = prog.insts[i]
-        agar inst.op == IR_CONST_INT:
-            agar inst.imm == 0:
-                x86_emit_xor_eax_eax(e)
-            warna:
-                x86_emit_mov_rax_imm64(e, inst.imm)
-        elif inst.op == IR_RET:
-            x86_emit_epilogue(e)
-        elif inst.op == IR_PGO_PROBE:
-            // Emit call to pgo_probe(inst.imm)
-            // ... (implement call)
+    while i < prog.count:
+        e.cur_inst_idx = i
+        x86_emit_inst(e, prog.insts[i])
         i = i + 1
 
-    give x86_peephole_optimize(e.code)
+    top_bytes = ((e.top_slot_cnt + 9) / 2) * 16
+    if top_bytes < 4096:
+        top_bytes = 4096
+    x86_patch_i32(e.code, e.top_frame_imm_pos, top_bytes)
 
-fn finalize(e: X86Emitter) -> bool:
-    give true
+    if g_x86_kernel_mode > 0:
+        // Bare-metal kernel halt loop: cli; hlt; jmp -3
+        x86_emit_bytes(e, [0xFA, 0xF4, 0xEB, 0xFD])
+    else:
+        // Always terminate ELF64 _start cleanly via Linux sys_exit(0)
+        x86_emit_xor_eax_eax(e)
+        x86_emit_sys_exit_rax(e)
 
-fn register_x86_64_backend():
-    register_backend("x86_64", X86Emitter([]))
+    user_code_end = len(e.code)
+
+    // Emit runtime support routines (zero-syscall COM1 runtime in bare-metal kernel mode)
+    if g_x86_kernel_mode == 0:
+        x86_emit_runtime_routines(e)
+    else:
+        x86_emit_kernel_runtime(e)
+
+    // Optimize code instructions with target- & runtime-guarded peephole before string pool
+    e.code = x86_peephole_optimize_safe(e.code, user_code_end, e.lbl_offsets)
+
+    // Append string constant pool to code
+    str_pool_start = len(e.code)
+    g_x86_text_only_len = str_pool_start
+    sp_i = 0
+    sp_cnt = len(e.str_pool)
+    while sp_i < sp_cnt:
+        e.code.append(e.str_pool[sp_i])
+        sp_i = sp_i + 1
+
+    // Patch all RIP-relative PIC string address fixups
+    sfix_i = 0
+    sfix_cnt = len(e.str_fixup_pos)
+    while sfix_i < sfix_cnt:
+        pos = e.str_fixup_pos[sfix_i]
+        off = e.str_fixup_off[sfix_i]
+        rel = (str_pool_start + off) - (pos + 4)
+        x86_patch_i32(e.code, pos, rel)
+        sfix_i = sfix_i + 1
+
+    // Resolve all branch & call fixups via O(1) Hash Map
+    f_idx = 0
+    f_cnt = len(e.fixup_positions)
+    while f_idx < f_cnt:
+        f_pos = e.fixup_positions[f_idx]
+        f_lbl: str = e.fixup_labels[f_idx]
+        target_off = hash_map_get(e.lbl_map, f_lbl, -1)
+        if target_off >= 0:
+            rel = target_off - (f_pos + 4)
+            x86_patch_i32(e.code, f_pos, rel)
+        else:
+            print("[Codegen Warning] Unresolved label fixup: ", f_lbl, " pos=", f_pos)
+        f_idx = f_idx + 1
+
+    return e.code
+
+fn x86_finalize(e: X86Emitter): int:
+    return len(e.code)
+
+fn x86_codegen_program(prog: NthIRProgram): array:
+    e = X86Emitter([], [], [], [], [], [], 0, [], hash_map_new(1024), [], [], hash_map_new(1024), [], [], [], hash_map_new(1024), [], [], [], 1, 0, [], [], 1, 0, 0, 0, [], [], [], 0, 0)
+    return x86_emit_object(e, prog)
+
+fn x86_collect_reg_stats(prog: NthIRProgram):
+    global IR_FUNC_BEGIN, IR_FUNC_END
+    e = X86Emitter([], [], [], [], [], [], 0, [], hash_map_new(1024), [], [], hash_map_new(1024), [], [], [], hash_map_new(1024), [], [], [], 1, 0, [], [], 1, 0, 0, 0, [], [], [], 0, 0)
+    x86_init_emitter(e, prog)
+    i = 0
+    while i < prog.count:
+        iop = ir_inst_get_op(prog.insts[i])
+        if iop == IR_FUNC_BEGIN:
+            depth = 1
+            j = i + 1
+            while j < prog.count and depth > 0:
+                jop = ir_inst_get_op(prog.insts[j])
+                if jop == IR_FUNC_BEGIN:
+                    depth = depth + 1
+                elif jop == IR_FUNC_END:
+                    depth = depth - 1
+                if depth == 0:
+                    break
+                j = j + 1
+            e.in_func = 1
+            e.fn_epoch = e.fn_epoch + 1
+            x86_reg_alloc_func(e, i, j)
+            i = j + 1
+        else:
+            sb = i
+            j = i + 1
+            while j < prog.count:
+                if ir_inst_get_op(prog.insts[j]) == IR_FUNC_BEGIN:
+                    break
+                j = j + 1
+            e.in_func = 1
+            e.fn_epoch = e.fn_epoch + 1
+            x86_reg_alloc_func(e, sb - 1, j)
+            i = j
+
+fn register_x86_64_backend(): int:
+    return register_backend("x86_64", 1)
+
+

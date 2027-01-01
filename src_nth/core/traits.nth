@@ -5,6 +5,7 @@
 
 import "src_nth/core/token.nth"
 import "src_nth/core/types.nth"
+import "src_nth/core/symbols.nth"
 
 struct TraitMethod:
     name: str
@@ -19,7 +20,7 @@ struct TraitMethod:
     col: int
 
 fn trait_method_new(name: str, param_count: int, ret_type: int, has_self: int, line: int, col: int): TraitMethod:
-    give TraitMethod(name, param_count, [], [], [], ret_type, "", has_self, line, col)
+    return TraitMethod(name, param_count, [], [], [], ret_type, "", has_self, line, col)
 
 struct TraitDef:
     name: str
@@ -31,7 +32,7 @@ struct TraitDef:
     col: int
 
 fn trait_def_new(name: str, parent_trait: str, line: int, col: int): TraitDef:
-    give TraitDef(name, parent_trait, [], [], 0, line, col)
+    return TraitDef(name, parent_trait, [], [], 0, line, col)
 
 fn trait_def_add_method(td: TraitDef, m: TraitMethod):
     td.methods.append(m)
@@ -47,7 +48,7 @@ struct TraitImpl:
     line: int
 
 fn trait_impl_new(trait_name: str, type_name: str, line: int): TraitImpl:
-    give TraitImpl(trait_name, type_name, [], [], 0, 0, line)
+    return TraitImpl(trait_name, type_name, [], [], 0, 0, line)
 
 fn trait_impl_add_method(ti: TraitImpl, m_name: str, mangled: str):
     ti.method_names.append(m_name)
@@ -59,20 +60,32 @@ struct TraitRegistry:
     impls: array
 
 fn trait_registry_new(): TraitRegistry:
-    give TraitRegistry([], [])
+    return TraitRegistry([], [])
 
 fn trait_registry_add_trait(reg: TraitRegistry, t: TraitDef):
     reg.traits.append(t)
 
+fn trait_def_get_name(td: TraitDef): str:
+    return td.name
+
+fn trait_def_get_parent(td: TraitDef): str:
+    return td.parent_trait
+
+fn trait_impl_get_trait_name(ti: TraitImpl): str:
+    return ti.trait_name
+
+fn trait_impl_get_type_name(ti: TraitImpl): str:
+    return ti.type_name
+
 fn trait_registry_find_trait(reg: TraitRegistry, name: str): TraitDef:
     count = len(reg.traits)
     i = 0
-    jabtak i < count:
+    while i < count:
         t = reg.traits[i]
-        agar t.name == name:
-            give t
+        if nth_str_eq(trait_def_get_name(t), name) == 1:
+            return t
         i = i + 1
-    give TraitDef("", "", [], [], 0, 0, 0)
+    return TraitDef("", "", [], [], 0, 0, 0)
 
 fn trait_registry_add_impl(reg: TraitRegistry, ti: TraitImpl):
     reg.impls.append(ti)
@@ -80,54 +93,89 @@ fn trait_registry_add_impl(reg: TraitRegistry, ti: TraitImpl):
 fn trait_registry_find_impl(reg: TraitRegistry, trait_name: str, type_name: str): TraitImpl:
     count = len(reg.impls)
     i = 0
-    jabtak i < count:
+    while i < count:
         ti = reg.impls[i]
-        agar ti.trait_name == trait_name and ti.type_name == type_name:
-            give ti
+        if nth_str_eq(trait_impl_get_trait_name(ti), trait_name) == 1 and nth_str_eq(trait_impl_get_type_name(ti), type_name) == 1:
+            return ti
         i = i + 1
-    give TraitImpl("", "", [], [], 0, 0, 0)
+    return TraitImpl("", "", [], [], 0, 0, 0)
 
-fn trait_verify_conformance(reg: TraitRegistry, td: TraitDef, st: StructDef, impl_methods: array): int:
-    // Check that every required trait method is implemented
+fn trait_def_get_method(td: TraitDef, idx: int): TraitMethod:
+    return td.methods[idx]
+
+fn trait_verify_conformance(reg: TraitRegistry, td: TraitDef, st: StructDef, ti: TraitImpl, symtab: SymbolTable): int:
+    // Check duplicate impls for same trait + type
+    t_name = trait_impl_get_trait_name(ti)
+    s_name = trait_impl_get_type_name(ti)
+    dup_cnt = 0
+    ri = 0
+    rcnt = len(reg.impls)
+    while ri < rcnt:
+        existing = reg.impls[ri]
+        if nth_str_eq(trait_impl_get_trait_name(existing), t_name) == 1 and nth_str_eq(trait_impl_get_type_name(existing), s_name) == 1:
+            dup_cnt = dup_cnt + 1
+        ri = ri + 1
+    if dup_cnt > 1:
+        print("[Error] duplicate impl of trait '", t_name, "' for struct '", s_name, "'")
+        return 0
+
+    // Check that every required trait method is implemented with matching signature
     m_idx = 0
-    jabtak m_idx < td.method_count:
-        tm = td.methods[m_idx]
+    while m_idx < td.method_count:
+        tm = trait_def_get_method(td, m_idx)
+        tm_name = tm.name
+        tm_params = tm.param_count
+        tm_ret = tm.ret_type
         found = 0
         im_idx = 0
-        im_count = len(impl_methods)
-        jabtak im_idx < im_count:
-            im_name = impl_methods[im_idx]
-            agar im_name == tm.name:
+        im_count = ti.method_count
+        while im_idx < im_count:
+            im_name = ti.method_names[im_idx]
+            if nth_str_eq(im_name, tm_name) == 1:
                 found = 1
-                ruk
+                mangled_name = ti.mangled_names[im_idx]
+                func_def = symtab_find_func(symtab, mangled_name)
+                if func_def.name != "":
+                    if func_def.param_count != tm_params:
+                        print("[Error] Trait method '", tm_name, "' parameter count mismatch (expected ", tm_params, ", got ", func_def.param_count, ")")
+                        return 0
+                    if func_def.ret_type != tm_ret:
+                        print("[Error] Trait method '", tm_name, "' return type mismatch")
+                        return 0
+                break
             im_idx = im_idx + 1
 
-        agar found == 0:
-            give 0 // Missing method: conformance failed
+        if found == 0:
+            print("[Error] Trait conformance failed: missing method '", tm_name, "'")
+            return 0
         m_idx = m_idx + 1
 
     // If trait inherits from parent trait, recursively check parent conformance
-    agar td.parent_trait != "":
-        parent = trait_registry_find_trait(reg, td.parent_trait)
-        agar parent.name != "":
-            give trait_verify_conformance(reg, parent, st, impl_methods)
+    parent_trait = trait_def_get_parent(td)
+    if nth_str_eq(parent_trait, "") == 0:
+        parent = trait_registry_find_trait(reg, parent_trait)
+        if nth_str_eq(trait_def_get_name(parent), "") == 0:
+            parent_impl = trait_registry_find_impl(reg, parent_trait, trait_impl_get_type_name(ti))
+            if nth_str_eq(trait_impl_get_trait_name(parent_impl), "") == 0:
+                return trait_verify_conformance(reg, parent, st, parent_impl, symtab)
+            return trait_verify_conformance(reg, parent, st, ti, symtab)
 
-    give 1 // All methods confirmed
+    return 1 // All methods confirmed
 
 fn trait_build_vtable(reg: TraitRegistry, td: TraitDef, ti: TraitImpl): array:
     vtable = []
     i = 0
-    jabtak i < td.method_count:
+    while i < td.method_count:
         tm = td.methods[i]
         j = 0
         placed = 0
-        jabtak j < ti.method_count:
-            agar ti.method_names[j] == tm.name:
+        while j < ti.method_count:
+            if nth_str_eq(ti.method_names[j], tm.name) == 1:
                 vtable.append(ti.mangled_names[j])
                 placed = 1
-                ruk
+                break
             j = j + 1
-        agar placed == 0:
+        if placed == 0:
             vtable.append("pure_virtual_trap")
         i = i + 1
-    give vtable
+    return vtable

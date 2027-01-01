@@ -1,0 +1,15 @@
+// Pure-NTH on-demand runtime: time module (Linux x86-64 syscalls)
+fn time__now(): int:
+    return syscall(201, 0)
+
+fn time__sleep_ms(ms: int): int:
+    if ms <= 0:
+        return 0
+    ts = raw.alloc(16)
+    sec = ms / 1000
+    nsec = (ms % 1000) * 1000000
+    poke64(ts, sec)
+    poke64(ts + 8, nsec)
+    syscall(35, ts, 0)
+    raw.free(ts, 16)
+    return 0

@@ -1,62 +1,62 @@
 # Edge Case & Security Vulnerability Regression Test Suite for NTH
-dikhao("=== STARTING COMPREHENSIVE VULNERABILITY & EDGE-CASE TEST SUITE ===")
+print("=== STARTING COMPREHENSIVE VULNERABILITY & EDGE-CASE TEST SUITE ===")
 
 # Test 1: Empty pattern in str.replace (must not hang or infinite loop)
 s1 = "hello world"
 r1 = str.replace(s1, "", "X")
-dikhao("Test 1 Passed: str.replace with empty pattern returns cleanly ->", r1)
+print("Test 1 Passed: str.replace with empty pattern returns cleanly ->", r1)
 
 # Test 2: Empty delimiter in str.split (must not hang or infinite loop)
 parts = str.split("apple,banana,cherry", "")
-dikhao("Test 2 Passed: str.split with empty delimiter parts count ->", len(parts))
+print("Test 2 Passed: str.split with empty delimiter parts count ->", len(parts))
 
 # Test 3: json.stringify with 0/null (must not segfault)
 jstr = json.stringify(0)
-dikhao("Test 3 Passed: json.stringify(0) returned ->", jstr)
+print("Test 3 Passed: json.stringify(0) returned ->", jstr)
 
 # Test 4: json.parse with empty string
 jdict = json.parse("")
-dikhao("Test 4 Passed: json.parse empty string count ->", len(jdict))
+print("Test 4 Passed: json.parse empty string count ->", len(jdict))
 
 # Test 5: String index out of bounds trapped safely via try/catch
 try:
     greeting = "NTH"
     ch = greeting[99]
-    dikhao("ERROR: Out of bounds read did not panic!")
+    print("ERROR: Out of bounds read did not panic!")
 catch err:
-    dikhao("Test 5 Passed: String out-of-bounds read caught cleanly ->", err)
+    print("Test 5 Passed: String out-of-bounds read caught cleanly ->", err)
 
 # Test 6: String index out of bounds write trapped safely via try/catch
 try:
     text = "hello"
     text[50] = 'Z'
-    dikhao("ERROR: Out of bounds write did not panic!")
+    print("ERROR: Out of bounds write did not panic!")
 catch err2:
-    dikhao("Test 6 Passed: String out-of-bounds write caught cleanly ->", err2)
+    print("Test 6 Passed: String out-of-bounds write caught cleanly ->", err2)
 
 # Test 7: Array index out of bounds read trapped safely via try/catch
 try:
     arr = [10, 20, 30]
-    bad = arr[100]
-    dikhao("ERROR: Array out of bounds read did not panic!")
+    defer = arr[100]
+    print("ERROR: Array out of bounds read did not panic!")
 catch err3:
-    dikhao("Test 7 Passed: Array out-of-bounds read caught cleanly ->", err3)
+    print("Test 7 Passed: Array out-of-bounds read caught cleanly ->", err3)
 
 # Test 8: Array index out of bounds write trapped safely via try/catch
 try:
     arr2 = [1, 2, 3]
     arr2[50] = 999
-    dikhao("ERROR: Array out of bounds write did not panic!")
+    print("ERROR: Array out of bounds write did not panic!")
 catch err4:
-    dikhao("Test 8 Passed: Array out-of-bounds write caught cleanly ->", err4)
+    print("Test 8 Passed: Array out-of-bounds write caught cleanly ->", err4)
 
 # Test 9: Array augmented assignment out of bounds trapped safely
 try:
     arr3 = [100, 200]
     arr3[99] += 5
-    dikhao("ERROR: Array augmented assignment did not panic!")
+    print("ERROR: Array augmented assignment did not panic!")
 catch err5:
-    dikhao("Test 9 Passed: Array augmented assignment OOB caught cleanly ->", err5)
+    print("Test 9 Passed: Array augmented assignment OOB caught cleanly ->", err5)
 
 # Test 10: Null struct field dereference trapped safely via try/catch
 struct Point:
@@ -66,32 +66,32 @@ struct Point:
 try:
     p = 0
     val = p.x
-    dikhao("ERROR: Null struct field read did not panic!")
+    print("ERROR: Null struct field read did not panic!")
 catch err6:
-    dikhao("Test 10 Passed: Null struct field dereference caught cleanly ->", err6)
+    print("Test 10 Passed: Null struct field dereference caught cleanly ->", err6)
 
 # Test 11: Option None() and unwrap check
 opt = None()
-dikhao("Test 11 Passed: Option None() is_none ->", opt.is_none)
-dikhao("Test 11 Passed: Option None() is_some ->", opt.is_some)
+print("Test 11 Passed: Option None() is_none ->", opt.is_none)
+print("Test 11 Passed: Option None() is_some ->", opt.is_some)
 
 try:
     fail_val = opt.unwrap()
-    dikhao("ERROR: None.unwrap() did not panic!")
+    print("ERROR: None.unwrap() did not panic!")
 catch err7:
-    dikhao("Test 11 Passed: Option unwrap on None caught cleanly ->", err7)
+    print("Test 11 Passed: Option unwrap on None caught cleanly ->", err7)
 
 # Test 12: Result Ok and Err check
 res_ok = Ok(42)
-dikhao("Test 12 Passed: Result Ok is_ok ->", res_ok.is_ok)
-dikhao("Test 12 Passed: Result Ok value ->", res_ok.unwrap())
+print("Test 12 Passed: Result Ok is_ok ->", res_ok.is_ok)
+print("Test 12 Passed: Result Ok value ->", res_ok.unwrap())
 
 res_err = Err("database error")
-dikhao("Test 12 Passed: Result Err is_err ->", res_err.is_err)
+print("Test 12 Passed: Result Err is_err ->", res_err.is_err)
 try:
     bad_res = res_err.unwrap()
-    dikhao("ERROR: Err.unwrap() did not panic!")
+    print("ERROR: Err.unwrap() did not panic!")
 catch err8:
-    dikhao("Test 12 Passed: Result unwrap on Err caught cleanly ->", err8)
+    print("Test 12 Passed: Result unwrap on Err caught cleanly ->", err8)
 
-dikhao("=== ALL 12 VULNERABILITY & EDGE-CASE AUDITS PASSED WITH ZERO ISSUES! ===")
+print("=== ALL 12 VULNERABILITY & EDGE-CASE AUDITS PASSED WITH ZERO ISSUES! ===")

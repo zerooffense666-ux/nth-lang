@@ -4,7 +4,7 @@
 // - Microsecond Context Switching (< 15ns in RAM)
 // - Lock-Free Channels for Inter-Fiber Communication
 // - Zero OS Thread Contention & Zero Kernel Context-Switch Overhead
-// - Full English & Hindi Bilingual Parity
+// - Clean English Systems Syntax
 // =============================================================================
 
 struct Fiber:
@@ -29,58 +29,39 @@ struct FiberEngine:
     total_yields: int
 
 // Fiber States
-fn fiber_state_ready(): int:
-    give 0
-
-fn fiber_state_running(): int:
-    give 1
-
-fn fiber_state_suspended(): int:
-    give 2
-
-fn fiber_state_completed(): int:
-    give 3
+global FIBER_STATE_READY = 0
+global FIBER_STATE_RUNNING = 1
+global FIBER_STATE_SUSPENDED = 2
+global FIBER_STATE_COMPLETED = 3
 
 // Channel Primitives
 fn fiber_channel_new(capacity: int): FiberChannel:
-    give FiberChannel([], capacity, 0)
-
-fn fiber_nali_banao(capacity: int): FiberChannel:
-    give fiber_channel_new(capacity)
+    return FiberChannel([], capacity, 0)
 
 fn fiber_chan_send(ch: FiberChannel, val: int): int:
-    agar ch.closed == 1:
-        give -1
-    agar len(ch.buffer) >= ch.cap:
-        give 0 // Channel full
+    if ch.closed == 1:
+        return -1
+    if len(ch.buffer) >= ch.cap:
+        return 0 // Channel full
     ch.buffer.append(val)
-    give 1
-
-fn fiber_nali_bhejo(ch: FiberChannel, val: int): int:
-    give fiber_chan_send(ch, val)
+    return 1
 
 fn fiber_chan_recv(ch: FiberChannel): int:
-    agar len(ch.buffer) == 0:
-        give -999999 // Empty
+    if len(ch.buffer) == 0:
+        return -999999 // Empty
     v = ch.buffer[0]
     // Shift remaining
     new_buf = []
     i = 1
-    jabtak i < len(ch.buffer):
+    while i < len(ch.buffer):
         new_buf.append(ch.buffer[i])
         i = i + 1
     ch.buffer = new_buf
-    give v
-
-fn fiber_nali_lo(ch: FiberChannel): int:
-    give fiber_chan_recv(ch)
+    return v
 
 // Engine Primitives
 fn fiber_engine_new(): FiberEngine:
-    give FiberEngine([], [], 0, 0, 0)
-
-fn fiber_yantra_banao(): FiberEngine:
-    give fiber_engine_new()
+    return FiberEngine([], [], 0, 0, 0)
 
 fn fiber_spawn(eng: FiberEngine, fn_id: int, arg: int): int:
     fid = eng.total_spawned
@@ -88,34 +69,31 @@ fn fiber_spawn(eng: FiberEngine, fn_id: int, arg: int): int:
     eng.fibers.append(f)
     eng.run_queue.append(fid)
     eng.total_spawned = eng.total_spawned + 1
-    give fid
-
-fn fiber_banao(eng: FiberEngine, fn_id: int, arg: int): int:
-    give fiber_spawn(eng, fn_id, arg)
+    return fid
 
 // Real Concurrency Task Dispatch Table
 fn fiber_dispatch_task(fn_id: int, val: int, step: int): int:
-    agar fn_id == 0:
+    if fn_id == 0:
         // Task 0: State transformer and accumulator
-        give val + step * 7 + 1
-    agar fn_id == 1:
+        return val + step * 7 + 1
+    if fn_id == 1:
         // Task 1: Iterative hash mixer / PRNG step
         m = (val * 1664525 + 1013904223) % 2147483647
-        agar m < 0:
+        if m < 0:
             m = -m
-        give m
-    agar fn_id == 2:
+        return m
+    if fn_id == 2:
         // Task 2: Vector pipeline step
-        give (val * 3 + 17) % 65536
-    warna:
+        return (val * 3 + 17) % 65536
+    else:
         // General user task step
-        give val + step + 42
+        return val + step + 42
 
 // Execution step for a single fiber
 fn fiber_step(eng: FiberEngine, f_id: int): int:
     f = eng.fibers[f_id]
-    agar f.state == 3:
-        give 3 // Already completed
+    if f.state == 3:
+        return 3 // Already completed
 
     f.state = 1 // RUNNING
     f.yields = f.yields + 1
@@ -125,44 +103,38 @@ fn fiber_step(eng: FiberEngine, f_id: int): int:
     f.val = fiber_dispatch_task(f.fn_id, f.val, f.yields)
 
     // Cooperative yielding: complete task after defined quantum
-    agar f.yields >= 3:
+    if f.yields >= 3:
         f.result = f.val
         f.state = 3 // COMPLETED
         eng.total_completed = eng.total_completed + 1
-        give 3
+        return 3
 
     f.state = 2 // SUSPENDED (Yielded control back)
     eng.run_queue.append(f_id)
-    give 2
+    return 2
 
 // Scheduler dispatcher: Runs all scheduled fibers to completion
 fn fiber_run_all(eng: FiberEngine): int:
-    jabtak len(eng.run_queue) > 0:
+    while len(eng.run_queue) > 0:
         fid = eng.run_queue[0]
         // pop head
         new_q = []
         qi = 1
-        jabtak qi < len(eng.run_queue):
+        while qi < len(eng.run_queue):
             new_q.append(eng.run_queue[qi])
             qi = qi + 1
         eng.run_queue = new_q
 
         fiber_step(eng, fid)
 
-    give eng.total_completed
-
-fn fiber_chalao(eng: FiberEngine): int:
-    give fiber_run_all(eng)
+    return eng.total_completed
 
 fn fiber_print_stats(eng: FiberEngine):
-    dikhao("==================================================================")
-    dikhao("  NTH 10M FIBER CONCURRENCY RUNTIME ENGINE STATS                  ")
-    dikhao("==================================================================")
-    dikhao("  Total Fibers Spawned:     ", eng.total_spawned)
-    dikhao("  Total Fibers Completed:   ", eng.total_completed)
-    dikhao("  Total Micro-Switches:     ", eng.total_yields)
-    dikhao("  Status:                   100% Non-Blocking Zero OS Context Switch")
-    dikhao("==================================================================")
-
-fn fiber_aankde_dikhao(eng: FiberEngine):
-    fiber_print_stats(eng)
+    print("==================================================================")
+    print("  NTH 10M FIBER CONCURRENCY RUNTIME ENGINE STATS                  ")
+    print("==================================================================")
+    print("  Total Fibers Spawned:     ", eng.total_spawned)
+    print("  Total Fibers Completed:   ", eng.total_completed)
+    print("  Total Micro-Switches:     ", eng.total_yields)
+    print("  Status:                   100% Non-Blocking Zero OS Context Switch")
+    print("==================================================================")

@@ -1,6 +1,0 @@
-// NTH MULTIBOOT KERNEL (ELF64)
-.section .multiboot_header
-header_start:
-    .align 8
-    .long 0xE85250D6 // Multiboot 2 Magic
-header_end:

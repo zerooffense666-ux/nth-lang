@@ -15,32 +15,32 @@ struct TimeTravelRecorder:
     capacity: int
 
 fn timetravel_new(): TimeTravelRecorder:
-    give TimeTravelRecorder([], 0, 65536)
+    return TimeTravelRecorder([], 0, 65536)
 
 fn timetravel_record_write(rec: TimeTravelRecorder, addr: int, old_val: int, new_val: int): int:
     rec.current_step = rec.current_step + 1
     d = StateDelta(rec.current_step, addr, old_val, new_val)
-    agar len(rec.deltas) >= rec.capacity:
+    if len(rec.deltas) >= rec.capacity:
         // Ring buffer trim
         rec.deltas = rec.deltas[1:len(rec.deltas)]
     rec.deltas.append(d)
-    give rec.current_step
+    return rec.current_step
 
 fn timetravel_rewind(rec: TimeTravelRecorder, steps_to_rewind: int): int:
     restored = 0
     k = 0
-    jabtak k < steps_to_rewind and len(rec.deltas) > 0:
+    while k < steps_to_rewind and len(rec.deltas) > 0:
         last_idx = len(rec.deltas) - 1
         d = rec.deltas[last_idx]
         // Restore previous value into memory
-        agar d.addr > 0:
+        if d.addr > 0:
             poke(d.addr, d.old_val)
             restored = restored + 1
         rec.deltas = rec.deltas[0:last_idx]
         rec.current_step = rec.current_step - 1
         k = k + 1
-    give restored
+    return restored
 
 fn timetravel_replay_delta(addr: int, new_val: int):
-    agar addr > 0:
+    if addr > 0:
         poke(addr, new_val)

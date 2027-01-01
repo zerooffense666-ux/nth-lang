@@ -23,7 +23,7 @@ fn test_jit_engine():
     frc = jit_free_pages(exe.code_ptr, exe.size)
     assert(frc == 0)
 
-    dikhao("[PASS] 1. In-Memory JIT executable paging & memory safety verified")
+    print("[PASS] 1. In-Memory JIT executable paging & memory safety verified")
 
 fn test_adaptive_jit():
     mgr = adaptive_manager_new()
@@ -32,7 +32,7 @@ fn test_adaptive_jit():
 
     // Record 999 loop backedges (no promotion yet)
     i = 0
-    jabtak i < 999:
+    while i < 999:
         prom = adaptive_record_backedge(mgr, 42)
         assert(prom == 0)
         i = i + 1
@@ -46,7 +46,7 @@ fn test_adaptive_jit():
     prom_after = adaptive_record_backedge(mgr, 42)
     assert(prom_after == 0)
 
-    dikhao("[PASS] 2. Adaptive tiered JIT backedge profiling & threshold promotion (1000) verified")
+    print("[PASS] 2. Adaptive tiered JIT backedge profiling & threshold promotion (1000) verified")
 
 fn test_trampoline_and_closures():
     slab = closure_slab_new()
@@ -64,7 +64,7 @@ fn test_trampoline_and_closures():
     assert(slot2 == slab.base_ptr + 32)
     assert(slab.used == 2)
 
-    dikhao("[PASS] 3. Closure trampoline 32-byte RWX allocation verified")
+    print("[PASS] 3. Closure trampoline 32-byte RWX allocation verified")
 
 fn test_timetravel():
     rec = timetravel_new()
@@ -97,18 +97,18 @@ fn test_timetravel():
     assert(rec.current_step == 0)
 
     raw.free(dummy_mem)
-    dikhao("[PASS] 4. Reversible time-travel state delta recording & memory rewind verified")
+    print("[PASS] 4. Reversible time-travel state delta recording & memory rewind verified")
 
 fn main():
-    dikhao("==================================================================")
-    dikhao("  MILESTONE 3 VERIFICATION SUITE: JIT & DYNAMIC ENGINES           ")
-    dikhao("==================================================================")
+    print("==================================================================")
+    print("  MILESTONE 3 VERIFICATION SUITE: JIT & DYNAMIC ENGINES           ")
+    print("==================================================================")
     test_jit_engine()
     test_adaptive_jit()
     test_trampoline_and_closures()
     test_timetravel()
-    dikhao("==================================================================")
-    dikhao("  ALL MILESTONE 3 TESTS 100% VERIFIED! [PASS]                     ")
-    dikhao("==================================================================")
+    print("==================================================================")
+    print("  ALL MILESTONE 3 TESTS 100% VERIFIED! [PASS]                     ")
+    print("==================================================================")
 
 main()

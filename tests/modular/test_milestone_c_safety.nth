@@ -1,0 +1,127 @@
+// =============================================================================
+// MILESTONE C TEST SUITE: Explicit unsafe: Blocks, unsafe fn, Scope-Aware
+// Borrows, CFG/IR Ownership Verification & Concurrency Send/Race Safety
+// =============================================================================
+import "src_nth/core/cfg_ownership.nth"
+
+unsafe fn write_and_sum(n: int): int:
+    p = raw.alloc(n * 8)
+    i = 0
+    while i < n:
+        poke(p + i, (i + 1) & 127)
+        i = i + 1
+    s = 0
+    i = 0
+    while i < n:
+        s = s + peek(p + i)
+        i = i + 1
+    raw.free(p)
+    return s
+
+// 1. Explicit unsafe: block & unsafe fn boundary execution
+total_u = 0
+unsafe:
+    total_u = write_and_sum(10)
+    pid = syscall(39)
+    assert(pid > 0, "sys_getpid inside unsafe block must succeed")
+assert(total_u == 55, "unsafe fn raw.alloc/poke/peek/raw.free sum mismatch")
+print("[PASS] 1. Explicit unsafe: blocks and unsafe fn execution")
+
+// 2. Multi-line & single-line inline unsafe: blocks
+buf2 = 0
+unsafe:
+    buf2 = raw.alloc(32)
+    poke(buf2, 42)
+v2 = 0
+unsafe: v2 = peek(buf2)
+unsafe: raw.free(buf2)
+assert(v2 == 42, "inline unsafe block mismatch")
+print("[PASS] 2. Multi-line and inline unsafe: syntax")
+
+// 3. Valid Scoped Borrows, Conditional Moves & Unary &mut / & Address-Of
+unsafe:
+    res_buf = raw.alloc(64)
+    cond = 1
+    if cond == 1:
+        s_ref = &res_buf
+        assert(s_ref != 0, "Shared & borrow yields stack slot address")
+    m_ref = &mut res_buf
+    assert(m_ref != 0, "Mutable &mut borrow allowed after conditional borrow released")
+    raw.free(res_buf)
+
+    // Clean move inside branch
+    b_mv = raw.alloc(32)
+    if cond == 1:
+        b2 = b_mv
+        raw.free(b2)
+    else:
+        raw.free(b_mv)
+print("[PASS] 3. Scope-aware &/&mut borrows and branch ownership clean")
+
+// 4. CFG/IR Verifier Unit Tests: Unsafe IR Gate, Loop CFG Double-Free & Spawn Safety
+// 4a. Valid IR with unsafe block + alloc + free passes
+p_ok = ir_new_program()
+v_sz = ir_alloc_vreg(p_ok)
+v_ptr = ir_alloc_vreg(p_ok)
+v_dummy = ir_alloc_vreg(p_ok)
+ir_emit(p_ok, IR_FUNC_BEGIN, -1, -1, -1, 0, "safe_wrap", "", 1)
+ir_emit(p_ok, IR_UNSAFE_BEGIN, -1, -1, -1, 0, "", "unsafe_block", 2)
+ir_emit(p_ok, IR_CONST_INT, v_sz, -1, -1, 64, "", "", 2)
+ir_emit(p_ok, IR_RAW_ALLOC, v_ptr, v_sz, -1, 0, "", "", 3)
+ir_emit(p_ok, IR_STORE_VAR, -1, v_ptr, -1, 0, "p", "", 3)
+v_ld = ir_alloc_vreg(p_ok)
+ir_emit(p_ok, IR_LOAD_VAR, v_ld, -1, -1, 0, "p", "", 4)
+ir_emit(p_ok, IR_RAW_FREE, v_dummy, v_ld, -1, 0, "", "", 4)
+ir_emit(p_ok, IR_UNSAFE_END, -1, -1, -1, 0, "", "unsafe_block", 5)
+ir_emit(p_ok, IR_FUNC_END, -1, -1, -1, 0, "safe_wrap", "", 5)
+assert(cfg_verify_program(p_ok, 1) == "", "Valid IR inside unsafe: must pass strict CFG check")
+
+// 4b. Strict unsafe IR rejects IR_SYSCALL outside IR_UNSAFE_BEGIN..END
+p_bad_u = ir_new_program()
+ir_emit(p_bad_u, IR_FUNC_BEGIN, -1, -1, -1, 0, "bad_sys", "", 10)
+v_sys = ir_alloc_vreg(p_bad_u)
+ir_emit(p_bad_u, IR_SYSCALL, v_sys, v_sz, -1, 0, "", "", 11)
+ir_emit(p_bad_u, IR_FUNC_END, -1, -1, -1, 0, "bad_sys", "", 12)
+err_u = cfg_verify_program(p_bad_u, 1)
+assert(err_u != "", "Strict unsafe IR must reject unguarded IR_SYSCALL")
+
+// 4c. CFG Worklist Loop Backedge catches double-free across loop iterations
+p_loop = ir_new_program()
+ir_emit(p_loop, IR_FUNC_BEGIN, -1, -1, -1, 0, "loop_df", "", 20)
+va = ir_alloc_vreg(p_loop)
+vsz2 = ir_alloc_vreg(p_loop)
+ir_emit(p_loop, IR_CONST_INT, vsz2, -1, -1, 32, "", "", 21)
+ir_emit(p_loop, IR_RAW_ALLOC, va, vsz2, -1, 0, "", "", 21)
+ir_emit(p_loop, IR_STORE_VAR, -1, va, -1, 0, "buf_lp", "", 21)
+ir_emit_label(p_loop, "L_hdr", 22)
+vl2 = ir_alloc_vreg(p_loop)
+ir_emit(p_loop, IR_LOAD_VAR, vl2, -1, -1, 0, "buf_lp", "", 23)
+vd2 = ir_alloc_vreg(p_loop)
+ir_emit(p_loop, IR_RAW_FREE, vd2, vl2, -1, 0, "", "", 23)
+ir_emit_jump(p_loop, IR_JUMP, -1, "L_hdr", 24)
+ir_emit(p_loop, IR_FUNC_END, -1, -1, -1, 0, "loop_df", "", 25)
+err_loop = cfg_verify_program(p_loop, 0)
+assert(err_loop != "", "CFG backedge dataflow must catch loop double-free")
+
+// 4d. CFG Concurrency check catches sending already-moved/sent buffer to spawn
+p_sp = ir_new_program()
+ir_emit(p_sp, IR_FUNC_BEGIN, -1, -1, -1, 0, "sp_race", "", 30)
+vs0 = ir_alloc_vreg(p_sp)
+ir_emit(p_sp, IR_CONST_INT, vs0, -1, -1, 32, "", "", 31)
+vs1 = ir_alloc_vreg(p_sp)
+ir_emit(p_sp, IR_RAW_ALLOC, vs1, vs0, -1, 0, "", "", 31)
+ir_emit(p_sp, IR_STORE_VAR, -1, vs1, -1, 0, "ch_buf", "", 31)
+vl_a = ir_alloc_vreg(p_sp)
+ir_emit(p_sp, IR_LOAD_VAR, vl_a, -1, -1, 0, "ch_buf", "", 32)
+vd_a = ir_alloc_vreg(p_sp)
+ir_emit_call(p_sp, vd_a, "spawn", [vl_a], 32)
+vl_b = ir_alloc_vreg(p_sp)
+ir_emit(p_sp, IR_LOAD_VAR, vl_b, -1, -1, 0, "ch_buf", "", 33)
+vd_b = ir_alloc_vreg(p_sp)
+ir_emit_call(p_sp, vd_b, "spawn", [vl_b], 33)
+ir_emit(p_sp, IR_FUNC_END, -1, -1, -1, 0, "sp_race", "", 34)
+err_sp = cfg_verify_program(p_sp, 0)
+assert(err_sp != "", "CFG verifier must reject double-send across spawn")
+
+print("[PASS] 4. CFG/IR Verifier (unsafe boundaries, loop dataflow, spawn race)")
+print("[Milestone C] All Rust-Style Memory, Unsafe & Concurrency Safety Tests PASSED!")

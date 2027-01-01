@@ -42,37 +42,37 @@ def generate_random_nth(round_id):
             val = random.randint(1, 100)
             expr = f"({expr} {op} {val})"
         lines.append(f"x = {expr}")
-        lines.append("dikhao(x)")
+        lines.append("print(x)")
     elif mode == 1:
         # Multi-variable math & shadowing
         lines.append("a = 100")
         lines.append("b = 200")
         lines.append("c = a + b * 2")
         lines.append("d = c - a / 2")
-        lines.append("dikhao(d)")
+        lines.append("print(d)")
     elif mode == 2:
         # Functions & control flow
-        lines.append("banao compute(x, y):")
-        lines.append("    agar x > y:")
-        lines.append("        give x - y")
-        lines.append("    warna:")
-        lines.append("        give y - x")
+        lines.append("fn compute(x, y):")
+        lines.append("    if x > y:")
+        lines.append("        return x - y")
+        lines.append("    else:")
+        lines.append("        return y - x")
         lines.append("res = compute(45, 90)")
-        lines.append("dikhao(res)")
+        lines.append("print(res)")
     elif mode == 3:
         # Loops
         lines.append("i = 0")
         lines.append("total = 0")
-        lines.append(f"jabtak i < {random.randint(5, 20)}:")
+        lines.append(f"while i < {random.randint(5, 20)}:")
         lines.append("    total = total + i")
         lines.append("    i = i + 1")
-        lines.append("dikhao(total)")
+        lines.append("print(total)")
     elif mode == 4:
         # Memory peek & poke
         lines.append("mem = raw.alloc(64)")
         lines.append(f"poke(mem, {random.randint(0, 255)})")
         lines.append("v = peek(mem)")
-        lines.append("dikhao(v)")
+        lines.append("print(v)")
         lines.append("raw.free(mem)")
     else:
         # Syntax boundaries & traps (should be trapped cleanly without crash)
@@ -82,11 +82,11 @@ def generate_random_nth(round_id):
         elif r == 1:
             lines.append("x = (((42))")
         elif r == 2:
-            lines.append('dikhao("hello unterminated')
+            lines.append('print("hello unterminated')
         elif r == 3:
-            lines.append("agar x == : y = 1")
+            lines.append("if x == : y = 1")
         else:
-            lines.append("banao (): give 0")
+            lines.append("fn (): return 0")
     return "\n".join(lines) + "\n"
 
 TOTAL_ROUNDS = 2000

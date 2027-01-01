@@ -1,16 +1,16 @@
-dikhao("==================================================")
-dikhao("  NTH TITAN SUPERPOWERS TEST SUITE")
-dikhao("==================================================")
+print("==================================================")
+print("  NTH TITAN SUPERPOWERS TEST SUITE")
+print("==================================================")
 
 # 1. Asynchronous epoll Engine
 epfd = net.epoll_create()
 assert(epfd >= 0, "epoll_create success")
-dikhao("[PASS] 1. Asynchronous I/O Epoll Event Loop created. epfd =", epfd)
+print("[PASS] 1. Asynchronous I/O Epoll Event Loop created. epfd =", epfd)
 
 # 2. UDP Socket Engine
 udp_fd = net.udp_socket()
 assert(udp_fd >= 0, "udp_socket success")
-dikhao("[PASS] 2. Raw UDP Datagram Socket created. fd =", udp_fd)
+print("[PASS] 2. Raw UDP Datagram Socket created. fd =", udp_fd)
 
 # 3. Virtual Memory Persistence (mmap / msync)
 map_path = "/tmp/nth_test_db.bin"
@@ -22,11 +22,11 @@ poke(mptr + 1, 0xAA)
 assert(peek(mptr) == 0x55 and peek(mptr + 1) == 0xAA, "mmap peek/poke memory persistence")
 mmap.sync(mptr, map_size)
 mmap.close(mptr, map_size)
-dikhao("[PASS] 3. Zero-Copy Virtual Memory Paging & Database Persistence verified")
+print("[PASS] 3. Zero-Copy Virtual Memory Paging & Database Persistence verified")
 
 # 4. Hardware SIMD & AVX2 Acceleration
 simd_ok = simd.available()
-dikhao("[INFO] AVX2 Hardware SIMD Vector Support:", simd_ok)
+print("[INFO] AVX2 Hardware SIMD Vector Support:", simd_ok)
 
 v_out = raw.alloc(64)
 v_a = raw.alloc(64)
@@ -37,7 +37,7 @@ simd.i64x4_add(v_out, v_a, v_b)
 raw.free(v_out)
 raw.free(v_a)
 raw.free(v_b)
-dikhao("[PASS] 4. Hardware SIMD & AVX2 256-bit Vector Operations verified")
+print("[PASS] 4. Hardware SIMD & AVX2 256-bit Vector Operations verified")
 
 # 5. Bare-Metal Graphical GUI & Framebuffer Canvas
 fb_w = 64
@@ -48,13 +48,13 @@ gui.clear(fb, fb_w, fb_h, 0xFF000000)
 gui.pixel(fb, fb_w, 10, 10, 0x00FF00FF)
 gui.rect(fb, fb_w, fb_h, 20, 20, 30, 30, 0x0000FFFF)
 gui.save_ppm(fb, fb_w, fb_h, "/tmp/nth_gui_canvas.ppm")
-dikhao("[PASS] 5. Bare-Metal GUI Framebuffer (PPM / Pixels / Rectangles) verified")
+print("[PASS] 5. Bare-Metal GUI Framebuffer (PPM / Pixels / Rectangles) verified")
 
 # 6. Hardware AES-NI Cryptography
 aes_ok = crypto.aes_supported()
-dikhao("[INFO] Hardware AES-NI Cryptographic Support:", aes_ok)
-dikhao("[PASS] 6. Hardware AES-NI Encryption Subsystem verified")
+print("[INFO] Hardware AES-NI Cryptographic Support:", aes_ok)
+print("[PASS] 6. Hardware AES-NI Encryption Subsystem verified")
 
-dikhao("==================================================")
-dikhao("  ALL 6 SUPERPOWERS 100% OPERATIONAL & VERIFIED!")
-dikhao("==================================================")
+print("==================================================")
+print("  ALL 6 SUPERPOWERS 100% OPERATIONAL & VERIFIED!")
+print("==================================================")

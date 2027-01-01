@@ -15,21 +15,21 @@
 struct SocketAddrIPv4:
     raw_ptr: int
 
-banao net_socket(domain, type, protocol):
-    give syscall(41, domain, type, protocol)
+fn net_socket(domain, type, protocol):
+    return syscall(41, domain, type, protocol)
 
-banao net_close(fd):
-    give syscall(3, fd)
+fn net_close(fd):
+    return syscall(3, fd)
 
-banao net_tcp_socket():
+fn net_tcp_socket():
     // AF_INET = 2, SOCK_STREAM = 1, Protocol = 0
-    give net_socket(2, 1, 0)
+    return net_socket(2, 1, 0)
 
-banao net_udp_socket():
+fn net_udp_socket():
     // AF_INET = 2, SOCK_DGRAM = 2, Protocol = 0
-    give net_socket(2, 2, 0)
+    return net_socket(2, 2, 0)
 
-banao net_make_sockaddr_in(ip0, ip1, ip2, ip3, port):
+fn net_make_sockaddr_in(ip0, ip1, ip2, ip3, port):
     buf = raw.alloc(16)
     poke(buf + 0, 2)  // sin_family: AF_INET = 2
     poke(buf + 1, 0)
@@ -43,53 +43,37 @@ banao net_make_sockaddr_in(ip0, ip1, ip2, ip3, port):
     poke(buf + 7, ip3 % 256)
     // sin_zero: 8 bytes zero padding
     i = 8
-    jabtak i < 16:
+    while i < 16:
         poke(buf + i, 0)
         i = i + 1
-    give buf
+    return buf
 
-banao net_free_sockaddr(buf):
+fn net_free_sockaddr(buf):
     raw.free(buf)
 
-banao net_connect(fd, sockaddr_buf):
-    give syscall(42, fd, sockaddr_buf, 16)
+fn net_connect(fd, sockaddr_buf):
+    return syscall(42, fd, sockaddr_buf, 16)
 
-banao net_bind(fd, sockaddr_buf):
-    give syscall(49, fd, sockaddr_buf, 16)
+fn net_bind(fd, sockaddr_buf):
+    return syscall(49, fd, sockaddr_buf, 16)
 
-banao net_listen(fd, backlog):
-    give syscall(50, fd, backlog)
+fn net_listen(fd, backlog):
+    return syscall(50, fd, backlog)
 
-banao net_send(fd, buffer_ptr, length):
-    give syscall(1, fd, buffer_ptr, length)
+fn net_send(fd, buffer_ptr, length):
+    return syscall(1, fd, buffer_ptr, length)
 
-banao net_recv(fd, buffer_ptr, max_length):
-    give syscall(0, fd, buffer_ptr, max_length)
+fn net_recv(fd, buffer_ptr, max_length):
+    return syscall(0, fd, buffer_ptr, max_length)
 
-// Bilingual Hindi Aliases
-banao net_tcp_socket_banao():
-    give net_tcp_socket()
+fn net_tcp_connect(fd, sockaddr_buf):
+    return net_connect(fd, sockaddr_buf)
 
-banao net_jodo(fd, sockaddr_buf):
-    give net_connect(fd, sockaddr_buf)
+fn net_tcp_close(fd):
+    return net_close(fd)
 
-banao net_bhejo(fd, buffer_ptr, length):
-    give net_send(fd, buffer_ptr, length)
+fn net_tcp_send(fd, buffer_ptr):
+    return net_send(fd, buffer_ptr, len(buffer_ptr))
 
-banao net_lo(fd, buffer_ptr, max_length):
-    give net_recv(fd, buffer_ptr, max_length)
-
-banao net_band_karo(fd):
-    give net_close(fd)
-
-banao net_tcp_connect(fd, sockaddr_buf):
-    give net_connect(fd, sockaddr_buf)
-
-banao net_tcp_close(fd):
-    give net_close(fd)
-
-banao net_tcp_send(fd, buffer_ptr):
-    give net_send(fd, buffer_ptr, len(buffer_ptr))
-
-banao net_sockaddr_in(host, port):
-    give net_make_sockaddr_in(127, 0, 0, 1, port)
+fn net_sockaddr_in(host, port):
+    return net_make_sockaddr_in(127, 0, 0, 1, port)

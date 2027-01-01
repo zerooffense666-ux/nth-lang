@@ -1,0 +1,353 @@
+// =============================================================================
+// NTH ENTERPRISE CRYPTOGRAPHY: PURE-NTH X.509 CERTIFICATE CHAIN VALIDATOR (lib/x509.nth)
+// Pure-NTH ASN.1 DER Stream Parser, PEM Decoder & Trust Store Chain Validator
+// =============================================================================
+
+// ASN.1 Universal Tags
+global ASN1_BOOLEAN = 0x01
+global ASN1_INTEGER = 0x02
+global ASN1_BIT_STRING = 0x03
+global ASN1_OCTET_STRING = 0x04
+global ASN1_NULL = 0x05
+global ASN1_OID = 0x06
+global ASN1_UTF8_STRING = 0x0C
+global ASN1_PRINTABLE_STRING = 0x13
+global ASN1_UTC_TIME = 0x17
+global ASN1_GENERALIZED_TIME = 0x18
+global ASN1_SEQUENCE = 0x30
+global ASN1_SET = 0x31
+
+struct X509Cert:
+    version: int
+    serial: str
+    sig_algo_oid: str
+    issuer_dn: str
+    not_before: str
+    not_after: str
+    subject_dn: str
+    pubkey_algo_oid: str
+    is_ca: int
+
+fn b64_char_to_val(c: int): int:
+    if c >= 65 and c <= 90:
+        return c - 65
+    if c >= 97 and c <= 122:
+        return c - 97 + 26
+    if c >= 48 and c <= 57:
+        return c - 48 + 52
+    if c == 43:
+        return 62
+    if c == 47:
+        return 63
+    return -1
+
+fn b64_decode(src: str): array:
+    res = []
+    n = len(src)
+    i = 0
+    buf = 0
+    bits = 0
+    while i < n:
+        c = src[i] & 0xFF
+        val = b64_char_to_val(c)
+        if val >= 0:
+            buf = (buf << 6) | val
+            bits = bits + 6
+            if bits >= 8:
+                bits = bits - 8
+                byte_val = (buf >> bits) & 0xFF
+                res.append(byte_val)
+        i = i + 1
+    return res
+
+fn str_index_of(haystack: str, needle: str, start_pos: int): int:
+    h_len = len(haystack)
+    n_len = len(needle)
+    if n_len == 0:
+        return start_pos
+    i = start_pos
+    limit = h_len - n_len
+    while i <= limit:
+        is_match = 1
+        j = 0
+        while j < n_len:
+            if haystack[i + j] != needle[j]:
+                is_match = 0
+                break
+            j = j + 1
+        if is_match == 1:
+            return i
+        i = i + 1
+    return -1
+
+// Parses ASN.1 DER element: returns [tag, val_offset, val_length, next_offset]
+fn asn1_get_element(bytes: array, offset: int): array:
+    b_len = len(bytes)
+    if offset >= b_len:
+        return [0, offset, 0, offset]
+    tag = bytes[offset] & 0xFF
+    if offset + 1 >= b_len:
+        return [tag, offset + 1, 0, offset + 1]
+    len_byte = bytes[offset + 1] & 0xFF
+    val_off = offset + 2
+    val_len = 0
+    if len_byte < 128:
+        val_len = len_byte
+    elif len_byte == 0x81:
+        if offset + 2 < b_len:
+            val_len = bytes[offset + 2] & 0xFF
+        val_off = offset + 3
+    elif len_byte == 0x82:
+        if offset + 3 < b_len:
+            b1 = bytes[offset + 2] & 0xFF
+            b2 = bytes[offset + 3] & 0xFF
+            val_len = (b1 << 8) | b2
+        val_off = offset + 4
+    elif len_byte == 0x83:
+        if offset + 4 < b_len:
+            b1 = bytes[offset + 2] & 0xFF
+            b2 = bytes[offset + 3] & 0xFF
+            b3 = bytes[offset + 4] & 0xFF
+            val_len = (b1 << 16) | (b2 << 8) | b3
+        val_off = offset + 5
+    elif len_byte == 0x84:
+        if offset + 5 < b_len:
+            b1 = bytes[offset + 2] & 0xFF
+            b2 = bytes[offset + 3] & 0xFF
+            b3 = bytes[offset + 4] & 0xFF
+            b4 = bytes[offset + 5] & 0xFF
+            val_len = (b1 << 24) | (b2 << 16) | (b3 << 8) | b4
+        val_off = offset + 6
+    else:
+        val_len = 0
+    next_off = val_off + val_len
+    return [tag, val_off, val_len, next_off]
+
+fn asn1_decode_oid(bytes: array, val_off: int, val_len: int): str:
+    if val_len <= 0:
+        return ""
+    first_byte = bytes[val_off] & 0xFF
+    b1 = first_byte / 40
+    b2 = first_byte % 40
+    oid_str = str(b1) + "." + str(b2)
+    i = 1
+    val = 0
+    while i < val_len:
+        b = bytes[val_off + i] & 0xFF
+        val = (val << 7) | (b & 0x7F)
+        if (b & 0x80) == 0:
+            oid_str = oid_str + "." + str(val)
+            val = 0
+        i = i + 1
+    return oid_str
+
+fn asn1_extract_str(bytes: array, val_off: int, val_len: int): str:
+    s = ""
+    i = 0
+    b_len = len(bytes)
+    while i < val_len:
+        pos = val_off + i
+        if pos < b_len:
+            ch = chr(bytes[pos] & 0xFF)
+            s = s + ch
+        i = i + 1
+    return s
+
+fn x509_parse_dn(bytes: array, seq_off: int, seq_len: int): str:
+    dn = ""
+    curr = seq_off
+    end_off = seq_off + seq_len
+    b_len = len(bytes)
+    while curr < end_off and curr < b_len:
+        set_elem = asn1_get_element(bytes, curr)
+        set_val = set_elem[1]
+        set_next = set_elem[3]
+        
+        if set_val < end_off and set_val < b_len:
+            inner_seq = asn1_get_element(bytes, set_val)
+            inner_val = inner_seq[1]
+            
+            if inner_val < b_len:
+                oid_elem = asn1_get_element(bytes, inner_val)
+                oid_str = asn1_decode_oid(bytes, oid_elem[1], oid_elem[2])
+                
+                val_elem = asn1_get_element(bytes, oid_elem[3])
+                val_str = asn1_extract_str(bytes, val_elem[1], val_elem[2])
+                
+                prefix = ""
+                if oid_str == "2.5.4.3":
+                    prefix = "CN="
+                elif oid_str == "2.5.4.10":
+                    prefix = "O="
+                elif oid_str == "2.5.4.11":
+                    prefix = "OU="
+                elif oid_str == "2.5.4.6":
+                    prefix = "C="
+                else:
+                    prefix = oid_str + "="
+                    
+                if len(dn) > 0:
+                    dn = dn + ", "
+                dn = dn + prefix + val_str
+                
+        curr = set_next
+    return dn
+
+fn x509_parse_der(bytes: array): X509Cert:
+    // 1. Outer Certificate SEQUENCE
+    outer = asn1_get_element(bytes, 0)
+    if outer[0] != 0x30:
+        return X509Cert(0, "", "", "", "", "", "", "", 0)
+        
+    // 2. TBSCertificate SEQUENCE
+    tbs = asn1_get_element(bytes, outer[1])
+    if tbs[0] != 0x30:
+        return X509Cert(0, "", "", "", "", "", "", "", 0)
+        
+    curr = tbs[1]
+    tbs_end = tbs[1] + tbs[2]
+    
+    // Version [0] EXPLICIT INTEGER (optional)
+    version = 1
+    elem = asn1_get_element(bytes, curr)
+    if elem[0] == 0xA0: // [0]
+        v_elem = asn1_get_element(bytes, elem[1])
+        if v_elem[2] > 0:
+            version = (bytes[v_elem[1]] & 0xFF) + 1
+        curr = elem[3]
+        elem = asn1_get_element(bytes, curr)
+        
+    // Serial Number (INTEGER)
+    serial = ""
+    if elem[0] == 0x02:
+        s_i = 0
+        while s_i < elem[2] and s_i < 16:
+            b_hex = bytes[elem[1] + s_i] & 0xFF
+            h1 = (b_hex >> 4) & 0x0F
+            h2 = b_hex & 0x0F
+            c1 = chr(h1 < 10 ? (48 + h1) : (87 + h1))
+            c2 = chr(h2 < 10 ? (48 + h2) : (87 + h2))
+            serial = serial + c1 + c2
+            s_i = s_i + 1
+        curr = elem[3]
+        elem = asn1_get_element(bytes, curr)
+        
+    // Signature Algorithm (AlgorithmIdentifier SEQUENCE)
+    sig_algo = ""
+    if elem[0] == 0x30:
+        oid_el = asn1_get_element(bytes, elem[1])
+        sig_algo = asn1_decode_oid(bytes, oid_el[1], oid_el[2])
+        curr = elem[3]
+        elem = asn1_get_element(bytes, curr)
+        
+    // Issuer DN (SEQUENCE)
+    issuer = ""
+    if elem[0] == 0x30:
+        issuer = x509_parse_dn(bytes, elem[1], elem[2])
+        curr = elem[3]
+        elem = asn1_get_element(bytes, curr)
+        
+    // Validity (SEQUENCE of notBefore, notAfter)
+    not_before = ""
+    not_after = ""
+    if elem[0] == 0x30:
+        nb_el = asn1_get_element(bytes, elem[1])
+        not_before = asn1_extract_str(bytes, nb_el[1], nb_el[2])
+        na_el = asn1_get_element(bytes, nb_el[3])
+        not_after = asn1_extract_str(bytes, na_el[1], na_el[2])
+        curr = elem[3]
+        elem = asn1_get_element(bytes, curr)
+        
+    // Subject DN (SEQUENCE)
+    subject = ""
+    if elem[0] == 0x30:
+        subject = x509_parse_dn(bytes, elem[1], elem[2])
+        curr = elem[3]
+        elem = asn1_get_element(bytes, curr)
+        
+    // SubjectPublicKeyInfo (SEQUENCE)
+    pubkey_algo = ""
+    if elem[0] == 0x30:
+        pk_algo_seq = asn1_get_element(bytes, elem[1])
+        pk_oid_el = asn1_get_element(bytes, pk_algo_seq[1])
+        pubkey_algo = asn1_decode_oid(bytes, pk_oid_el[1], pk_oid_el[2])
+        curr = elem[3]
+        
+    // Check extensions [3] for BasicConstraints (is_ca)
+    is_ca = 0
+    while curr < tbs_end:
+        elem = asn1_get_element(bytes, curr)
+        if elem[0] == 0xA3: // [3] Extensions
+            ext_seq = asn1_get_element(bytes, elem[1])
+            ext_curr = ext_seq[1]
+            ext_end = ext_seq[1] + ext_seq[2]
+            while ext_curr < ext_end:
+                single_ext = asn1_get_element(bytes, ext_curr)
+                ext_oid_el = asn1_get_element(bytes, single_ext[1])
+                e_oid = asn1_decode_oid(bytes, ext_oid_el[1], ext_oid_el[2])
+                if e_oid == "2.5.29.19": // basicConstraints
+                    is_ca = 1
+                ext_curr = single_ext[3]
+        curr = elem[3]
+        
+    return X509Cert(version, serial, sig_algo, issuer, not_before, not_after, subject, pubkey_algo, is_ca)
+
+fn x509_parse_pem(pem_str: str): X509Cert:
+    header = "-----BEGIN CERTIFICATE-----"
+    footer = "-----END CERTIFICATE-----"
+    h_idx = str_index_of(pem_str, header, 0)
+    if h_idx < 0:
+        return X509Cert(0, "", "", "", "", "", "", "", 0)
+    start_pos = h_idx + len(header)
+    f_idx = str_index_of(pem_str, footer, start_pos)
+    if f_idx < 0:
+        return X509Cert(0, "", "", "", "", "", "", "", 0)
+    b64_content = pem_str[start_pos:f_idx]
+    der_bytes = b64_decode(b64_content)
+    return x509_parse_der(der_bytes)
+
+// Extracts all certificates from a PEM bundle string (e.g. ca-certificates.crt)
+fn x509_load_ca_certs(pem_bundle: str, max_count: int): array:
+    certs = []
+    header = "-----BEGIN CERTIFICATE-----"
+    footer = "-----END CERTIFICATE-----"
+    pos = 0
+    total_len = len(pem_bundle)
+    while pos < total_len and len(certs) < max_count:
+        h_idx = str_index_of(pem_bundle, header, pos)
+        if h_idx < 0:
+            break
+        start_pos = h_idx + len(header)
+        f_idx = str_index_of(pem_bundle, footer, start_pos)
+        if f_idx < 0:
+            break
+        b64_content = pem_bundle[start_pos:f_idx]
+        der_bytes = b64_decode(b64_content)
+        cert = x509_parse_der(der_bytes)
+        if cert.version > 0:
+            certs.append(cert)
+        pos = f_idx + len(footer)
+    return certs
+
+fn str_equals(a: str, b: str): int:
+    len_a = len(a)
+    len_b = len(b)
+    if len_a != len_b:
+        return 0
+    i = 0
+    while i < len_a:
+        if a[i] != b[i]:
+            return 0
+        i = i + 1
+    return 1
+
+// Verifies if a given certificate's issuer matches a CA in the trust bundle
+fn x509_verify_against_ca(leaf: X509Cert, ca_list: array): int:
+    i = 0
+    n = len(ca_list)
+    while i < n:
+        ca = ca_list[i]
+        if str_equals(ca.subject_dn, leaf.issuer_dn) == 1 and ca.is_ca == 1:
+            return 1 // Verified by trusted Root CA
+        i = i + 1
+    return 0

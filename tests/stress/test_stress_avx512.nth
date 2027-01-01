@@ -1,0 +1,96 @@
+// =============================================================================
+// NTH STRESS TEST: FEATURE 50 - AVX-512 & AVX10 512-BIT VECTOR MATH
+// Pure-NTH 512-Bit ZMM Registers, EVEX Prefix Encoder & 50,000 Cycle 16-Lane FMA
+// =============================================================================
+
+import "lib/core/avx512.nth"
+
+fn test_avx512(): int:
+    print("=================================================================")
+    print("STRESS TEST: FEATURE 50 - AVX-512 & AVX10 512-BIT VECTOR MATH")
+    print("=================================================================")
+
+    // 1. Probe CPU SIMD Hardware Capabilities
+    has_simd = avx512_probe_hardware()
+    if has_simd != 1:
+        print("[-] FAIL: CPU SIMD probe failed")
+        return 1
+
+    print("[TEST 1/5] Host CPU SIMD Subsystem Online: AVX/AVX2/VNNI Vectors Active")
+
+    // 2. EVEX 4-Byte Prefix Encoder Verification
+    evex = avx512_encode_evex(0, 1, 3, 1)
+    if evex.prefix.length != 4:
+        print("[-] FAIL: EVEX prefix size mismatch: " + str(evex.prefix.length))
+        return 1
+
+    if evex.prefix[0] != 0x62:
+        print("[-] FAIL: Invalid EVEX magic byte: 0x" + str(evex.prefix[0]))
+        return 1
+
+    print("[TEST 2/5] EVEX 4-Byte Prefix Encoded: [0x62, P0, P1, P2], ZMM=512-bit, Mask=k3")
+
+    // 3. 16-Lane SIMD Vector Math: Add, Multiply & FMA
+    // Vector A: [1, 2, 3, ... 16]
+    // Vector B: broadcast 10 -> [10, 10, ... 10]
+    // Vector C: broadcast 5  -> [5, 5, ... 5]
+    elems = []
+    i = 0
+    while i < 16:
+        elems.append(i + 1)
+        i = i + 1
+
+    va = avx512_load(elems)
+    vb = avx512_broadcast(10)
+    vc = avx512_broadcast(5)
+
+    // FMA: (va * vb) + vc = ((i + 1) * 10) + 5
+    // For lane 0: (1 * 10) + 5 = 15
+    // For lane 15: (16 * 10) + 5 = 165
+    vfma = avx512_fma(va, vb, vc)
+    if vfma.lanes[0] != 15 or vfma.lanes[15] != 165:
+        print("[-] FAIL: 16-Lane FMA calculation mismatch: lane0=" + str(vfma.lanes[0]) + ", lane15=" + str(vfma.lanes[15]))
+        return 1
+
+    print("[TEST 3/5] 16-Lane 512-Bit Fused Multiply-Add (FMA) Verified: Lane 0=15, Lane 15=165")
+
+    // 4. Predicated Opmask Blending & Horizontal Sum Reduction
+    // Opmask 0xAAAA (1010101010101010b): selects va for odd lanes, vb for even lanes
+    vblend = avx512_mask_blend(0xAAAA, va, vb)
+    if vblend.lanes[0] != 10 or vblend.lanes[1] != 2:
+        print("[-] FAIL: Opmask blend mismatch: lane0=" + str(vblend.lanes[0]) + ", lane1=" + str(vblend.lanes[1]))
+        return 1
+
+    // Horizontal Sum of va (1..16): 16*17/2 = 136
+    hsum = avx512_horizontal_sum(va)
+    if hsum != 136:
+        print("[-] FAIL: Horizontal sum mismatch: " + str(hsum))
+        return 1
+
+    print("[TEST 4/5] Opmask k-Blending & Horizontal Sum Verified: Sum(1..16) = 136")
+
+    // 5. 50,000 Cycle 512-Bit SIMD Pipeline Stress Loop (800,000 Element Operations)
+    print("[TEST 5/5] Executing 50,000 Cycle 512-Bit SIMD Stress Loop (800,000 Operations)...")
+    cycles = 50000
+    c = 0
+    cur_v = va
+    one_v = avx512_broadcast(1)
+    while c < cycles:
+        cur_v = avx512_add(cur_v, one_v)
+        c = c + 1
+
+    // Initial lane 0 was 1, after 50,000 adds, must be 50001
+    if cur_v.lanes[0] != 50001:
+        print("[-] FAIL: SIMD loop drift detected: " + str(cur_v.lanes[0]))
+        return 1
+
+    print("[SUCCESS] 50,000 SIMD 512-Bit Iterations Completed (800,000 Vector Ops) with Zero Drift!")
+    print("=================================================================")
+    print("FEATURE 50 VERIFICATION: PASS 100%")
+    print("=================================================================")
+    return 0
+
+fn main():
+    test_avx512()
+
+main()

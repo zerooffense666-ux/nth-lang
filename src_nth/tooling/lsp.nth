@@ -1,0 +1,880 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: LSP SERVER DAEMON (src_nth/tooling/lsp.nth)
+// Pure NTH Language Server Protocol (LSP) Daemon & JSON-RPC 2.0 Engine
+// 100% C-Free Self-Hosted Stdio Event Loop, Header Framing, AST Diagnostics &
+// Language Features (Definition Goto, Hover Documentation, Keyword Completion)
+// =============================================================================
+
+fn lsp_reader_new(): array:
+    buf = raw.alloc(65536)
+    return [buf, 65536, 0, 0, 0]
+
+fn lsp_reader_free(r: array):
+    raw.free(r[0])
+
+fn lsp_reader_read_byte(r: array): int:
+    if r[4] == 1:
+        return -1
+    head = r[2]
+    tail = r[3]
+    if head >= tail:
+        n = syscall(0, 0, r[0], r[1])
+        if n <= 0:
+            r[4] = 1
+            return -1
+        head = 0
+        tail = n
+        r[2] = 0
+        r[3] = n
+    b = peek(r[0] + head)
+    r[2] = head + 1
+    return b
+
+fn lsp_reader_is_eof(r: array): int:
+    return r[4]
+
+fn lsp_reader_read_line(r: array): str:
+    buf = raw.alloc(1024)
+    idx = 0
+    while idx < 1023:
+        b = lsp_reader_read_byte(r)
+        if b == -1 or b == 10:
+            break
+        if b != 13:
+            poke(buf + idx, b)
+            idx = idx + 1
+    poke(buf + idx, 0)
+    return buf
+
+fn lsp_reader_read_payload(r: array, length: int): str:
+    if length <= 0:
+        return ""
+    buf = raw.alloc(length + 1)
+    i = 0
+    while i < length:
+        b = lsp_reader_read_byte(r)
+        if b == -1:
+            break
+        poke(buf + i, b)
+        i = i + 1
+    poke(buf + i, 0)
+    return buf
+
+fn lsp_str_len(s: int): int:
+    if s == 0:
+        return 0
+    l = 0
+    while (peek(s + l) & 255) != 0:
+        l = l + 1
+    return l
+
+fn lsp_char_at(s: int, idx: int): int:
+    if s == 0 or idx < 0:
+        return 0
+    l = lsp_str_len(s)
+    if idx >= l:
+        return 0
+    return peek(s + idx) & 255
+
+fn lsp_to_lower(ch: int): int:
+    if ch >= 65 and ch <= 90:
+        return ch + 32
+    return ch
+
+fn lsp_str_starts_with_ci(s: str, prefix: str): int:
+    ls = lsp_str_len(s)
+    lp = lsp_str_len(prefix)
+    if ls < lp:
+        return 0
+    i = 0
+    while i < lp:
+        c1 = lsp_to_lower(lsp_char_at(s, i))
+        c2 = lsp_to_lower(lsp_char_at(prefix, i))
+        if c1 != c2:
+            return 0
+        i = i + 1
+    return 1
+
+fn lsp_str_starts_with(s: str, prefix: str): int:
+    ls = lsp_str_len(s)
+    lp = lsp_str_len(prefix)
+    if ls < lp:
+        return 0
+    i = 0
+    while i < lp:
+        if lsp_char_at(s, i) != lsp_char_at(prefix, i):
+            return 0
+        i = i + 1
+    return 1
+
+fn lsp_str_eq(s1: str, s2: str): int:
+    if s1 == s2:
+        return 1
+    l1 = lsp_str_len(s1)
+    l2 = lsp_str_len(s2)
+    if l1 != l2:
+        return 0
+    i = 0
+    while i < l1:
+        if lsp_char_at(s1, i) != lsp_char_at(s2, i):
+            return 0
+        i = i + 1
+    return 1
+
+fn lsp_eq(s1: str, s2: str): int:
+    return lsp_str_eq(s1, s2)
+
+fn lsp_find_substr(s: str, sub: str): int:
+    ls = lsp_str_len(s)
+    lp = lsp_str_len(sub)
+    if ls < lp:
+        return -1
+    limit = ls - lp
+    i = 0
+    while i <= limit:
+        is_matched = 1
+        j = 0
+        while j < lp:
+            if i + j < ls:
+                if lsp_char_at(s, i + j) != lsp_char_at(sub, j):
+                    is_matched = 0
+                    break
+            else:
+                is_matched = 0
+                break
+            j = j + 1
+        if is_matched == 1:
+            return i
+        i = i + 1
+    return -1
+
+fn lsp_substr(s: int, start: int, end_idx: int): str:
+    slen = lsp_str_len(s)
+    if start < 0:
+        start = 0
+    if start >= slen:
+        return ""
+    if end_idx > slen:
+        end_idx = slen
+    if end_idx <= start:
+        return ""
+    sublen = end_idx - start
+    buf = raw.alloc(sublen + 1)
+    idx = 0
+    while idx < sublen:
+        poke(buf + idx, peek(s + start + idx) & 255)
+        idx = idx + 1
+    poke(buf + sublen, 0)
+    return buf
+
+fn lsp_int_to_str(n: int): str:
+    if n == 0:
+        return "0"
+    is_neg = 0
+    val = n
+    if val < 0:
+        is_neg = 1
+        val = 0 - val
+    buf = raw.alloc(32)
+    pos = 30
+    poke(buf + 31, 0)
+    while val > 0:
+        d = val % 10
+        poke(buf + pos, 48 + d)
+        pos = pos - 1
+        val = val / 10
+    if is_neg == 1:
+        poke(buf + pos, 45)
+        pos = pos - 1
+    return buf + pos + 1
+
+fn lsp_parse_int_after_colon(line: str): int:
+    l = lsp_str_len(line)
+    i = 0
+    while i < l:
+        if lsp_char_at(line, i) == 58: // ':'
+            i = i + 1
+            break
+        i = i + 1
+    while i < l:
+        if lsp_char_at(line, i) != 32 and lsp_char_at(line, i) != 9:
+            break
+        i = i + 1
+    res = 0
+    has_digits = 0
+    while i < l:
+        ch = lsp_char_at(line, i)
+        if ch >= 48 and ch <= 57:
+            res = res * 10 + (ch - 48)
+            has_digits = 1
+        else:
+            break
+        i = i + 1
+    if has_digits == 1:
+        return res
+    return -1
+
+fn lsp_is_word_char(ch: int): int:
+    if (ch >= 97 and ch <= 122) or (ch >= 65 and ch <= 90) or (ch >= 48 and ch <= 57) or ch == 95 or ch >= 128:
+        return 1
+    return 0
+
+fn lsp_json_escape(s: str): str:
+    l = lsp_str_len(s)
+    if l == 0:
+        return ""
+    buf = raw.alloc(l * 2 + 1)
+    i = 0
+    out_idx = 0
+    while i < l:
+        ch = lsp_char_at(s, i)
+        if ch == 34:
+            poke(buf + out_idx, 92)
+            poke(buf + out_idx + 1, 34)
+            out_idx = out_idx + 2
+        elif ch == 92:
+            poke(buf + out_idx, 92)
+            poke(buf + out_idx + 1, 92)
+            out_idx = out_idx + 2
+        elif ch == 10:
+            poke(buf + out_idx, 92)
+            poke(buf + out_idx + 1, 110)
+            out_idx = out_idx + 2
+        elif ch == 13:
+            poke(buf + out_idx, 92)
+            poke(buf + out_idx + 1, 114)
+            out_idx = out_idx + 2
+        elif ch == 9:
+            poke(buf + out_idx, 92)
+            poke(buf + out_idx + 1, 116)
+            out_idx = out_idx + 2
+        else:
+            poke(buf + out_idx, ch)
+            out_idx = out_idx + 1
+        i = i + 1
+    poke(buf + out_idx, 0)
+    return buf
+
+fn lsp_extract_id(payload: str): str:
+    pos = lsp_find_substr(payload, "\"id\"")
+    if pos < 0:
+        return ""
+    if pos > 0:
+        prev_ch = lsp_char_at(payload, pos - 1)
+        if prev_ch != 123 and prev_ch != 44 and prev_ch != 32 and prev_ch != 9 and prev_ch != 10 and prev_ch != 13:
+            return ""
+    p = pos + 4
+    l = lsp_str_len(payload)
+    while p < l:
+        ch = lsp_char_at(payload, p)
+        if ch == 32 or ch == 9 or ch == 58:
+            p = p + 1
+        else:
+            break
+    if p >= l:
+        return ""
+    if lsp_char_at(payload, p) == 34:
+        start_p = p
+        p = p + 1
+        while p < l:
+            if lsp_char_at(payload, p) == 34:
+                p = p + 1
+                return lsp_substr(payload, start_p, p)
+            p = p + 1
+        return lsp_substr(payload, start_p, p)
+    start_p = p
+    while p < l:
+        ch = lsp_char_at(payload, p)
+        if (ch >= 48 and ch <= 57) or ch == 45:
+            p = p + 1
+        else:
+            break
+    if start_p < p:
+        return lsp_substr(payload, start_p, p)
+    return ""
+
+fn lsp_extract_method(payload: str): str:
+    pos = lsp_find_substr(payload, "\"method\"")
+    if pos < 0:
+        return ""
+    p = pos + 8
+    l = lsp_str_len(payload)
+    while p < l:
+        ch = lsp_char_at(payload, p)
+        if ch == 32 or ch == 9 or ch == 58:
+            p = p + 1
+        else:
+            break
+    if p >= l:
+        return ""
+    if lsp_char_at(payload, p) == 34:
+        p = p + 1
+    start_p = p
+    while p < l:
+        if lsp_char_at(payload, p) == 34:
+            break
+        p = p + 1
+    return lsp_substr(payload, start_p, p)
+
+fn lsp_extract_string_field(payload: str, key: str): str:
+    pos = lsp_find_substr(payload, key)
+    if pos < 0:
+        return ""
+    p = pos + lsp_str_len(key)
+    l = lsp_str_len(payload)
+    while p < l:
+        ch = lsp_char_at(payload, p)
+        if ch == 32 or ch == 9 or ch == 58 or ch == 34:
+            p = p + 1
+        else:
+            break
+    if p >= l:
+        return ""
+    start_p = p
+    while p < l:
+        if lsp_char_at(payload, p) == 34:
+            if p > start_p:
+                if lsp_char_at(payload, p - 1) != 92:
+                    return lsp_substr(payload, start_p, p)
+            else:
+                return lsp_substr(payload, start_p, p)
+        p = p + 1
+    return lsp_substr(payload, start_p, p)
+
+fn lsp_extract_int_field(payload: str, key: str): int:
+    pos = lsp_find_substr(payload, key)
+    if pos < 0:
+        return 0
+    p = pos + lsp_str_len(key)
+    l = lsp_str_len(payload)
+    while p < l:
+        ch = lsp_char_at(payload, p)
+        if ch == 32 or ch == 9 or ch == 58 or ch == 34:
+            p = p + 1
+        else:
+            break
+    is_neg = 0
+    if p < l:
+        if lsp_char_at(payload, p) == 45:
+            is_neg = 1
+            p = p + 1
+    res = 0
+    while p < l:
+        ch = lsp_char_at(payload, p)
+        if ch >= 48 and ch <= 57:
+            res = res * 10 + (ch - 48)
+            p = p + 1
+        else:
+            break
+    if is_neg == 1:
+        return 0 - res
+    return res
+
+fn lsp_server_new(): array:
+    d = []
+    return [d, 1, 0]
+
+fn lsp_server_find_doc(srv: array, uri: str): array:
+    docs = srv[0]
+    count = len(docs)
+    i = 0
+    while i < count:
+        d = docs[i]
+        if lsp_str_eq(d[0], uri) == 1:
+            return d
+        i = i + 1
+    return ["", "", 0]
+
+fn lsp_server_upsert_doc(srv: array, uri: str, text: str, ver: int):
+    docs = srv[0]
+    count = len(docs)
+    i = 0
+    while i < count:
+        d = docs[i]
+        if lsp_str_eq(d[0], uri) == 1:
+            d[1] = text
+            d[2] = ver
+            return
+        i = i + 1
+    docs.append([uri, text, ver])
+
+fn lsp_get_ident_at_pos(text: str, line_num: int, col_num: int): str:
+    l = lsp_str_len(text)
+    if l == 0:
+        return ""
+    cur_line = 0
+    line_start = 0
+    line_end = l
+    i = 0
+    found_line = 0
+    while i < l:
+        if cur_line == line_num:
+            line_start = i
+            j = i
+            while j < l:
+                if lsp_char_at(text, j) == 10:
+                    line_end = j
+                    break
+                j = j + 1
+            if j == l:
+                line_end = l
+            found_line = 1
+            break
+        if lsp_char_at(text, i) == 10:
+            cur_line = cur_line + 1
+        i = i + 1
+    if found_line == 0:
+        return ""
+    line_len = line_end - line_start
+    if line_len == 0:
+        return ""
+    c = col_num
+    if c >= line_len:
+        c = line_len - 1
+    if c < 0:
+        c = 0
+    ch = lsp_char_at(text, line_start + c)
+    if lsp_is_word_char(ch) == 0:
+        if c > 0:
+            ch_prev = lsp_char_at(text, line_start + c - 1)
+            if lsp_is_word_char(ch_prev) == 1:
+                c = c - 1
+            else:
+                return ""
+        else:
+            return ""
+    start_c = c
+    while start_c > 0:
+        ch_b = lsp_char_at(text, line_start + start_c - 1)
+        if lsp_is_word_char(ch_b) == 1:
+            start_c = start_c - 1
+        else:
+            break
+    end_c = c
+    while end_c < line_len:
+        ch_f = lsp_char_at(text, line_start + end_c)
+        if lsp_is_word_char(ch_f) == 1:
+            end_c = end_c + 1
+        else:
+            break
+    return lsp_substr(text, line_start + start_c, line_start + end_c)
+
+fn lsp_match_definition_in_line(line_str: str, ident: str): int:
+    col = lsp_find_substr(line_str, "fn " + ident)
+    if col >= 0:
+        return col + 3
+    col = lsp_find_substr(line_str, "mk " + ident)
+    if col >= 0:
+        return col + 3
+    col = lsp_find_substr(line_str, "def " + ident)
+    if col >= 0:
+        return col + 4
+    col = lsp_find_substr(line_str, "struct " + ident)
+    if col >= 0:
+        return col + 7
+    col = lsp_find_substr(line_str, "enum " + ident)
+    if col >= 0:
+        return col + 5
+    col = lsp_find_substr(line_str, ident + " =")
+    if col >= 0:
+        return col
+    col = lsp_find_substr(line_str, ident + "=")
+    if col >= 0:
+        return col
+    return -1
+
+fn lsp_find_definition_in_text(text: str, ident: str): array:
+    not_found = [0, 0, 0]
+    if lsp_str_len(ident) == 0 or lsp_str_len(text) == 0:
+        return not_found
+    l = lsp_str_len(text)
+    line_idx = 0
+    line_start = 0
+    i = 0
+    while i <= l:
+        is_eol = 0
+        if i == l:
+            is_eol = 1
+        else:
+            if lsp_char_at(text, i) == 10:
+                is_eol = 1
+        if is_eol == 1:
+            line_len = i - line_start
+            if line_len > 0:
+                line_str = lsp_substr(text, line_start, i)
+                found_col = lsp_match_definition_in_line(line_str, ident)
+                if found_col >= 0:
+                    res = [1, line_idx, found_col]
+                    return res
+            line_idx = line_idx + 1
+            line_start = i + 1
+        i = i + 1
+    return not_found
+
+fn lsp_check_syntax_diagnostics(text: str): array:
+    diags = []
+    l = lsp_str_len(text)
+    if l == 0:
+        return diags
+    line_idx = 0
+    col_idx = 0
+    open_parens = 0
+    last_paren_line = 0
+    last_paren_col = 0
+    open_brackets = 0
+    last_bracket_line = 0
+    last_bracket_col = 0
+    open_braces = 0
+    last_brace_line = 0
+    last_brace_col = 0
+    quote_open = 0
+    quote_line = 0
+    quote_col = 0
+    i = 0
+    while i < l:
+        ch = lsp_char_at(text, i)
+        if ch == 10:
+            if quote_open == 1:
+                diag = [quote_line, quote_col, "Syntax error: Unterminated string literal"]
+                diags.append(diag)
+                quote_open = 0
+            line_idx = line_idx + 1
+            col_idx = 0
+            i = i + 1
+            continue
+        if ch == 34:
+            is_escaped = 0
+            if i > 0:
+                if lsp_char_at(text, i - 1) == 92:
+                    is_escaped = 1
+            if is_escaped == 0:
+                if quote_open == 0:
+                    quote_open = 1
+                    quote_line = line_idx
+                    quote_col = col_idx
+                else:
+                    quote_open = 0
+        if quote_open == 0:
+            if ch == 40:
+                open_parens = open_parens + 1
+                last_paren_line = line_idx
+                last_paren_col = col_idx
+            elif ch == 41:
+                if open_parens > 0:
+                    open_parens = open_parens - 1
+                else:
+                    diag = [line_idx, col_idx, "Syntax error: Unmatched ')'"]
+                    diags.append(diag)
+            elif ch == 91:
+                open_brackets = open_brackets + 1
+                last_bracket_line = line_idx
+                last_bracket_col = col_idx
+            elif ch == 93:
+                if open_brackets > 0:
+                    open_brackets = open_brackets - 1
+                else:
+                    diag = [line_idx, col_idx, "Syntax error: Unmatched ']'"]
+                    diags.append(diag)
+            elif ch == 123:
+                open_braces = open_braces + 1
+                last_brace_line = line_idx
+                last_brace_col = col_idx
+            elif ch == 125:
+                if open_braces > 0:
+                    open_braces = open_braces - 1
+                else:
+                    diag = [line_idx, col_idx, "Syntax error: Unmatched '}'"]
+                    diags.append(diag)
+            if ch == 62:
+                if i + 1 < l:
+                    if lsp_char_at(text, i + 1) == 62:
+                        k = i + 2
+                        while k < l:
+                            if lsp_char_at(text, k) == 32 or lsp_char_at(text, k) == 9:
+                                k = k + 1
+                            else:
+                                break
+                        if k < l:
+                            if lsp_char_at(text, k) == 58:
+                                diag = [line_idx, col_idx, "Syntax error: Operator '>>' missing right-hand operand"]
+                                diags.append(diag)
+        col_idx = col_idx + 1
+        i = i + 1
+    if quote_open == 1:
+        diag = [quote_line, quote_col, "Syntax error: Unterminated string literal"]
+        diags.append(diag)
+    if open_parens > 0:
+        diag = [last_paren_line, last_paren_col, "Syntax error: Unclosed '('"]
+        diags.append(diag)
+    if open_brackets > 0:
+        diag = [last_bracket_line, last_bracket_col, "Syntax error: Unclosed '['"]
+        diags.append(diag)
+    if open_braces > 0:
+        diag = [last_brace_line, last_brace_col, "Syntax error: Unclosed '{'"]
+        diags.append(diag)
+    return diags
+
+fn lsp_build_diagnostics_json(diags: array): str:
+    n = len(diags)
+    if n == 0:
+        return "[]"
+    res = "["
+    i = 0
+    while i < n:
+        d = diags[i]
+        d_line = d[0]
+        d_col = d[1]
+        d_msg = d[2]
+        if i > 0:
+            res = res + ","
+        res = res + "{\"range\":{\"start\":{\"line\":" + lsp_int_to_str(d_line) + ",\"character\":" + lsp_int_to_str(d_col) + "},\"end\":{\"line\":" + lsp_int_to_str(d_line) + ",\"character\":" + lsp_int_to_str(d_col + 1) + "}},\"severity\":1,\"message\":\"" + lsp_json_escape(d_msg) + "\"}"
+        i = i + 1
+    res = res + "]"
+    return res
+
+fn lsp_get_hover_markdown(ident: str): str:
+    if lsp_eq(ident, "fn") == 1 or lsp_eq(ident, "mk") == 1 or lsp_eq(ident, "def") == 1 or lsp_eq(ident, "func") == 1:
+        return "### fn / mk\\n\\nFunction definition with SysV AMD64 argument passing.\\n\\n```nth\\nfn add(a: int, b: int): int:\\n    return a + b\\n```"
+    if lsp_eq(ident, "return") == 1 or lsp_eq(ident, "give") == 1 or lsp_eq(ident, "out") == 1:
+        return "### return / give\\n\\nReturn statement. Passes return value in RAX register.\\n\\n```nth\\nreturn result\\n```"
+    if lsp_eq(ident, "if") == 1:
+        return "### if\\n\\nConditional branching statement.\\n\\n```nth\\nif condition:\\n    ...\\n```"
+    if lsp_eq(ident, "else") == 1:
+        return "### else\\n\\nAlternative conditional execution block."
+    if lsp_eq(ident, "elif") == 1:
+        return "### elif\\n\\nChained conditional branch statement."
+    if lsp_eq(ident, "while") == 1:
+        return "### while\\n\\nWhile loop executing body until condition evaluates to 0."
+    if lsp_eq(ident, "for") == 1:
+        return "### for\\n\\nIteration loop over range, array, or generator."
+    if lsp_eq(ident, "break") == 1 or lsp_eq(ident, "stop") == 1:
+        return "### break / stop\\n\\nTerminates the innermost enclosing loop."
+    if lsp_eq(ident, "continue") == 1 or lsp_eq(ident, "skip") == 1:
+        return "### continue / skip\\n\\nSkips to the next iteration of the enclosing loop."
+    if lsp_eq(ident, "print") == 1:
+        return "### print\\n\\nOutputs expressions to stdout via Linux sys_write (syscall 1)."
+    if lsp_eq(ident, "input") == 1 or lsp_eq(ident, "ask") == 1:
+        return "### input / ask\\n\\nReads user input string from stdin via Linux sys_read (syscall 0)."
+    if lsp_eq(ident, "struct") == 1:
+        return "### struct\\n\\nUser-defined composite data structure."
+    if lsp_eq(ident, "enum") == 1:
+        return "### enum\\n\\nEnumeration type representing distinct integer variants."
+    if lsp_eq(ident, "trait") == 1:
+        return "### trait\\n\\nStatic interface defining method contracts with zero-cost dispatch."
+    if lsp_eq(ident, "impl") == 1:
+        return "### impl\\n\\nTrait implementation block conforming a struct to trait methods."
+    if lsp_eq(ident, "refine") == 1:
+        return "### refine\\n\\nCompile-time and runtime predicate refinement type contract."
+    if lsp_eq(ident, "with") == 1:
+        return "### with\\n\\nCapability specification for affine hardware and OS resource safety."
+    if lsp_eq(ident, "syscall") == 1:
+        return "### syscall\\n\\nDirect Linux kernel system call: `syscall(num, a1, a2, a3, a4, a5, a6)`."
+    if lsp_eq(ident, "peek") == 1 or lsp_eq(ident, "poke") == 1:
+        return "### peek / poke\\n\\nDirect byte-level hardware memory read and write intrinsics."
+    if lsp_eq(ident, "raw.alloc") == 1 or lsp_eq(ident, "raw.free") == 1:
+        return "### raw.alloc / raw.free\\n\\nDirect OS virtual memory allocation via sys_mmap / sys_munmap."
+    if lsp_eq(ident, "math") == 1 or lsp_eq(ident, "os") == 1 or lsp_eq(ident, "sys") == 1 or lsp_eq(ident, "hardware") == 1:
+        return "### NTH Standard Library Module\\n\\nBuilt-in sovereign systems module."
+    if lsp_eq(ident, "len") == 1:
+        return "### len\\n\\nBuilt-in function returning the length of a string or array."
+    if lsp_eq(ident, "append") == 1:
+        return "### append\\n\\nAppends an element to a dynamic heap array with 1.5x geometric expansion."
+    return "**NTH Systems Language Symbol**\\n\\nTitan Master Edition Compiler v5.0\\nBuilt-in primitive / keyword."
+
+fn lsp_collect_document_symbols(text: str): str:
+    res = ""
+    l = lsp_str_len(text)
+    line_start = 0
+    i = 0
+    found_any = 0
+    while i <= l:
+        is_eol = 0
+        if i == l:
+            is_eol = 1
+        else:
+            if lsp_char_at(text, i) == 10:
+                is_eol = 1
+        if is_eol == 1:
+            line_len = i - line_start
+            if line_len > 0:
+                line_str = lsp_substr(text, line_start, i)
+                sym_name = ""
+                if lsp_find_substr(line_str, "fn ") >= 0:
+                    idx = lsp_find_substr(line_str, "fn ") + 3
+                    sym_name = lsp_get_ident_at_pos(line_str, 0, idx)
+                elif lsp_find_substr(line_str, "struct ") >= 0:
+                    idx = lsp_find_substr(line_str, "struct ") + 7
+                    sym_name = lsp_get_ident_at_pos(line_str, 0, idx)
+                if lsp_str_len(sym_name) > 0:
+                    item = "{\"label\":\"" + sym_name + "\",\"kind\":3,\"detail\":\"Document symbol in scope\"}"
+                    if found_any == 1:
+                        res = res + "," + item
+                    else:
+                        res = item
+                        found_any = 1
+            line_start = i + 1
+        i = i + 1
+    return res
+
+fn lsp_build_completion_items(srv: array, uri: str): str:
+    return "{\"label\":\"fn\",\"kind\":14,\"detail\":\"Function definition\"},{\"label\":\"return\",\"kind\":14,\"detail\":\"Return statement\"},{\"label\":\"if\",\"kind\":14,\"detail\":\"Conditional statement\"},{\"label\":\"elif\",\"kind\":14,\"detail\":\"Chained conditional\"},{\"label\":\"else\",\"kind\":14,\"detail\":\"Conditional alternate\"},{\"label\":\"while\",\"kind\":14,\"detail\":\"While loop\"},{\"label\":\"for\",\"kind\":14,\"detail\":\"For loop\"},{\"label\":\"struct\",\"kind\":7,\"detail\":\"Struct definition\"},{\"label\":\"enum\",\"kind\":13,\"detail\":\"Enum definition\"},{\"label\":\"match\",\"kind\":14,\"detail\":\"Pattern match\"},{\"label\":\"try\",\"kind\":14,\"detail\":\"Try block\"},{\"label\":\"defer\",\"kind\":14,\"detail\":\"Deferred cleanup\"},{\"label\":\"unsafe\",\"kind\":14,\"detail\":\"Unsafe block\"},{\"label\":\"refine\",\"kind\":14,\"detail\":\"Refinement condition\"},{\"label\":\"with\",\"kind\":14,\"detail\":\"Capability specification\"},{\"label\":\"import\",\"kind\":14,\"detail\":\"Module import\"},{\"label\":\"print\",\"kind\":3,\"detail\":\"fn print(val: any)\"},{\"label\":\"len\",\"kind\":3,\"detail\":\"fn len(arr: any) -> int\"},{\"label\":\"math\",\"kind\":9,\"detail\":\"Math standard module\"},{\"label\":\"os\",\"kind\":9,\"detail\":\"OS standard module\"},{\"label\":\"sys\",\"kind\":9,\"detail\":\"System standard module\"},{\"label\":\"simd\",\"kind\":9,\"detail\":\"SIMD vector operations\"},{\"label\":\"tensor\",\"kind\":9,\"detail\":\"Tensor & ML primitives\"},{\"label\":\"coroutine\",\"kind\":9,\"detail\":\"Coroutine multitasking\"},{\"label\":\"hardware\",\"kind\":9,\"detail\":\"Silicon intrinsics & MMIO\"},{\"label\":\"rdtsc\",\"kind\":3,\"detail\":\"hardware.rdtsc() -> u64\"},{\"label\":\"cpuid\",\"kind\":3,\"detail\":\"hardware.cpuid()\"},{\"label\":\"fence\",\"kind\":3,\"detail\":\"hardware.fence()\"},{\"label\":\"pause\",\"kind\":3,\"detail\":\"hardware.pause()\"}"
+
+fn lsp_build_initialize_response(id_val: str): str:
+    return "{\"jsonrpc\":\"2.0\",\"id\":" + id_val + ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]},\"hoverProvider\":true,\"definitionProvider\":true},\"serverInfo\":{\"name\":\"nth-lsp\",\"version\":\"5.0.0\"}}}"
+
+fn lsp_build_completion_response(srv: array, id_val: str, uri: str): str:
+    items = lsp_build_completion_items(srv, uri)
+    return "{\"jsonrpc\":\"2.0\",\"id\":" + id_val + ",\"result\":{\"isIncomplete\":false,\"items\":[" + items + "]}}"
+
+fn lsp_build_hover_response(srv: array, id_val: str, uri: str, line: int, col: int): str:
+    doc = lsp_server_find_doc(srv, uri)
+    doc_text = doc[1]
+    ident = ""
+    if lsp_str_len(doc_text) > 0:
+        ident = lsp_get_ident_at_pos(doc_text, line, col)
+    hover_md = lsp_get_hover_markdown(ident)
+    return "{\"jsonrpc\":\"2.0\",\"id\":" + id_val + ",\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"" + hover_md + "\"}}}"
+
+fn lsp_build_definition_response(srv: array, id_val: str, uri: str, line: int, col: int): str:
+    doc = lsp_server_find_doc(srv, uri)
+    doc_text = doc[1]
+    if lsp_str_len(doc_text) == 0:
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + id_val + ",\"result\":null}"
+    ident = lsp_get_ident_at_pos(doc_text, line, col)
+    if lsp_str_len(ident) == 0:
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + id_val + ",\"result\":null}"
+    def_info = lsp_find_definition_in_text(doc_text, ident)
+    found = def_info[0]
+    if found == 1:
+        def_line = def_info[1]
+        def_col = def_info[2]
+        def_end_col = def_col + lsp_str_len(ident)
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + id_val + ",\"result\":{\"uri\":\"" + uri + "\",\"range\":{\"start\":{\"line\":" + lsp_int_to_str(def_line) + ",\"character\":" + lsp_int_to_str(def_col) + "},\"end\":{\"line\":" + lsp_int_to_str(def_line) + ",\"character\":" + lsp_int_to_str(def_end_col) + "}}}}"
+    return "{\"jsonrpc\":\"2.0\",\"id\":" + id_val + ",\"result\":null}"
+
+fn lsp_build_shutdown_response(id_val: str): str:
+    return "{\"jsonrpc\":\"2.0\",\"id\":" + id_val + ",\"result\":null}"
+
+fn lsp_build_error_response(id_val: str, code: int, msg: str): str:
+    return "{\"jsonrpc\":\"2.0\",\"id\":" + id_val + ",\"error\":{\"code\":" + lsp_int_to_str(code) + ",\"message\":\"" + lsp_json_escape(msg) + "\"}}"
+
+fn lsp_send_response(resp: str):
+    header = "Content-Length: " + lsp_int_to_str(lsp_str_len(resp)) + "\r\n\r\n"
+    full_msg = header + resp
+    syscall(1, 1, full_msg, lsp_str_len(full_msg))
+
+fn lsp_publish_diagnostics(uri: str, text: str):
+    diags = lsp_check_syntax_diagnostics(text)
+    diags_json = lsp_build_diagnostics_json(diags)
+    body = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"" + uri + "\",\"diagnostics\":" + diags_json + "}}"
+    lsp_send_response(body)
+
+fn lsp_handle_message(srv: array, payload: str): str:
+    id_buf = lsp_extract_id(payload)
+    method_buf = lsp_extract_method(payload)
+    id_val = id_buf
+    if lsp_str_len(id_buf) == 0:
+        id_val = "null"
+
+    resp = ""
+    if lsp_eq(method_buf, "initialize") == 1:
+        resp = lsp_build_initialize_response(id_val)
+        if srv[1] == 1:
+            lsp_send_response(resp)
+    elif lsp_eq(method_buf, "initialized") == 1:
+        return ""
+    elif lsp_eq(method_buf, "textDocument/completion") == 1:
+        uri = lsp_extract_string_field(payload, "uri")
+        resp = lsp_build_completion_response(srv, id_val, uri)
+        if srv[1] == 1:
+            lsp_send_response(resp)
+    elif lsp_eq(method_buf, "textDocument/hover") == 1:
+        uri = lsp_extract_string_field(payload, "uri")
+        line = lsp_extract_int_field(payload, "line")
+        col = lsp_extract_int_field(payload, "character")
+        resp = lsp_build_hover_response(srv, id_val, uri, line, col)
+        if srv[1] == 1:
+            lsp_send_response(resp)
+    elif lsp_eq(method_buf, "textDocument/definition") == 1:
+        uri = lsp_extract_string_field(payload, "uri")
+        line = lsp_extract_int_field(payload, "line")
+        col = lsp_extract_int_field(payload, "character")
+        resp = lsp_build_definition_response(srv, id_val, uri, line, col)
+        if srv[1] == 1:
+            lsp_send_response(resp)
+    elif lsp_eq(method_buf, "shutdown") == 1:
+        srv[2] = 1
+        resp = lsp_build_shutdown_response(id_val)
+        if srv[1] == 1:
+            lsp_send_response(resp)
+    elif lsp_eq(method_buf, "exit") == 1:
+        srv[1] = 0
+        syscall(60, 0)
+    elif lsp_eq(method_buf, "textDocument/didOpen") == 1:
+        uri = lsp_extract_string_field(payload, "uri")
+        text = lsp_extract_string_field(payload, "text")
+        lsp_server_upsert_doc(srv, uri, text, 1)
+        if lsp_str_len(id_buf) > 0:
+            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + id_val + ",\"result\":null}"
+            if srv[1] == 1:
+                lsp_send_response(resp)
+    elif lsp_eq(method_buf, "textDocument/didChange") == 1:
+        uri = lsp_extract_string_field(payload, "uri")
+        text = lsp_extract_string_field(payload, "text")
+        lsp_server_upsert_doc(srv, uri, text, 2)
+        if lsp_str_len(id_buf) > 0:
+            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + id_val + ",\"result\":null}"
+            if srv[1] == 1:
+                lsp_send_response(resp)
+    elif lsp_eq(method_buf, "textDocument/diagnostic") == 1 or lsp_eq(method_buf, "textDocument/documentDiagnostic") == 1:
+        uri = lsp_extract_string_field(payload, "uri")
+        doc = lsp_server_find_doc(srv, uri)
+        diags = lsp_check_syntax_diagnostics(doc[1])
+        diags_json = lsp_build_diagnostics_json(diags)
+        resp = "{\"jsonrpc\":\"2.0\",\"id\":" + id_val + ",\"result\":{\"kind\":\"full\",\"items\":" + diags_json + "}}"
+        if srv[1] == 1:
+            lsp_send_response(resp)
+    elif lsp_str_starts_with(method_buf, "textDocument/") == 1:
+        if lsp_str_len(id_buf) > 0:
+            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + id_val + ",\"result\":null}"
+            if srv[1] == 1:
+                lsp_send_response(resp)
+    else:
+        if lsp_str_len(id_buf) > 0:
+            resp = lsp_build_error_response(id_val, -32601, "Method not found: " + method_buf)
+            if srv[1] == 1:
+                lsp_send_response(resp)
+    return resp
+
+fn lsp_start_daemon(): int:
+    reader = lsp_reader_new()
+    srv = lsp_server_new()
+
+    while srv[1] == 1:
+        content_length = -1
+        had_input = 0
+        while 1 == 1:
+            line = lsp_reader_read_line(reader)
+            if lsp_str_len(line) == 0:
+                if lsp_reader_is_eof(reader) == 1:
+                    srv[1] = 0
+                    break
+                if had_input == 1:
+                    break
+            else:
+                had_input = 1
+                if lsp_str_starts_with_ci(line, "Content-Length:") == 1:
+                    content_length = lsp_parse_int_after_colon(line)
+        if srv[1] == 0:
+            break
+        if content_length < 0:
+            continue
+
+        payload = lsp_reader_read_payload(reader, content_length)
+        if lsp_str_len(payload) < content_length:
+            break
+
+        lsp_handle_message(srv, payload)
+
+    lsp_reader_free(reader)
+    return 0

@@ -1,2 +1,2 @@
 mk get_val():
-    give 12345
+    return 12345

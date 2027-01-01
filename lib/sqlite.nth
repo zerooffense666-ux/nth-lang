@@ -1,0 +1,147 @@
+// =============================================================================
+// NTH PRODUCTION SQLITE3 DATABASE DRIVER (lib/sqlite.nth)
+// Real ACID Persistent SQLite3 Database via Host libsqlite3.so.0 FFI
+// Supports Transactions, Prepared Statements, Integer & Text Columns
+// =============================================================================
+
+struct SqliteDB:
+    lib_handle: int
+    db_ptr: int
+    is_open: int
+    fn_open: int
+    fn_close: int
+    fn_exec: int
+    fn_prepare: int
+    fn_step: int
+    fn_col_count: int
+    fn_col_int: int
+    fn_col_text: int
+    fn_finalize: int
+    fn_errmsg: int
+    fn_last_rowid: int
+
+struct SqliteStmt:
+    stmt_ptr: int
+    db: SqliteDB
+
+fn sqlite_open(path: str): SqliteDB:
+    h = ffi.open("libsqlite3.so.0")
+    if h == 0:
+        h = ffi.open("libsqlite3.so")
+    if h == 0:
+        return SqliteDB(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+    f_open = ffi.sym(h, "sqlite3_open")
+    f_close = ffi.sym(h, "sqlite3_close")
+    f_exec = ffi.sym(h, "sqlite3_exec")
+    f_prep = ffi.sym(h, "sqlite3_prepare_v2")
+    f_step = ffi.sym(h, "sqlite3_step")
+    f_ccnt = ffi.sym(h, "sqlite3_column_count")
+    f_cint = ffi.sym(h, "sqlite3_column_int64")
+    f_ctxt = ffi.sym(h, "sqlite3_column_text")
+    f_fin = ffi.sym(h, "sqlite3_finalize")
+    f_err = ffi.sym(h, "sqlite3_errmsg")
+    f_rowid = ffi.sym(h, "sqlite3_last_insert_rowid")
+
+    pp_db = raw.alloc(8)
+    hardware.poke_raw(pp_db, 0)
+    rc = ffi.call32(f_open, path, pp_db)
+    db_ptr = hardware.peek_raw(pp_db)
+    raw.free(pp_db)
+
+    if rc != 0 or db_ptr == 0:
+        if db_ptr != 0:
+            ffi.call32(f_close, db_ptr)
+        ffi.close(h)
+        return SqliteDB(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+    return SqliteDB(h, db_ptr, 1, f_open, f_close, f_exec, f_prep, f_step, f_ccnt, f_cint, f_ctxt, f_fin, f_err, f_rowid)
+
+fn sqlite_errmsg(db: SqliteDB): str:
+    if db.is_open == 0:
+        return "database not open"
+    return ffi.calls(db.fn_errmsg, db.db_ptr)
+
+fn sqlite_exec(db: SqliteDB, sql: str): int:
+    if db.is_open == 0:
+        return -1
+    rc = ffi.call32(db.fn_exec, db.db_ptr, sql, 0, 0, 0)
+    return rc
+
+fn sqlite_last_insert_rowid(db: SqliteDB): int:
+    if db.is_open == 0:
+        return -1
+    return ffi.call(db.fn_last_rowid, db.db_ptr)
+
+fn sqlite_prepare(db: SqliteDB, sql: str): SqliteStmt:
+    if db.is_open == 0:
+        return SqliteStmt(0, db)
+    pp_stmt = raw.alloc(8)
+    hardware.poke_raw(pp_stmt, 0)
+    rc = ffi.call32(db.fn_prepare, db.db_ptr, sql, -1, pp_stmt, 0)
+    stmt_ptr = hardware.peek_raw(pp_stmt)
+    raw.free(pp_stmt)
+    if rc != 0:
+        return SqliteStmt(0, db)
+    return SqliteStmt(stmt_ptr, db)
+
+// Returns 100 (SQLITE_ROW) when a row is ready, 101 (SQLITE_DONE) when finished
+fn sqlite_step(stmt: SqliteStmt): int:
+    if stmt.stmt_ptr == 0:
+        return -1
+    return ffi.call32(stmt.db.fn_step, stmt.stmt_ptr)
+
+fn sqlite_col_count(stmt: SqliteStmt): int:
+    if stmt.stmt_ptr == 0:
+        return 0
+    return ffi.call32(stmt.db.fn_col_count, stmt.stmt_ptr)
+
+fn sqlite_col_int(stmt: SqliteStmt, col_idx: int): int:
+    if stmt.stmt_ptr == 0:
+        return 0
+    return ffi.call(stmt.db.fn_col_int, stmt.stmt_ptr, col_idx)
+
+fn sqlite_col_str(stmt: SqliteStmt, col_idx: int): str:
+    if stmt.stmt_ptr == 0:
+        return ""
+    s = ffi.calls(stmt.db.fn_col_text, stmt.stmt_ptr, col_idx)
+    return s
+
+fn sqlite_finalize(stmt: SqliteStmt): int:
+    if stmt.stmt_ptr == 0:
+        return 0
+    rc = ffi.call32(stmt.db.fn_finalize, stmt.stmt_ptr)
+    stmt.stmt_ptr = 0
+    return rc
+
+fn sqlite_query_int(db: SqliteDB, sql: str): int:
+    stmt = sqlite_prepare(db, sql)
+    if stmt.stmt_ptr == 0:
+        return 0
+    rc = sqlite_step(stmt)
+    val = 0
+    if rc == 100:
+        val = sqlite_col_int(stmt, 0)
+    sqlite_finalize(stmt)
+    return val
+
+fn sqlite_query_str(db: SqliteDB, sql: str): str:
+    stmt = sqlite_prepare(db, sql)
+    if stmt.stmt_ptr == 0:
+        return ""
+    rc = sqlite_step(stmt)
+    val = ""
+    if rc == 100:
+        val = sqlite_col_str(stmt, 0)
+    sqlite_finalize(stmt)
+    return val
+
+fn sqlite_close(db: SqliteDB): int:
+    if db.is_open == 0:
+        return 0
+    rc = ffi.call32(db.fn_close, db.db_ptr)
+    ffi.close(db.lib_handle)
+    db.db_ptr = 0
+    db.lib_handle = 0
+    db.is_open = 0
+    return rc

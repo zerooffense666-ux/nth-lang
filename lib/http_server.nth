@@ -1,0 +1,186 @@
+// =============================================================================
+// NTH PRODUCTION ZERO-DEPENDENCY HTTP/1.1 SERVER ENGINE (lib/http_server.nth)
+// 100% Real Native Linux Syscalls:
+// - sys_socket (41), sys_bind (49), sys_listen (50), sys_accept (43)
+// - sys_read (0), sys_write (1), sys_close (3), sys_setsockopt (54)
+// Includes Request Parser, Query Splitter, JSON/HTML Response Builders
+// =============================================================================
+
+import "lib/net.nth"
+
+struct HttpServer:
+    port: int
+    server_fd: int
+    is_listening: int
+
+struct HttpRequest:
+    method: str
+    path: str
+    query: str
+    body: str
+    raw_text: str
+    valid: int
+
+fn http_server_create(port: int): HttpServer:
+    fd = net_tcp_socket()
+    if fd <= 0:
+        return HttpServer(port, 0, 0)
+
+    // SO_REUSEADDR (sol_socket=1, so_reuseaddr=2)
+    opt_buf = raw.alloc(8)
+    poke(opt_buf, 1)
+    syscall(54, fd, 1, 2, opt_buf, 4)
+    raw.free(opt_buf)
+
+    // Bind to 0.0.0.0:port
+    addr = net_make_sockaddr_in(0, 0, 0, 0, port)
+    res_bind = net_bind(fd, addr)
+    raw.free(addr)
+
+    if res_bind != 0:
+        net_close(fd)
+        return HttpServer(port, 0, 0)
+
+    // Listen with backlog 128
+    res_listen = net_listen(fd, 128)
+    if res_listen != 0:
+        net_close(fd)
+        return HttpServer(port, 0, 0)
+
+    return HttpServer(port, fd, 1)
+
+fn http_server_accept(srv: HttpServer): int:
+    if srv.is_listening == 0:
+        return -1
+
+    cli_addr = raw.alloc(16)
+    cli_len = raw.alloc(8)
+    poke(cli_len, 16)
+
+    // sys_accept(server_fd, sockaddr, &len)
+    client_fd = syscall(43, srv.server_fd, cli_addr, cli_len)
+
+    raw.free(cli_addr)
+    raw.free(cli_len)
+
+    return client_fd
+
+fn http_server_read(client_fd: int, read_buf: int, max_len: int): int:
+    if client_fd <= 0 or read_buf <= 0:
+        return -1
+    return syscall(0, client_fd, read_buf, max_len)
+
+fn http_server_send_response(client_fd: int, response: str): int:
+    if client_fd <= 0:
+        return -1
+
+    res_len = len(response)
+    written = syscall(1, client_fd, response, res_len)
+
+    // Close client connection cleanly
+    syscall(3, client_fd)
+    return written
+
+fn http_server_close(srv: HttpServer): int:
+    if srv.server_fd > 0:
+        syscall(3, srv.server_fd)
+        srv.server_fd = 0
+        srv.is_listening = 0
+    return 0
+
+// =============================================================================
+// PRODUCTION HTTP/1.1 REQUEST PARSER & RESPONSE BUILDERS
+// =============================================================================
+
+fn http_parse_request(raw_req: str): HttpRequest:
+    if len(raw_req) == 0:
+        return HttpRequest("", "", "", "", "", 0)
+
+    // Extract first request line: "METHOD /path?query HTTP/1.1"
+    line_end = str.find(raw_req, "\n")
+    first_line = raw_req
+    if line_end >= 0:
+        first_line = str.substr(raw_req, 0, line_end)
+    first_line = str.trim(first_line)
+
+    parts = str.split(first_line, " ")
+    if len(parts) < 2:
+        return HttpRequest("", "", "", "", raw_req, 0)
+
+    method = str.upper(str.trim(parts[0]))
+    full_target = str.trim(parts[1])
+    path = full_target
+    query = ""
+
+    q_idx = str.find(full_target, "?")
+    if q_idx >= 0:
+        path = str.substr(full_target, 0, q_idx)
+        query = str.substr(full_target, q_idx + 1, len(full_target) - q_idx - 1)
+
+    body = ""
+    sep_idx = str.find(raw_req, "\r\n\r\n")
+    if sep_idx >= 0:
+        body = str.substr(raw_req, sep_idx + 4, len(raw_req) - sep_idx - 4)
+    else:
+        sep2 = str.find(raw_req, "\n\n")
+        if sep2 >= 0:
+            body = str.substr(raw_req, sep2 + 2, len(raw_req) - sep2 - 2)
+
+    return HttpRequest(method, path, query, body, raw_req, 1)
+
+fn http_read_request(client_fd: int, max_bytes: int): HttpRequest:
+    req_buf = raw.alloc(max_bytes + 1)
+    n = http_server_read(client_fd, req_buf, max_bytes)
+    raw_str = ""
+    if n > 0:
+        poke(req_buf + n, 0)
+        raw_str = str.substr(req_buf, 0, n)
+    raw.free(req_buf)
+    if n <= 0:
+        return HttpRequest("", "", "", "", "", 0)
+    return http_parse_request(raw_str)
+
+fn http_status_reason(code: int): str:
+    if code == 200:
+        return "OK"
+    elif code == 201:
+        return "Created"
+    elif code == 204:
+        return "No Content"
+    elif code == 400:
+        return "Bad Request"
+    elif code == 401:
+        return "Unauthorized"
+    elif code == 403:
+        return "Forbidden"
+    elif code == 404:
+        return "Not Found"
+    elif code == 405:
+        return "Method Not Allowed"
+    elif code == 500:
+        return "Internal Server Error"
+    return "OK"
+
+fn http_response_build(status_code: int, content_type: str, body: str, extra_headers: str): str:
+    reason = http_status_reason(status_code)
+    resp = "HTTP/1.1 " + str(status_code) + " " + reason + "\r\n"
+    resp = resp + "Content-Type: " + content_type + "\r\n"
+    resp = resp + "Content-Length: " + str(len(body)) + "\r\n"
+    resp = resp + "X-Content-Type-Options: nosniff\r\n"
+    resp = resp + "Connection: close\r\n"
+    if len(extra_headers) > 0:
+        resp = resp + extra_headers
+    resp = resp + "\r\n" + body
+    return resp
+
+fn http_send_json(client_fd: int, status_code: int, json_body: str): int:
+    resp = http_response_build(status_code, "application/json; charset=utf-8", json_body, "")
+    return http_server_send_response(client_fd, resp)
+
+fn http_send_html(client_fd: int, status_code: int, html_body: str): int:
+    resp = http_response_build(status_code, "text/html; charset=utf-8", html_body, "")
+    return http_server_send_response(client_fd, resp)
+
+fn http_send_text(client_fd: int, status_code: int, text_body: str): int:
+    resp = http_response_build(status_code, "text/plain; charset=utf-8", text_body, "")
+    return http_server_send_response(client_fd, resp)

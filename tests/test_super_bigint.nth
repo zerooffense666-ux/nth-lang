@@ -4,13 +4,13 @@
 
 import "lib/bigint.nth"
 
-dikhao("=== NTH PURE ARBITRARY PRECISION BIGINT TEST ===")
+print("=== NTH PURE ARBITRARY PRECISION BIGINT TEST ===")
 
 // 1. Basic conversions and addition
 a = bigint_from_int(123456789)
 b = bigint_from_int(987654321)
 sum_ab = bigint_add(a, b)
-dikhao("[1] 123456789 + 987654321 = ", bigint_to_str(sum_ab))
+print("[1] 123456789 + 987654321 = ", bigint_to_str(sum_ab))
 assert(bigint_to_str(sum_ab) == "1111111110", "BigInt addition match")
 
 // 2. Large multiplication without 64-bit overflow
@@ -18,13 +18,13 @@ x = bigint_from_int(1000000)
 x2 = bigint_mul(x, x) // 10^12
 x3 = bigint_mul(x2, x) // 10^18
 x4 = bigint_mul(x3, x) // 10^24 (Exceeds standard 64-bit int max: 9 * 10^18!)
-dikhao("[2] 10^6 ^ 4 = 10^24 = ", bigint_to_str(x4))
+print("[2] 10^6 ^ 4 = 10^24 = ", bigint_to_str(x4))
 assert(bigint_to_str(x4) == "1000000000000000000000000", "BigInt 10^24 overflow parity")
 
 // 3. 2^100 calculation
 p100 = bigint_pow(2, 100)
 s100 = bigint_to_str(p100)
-dikhao("[3] 2^100 = ", s100)
+print("[3] 2^100 = ", s100)
 assert(s100 == "1267650600228229401496703205376", "2^100 exact parity match")
 
-dikhao("\n[SUCCESS] NTH Arbitrary Precision Math (Zero 64-bit Overflow) 100% Verified!")
+print("\n[SUCCESS] NTH Arbitrary Precision Math (Zero 64-bit Overflow) 100% Verified!")

@@ -1,0 +1,281 @@
+// Pure-NTH on-demand runtime: Native Regular Expression Engine (bounded backtracking)
+__re_steps = 0
+
+fn __re_validate_syntax(pat: str): int:
+    plen = len(pat)
+    depth = 0
+    in_cc = 0
+    i = 0
+    while i < plen:
+        c = pat[i] & 255
+        if c == 92:
+            i = i + 2
+            continue
+        if in_cc == 1:
+            if c == 93:
+                in_cc = 0
+        else:
+            if c == 91:
+                in_cc = 1
+            elif c == 40:
+                depth = depth + 1
+            elif c == 41:
+                depth = depth - 1
+                if depth < 0:
+                    return 0
+        i = i + 1
+    if depth != 0 or in_cc != 0:
+        return 0
+    return 1
+
+fn __re_is_digit(c: int): int:
+    if c >= 48 and c <= 57:
+        return 1
+    return 0
+
+fn __re_is_word(c: int): int:
+    if (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95:
+        return 1
+    return 0
+
+fn __re_is_space(c: int): int:
+    if c == 32 or c == 9 or c == 10 or c == 13:
+        return 1
+    return 0
+
+fn __re_atom_end(pat: str, plen: int, pi: int): int:
+    c = pat[pi] & 255
+    if c == 92 and pi + 1 < plen:
+        return pi + 2
+    if c == 91:
+        j = pi + 1
+        if j < plen and (pat[j] & 255) == 94:
+            j = j + 1
+        if j < plen and (pat[j] & 255) == 93:
+            j = j + 1
+        while j < plen:
+            cj = pat[j] & 255
+            if cj == 92 and j + 1 < plen:
+                j = j + 2
+                continue
+            if cj == 93:
+                return j + 1
+            j = j + 1
+        return plen
+    if c == 40:
+        depth = 1
+        j = pi + 1
+        while j < plen and depth > 0:
+            cj = pat[j] & 255
+            if cj == 92 and j + 1 < plen:
+                j = j + 2
+                continue
+            if cj == 40:
+                depth = depth + 1
+            elif cj == 41:
+                depth = depth - 1
+            j = j + 1
+        return j
+    return pi + 1
+
+fn __re_match_atom_char(pat: str, pi: int, pend: int, ch: int): int:
+    c = pat[pi] & 255
+    if c == 46: // '.'
+        if ch != 10:
+            return 1
+        return 0
+    if c == 92 and pi + 1 < pend:
+        ec = pat[pi + 1] & 255
+        if ec == 100: // \d
+            return __re_is_digit(ch)
+        if ec == 68: // \D
+            return 1 - __re_is_digit(ch)
+        if ec == 119: // \w
+            return __re_is_word(ch)
+        if ec == 87: // \W
+            return 1 - __re_is_word(ch)
+        if ec == 115: // \s
+            return __re_is_space(ch)
+        if ec == 83: // \S
+            return 1 - __re_is_space(ch)
+        if ch == ec:
+            return 1
+        return 0
+    if c == 91: // [...]
+        neg = 0
+        j = pi + 1
+        if j < pend - 1 and (pat[j] & 255) == 94:
+            neg = 1
+            j = j + 1
+        matched = 0
+        while j < pend - 1:
+            cj = pat[j] & 255
+            if j + 2 < pend - 1 and (pat[j + 1] & 255) == 45:
+                hi = pat[j + 2] & 255
+                if ch >= cj and ch <= hi:
+                    matched = 1
+                j = j + 3
+            else:
+                if ch == cj:
+                    matched = 1
+                j = j + 1
+        if neg == 1:
+            return 1 - matched
+        return matched
+    if ch == c:
+        return 1
+    return 0
+
+fn __re_match_here(pat: str, plen: int, pi: int, text: str, tlen: int, ti: int): int:
+    global __re_steps
+    __re_steps = __re_steps + 1
+    if __re_steps > 20000:
+        return -1
+    if pi >= plen:
+        return ti
+    c = pat[pi] & 255
+    if c == 36 and pi + 1 == plen: // '$'
+        if ti == tlen:
+            return ti
+        return -1
+    if c == 40:
+        pend = __re_atom_end(pat, plen, pi)
+        sub_pat = pat[pi + 1:pend - 1]
+        sub_len = len(sub_pat)
+        q = 0
+        next_pi = pend
+        if pend < plen:
+            qc = pat[pend] & 255
+            if qc == 42 or qc == 43 or qc == 63:
+                q = qc
+                next_pi = pend + 1
+        if q == 0:
+            m1 = __re_match_here(sub_pat, sub_len, 0, text, tlen, ti)
+            if m1 < 0:
+                return -1
+            return __re_match_here(pat, plen, next_pi, text, tlen, m1)
+        // Quantified group (e.g. (a+)+)
+        positions = [ti]
+        cur = ti
+        while 1 == 1:
+            m2 = __re_match_here(sub_pat, sub_len, 0, text, tlen, cur)
+            if m2 <= cur:
+                break
+            positions.append(m2)
+            cur = m2
+            if q == 63:
+                break
+        min_rep = 0
+        if q == 43:
+            min_rep = 1
+        k = len(positions) - 1
+        while k >= min_rep:
+            r = __re_match_here(pat, plen, next_pi, text, tlen, positions[k])
+            if r >= 0:
+                return r
+            k = k - 1
+        return -1
+
+    pend = __re_atom_end(pat, plen, pi)
+    q = 0
+    next_pi = pend
+    if pend < plen:
+        qc = pat[pend] & 255
+        if qc == 42 or qc == 43 or qc == 63:
+            q = qc
+            next_pi = pend + 1
+
+    if q == 0:
+        if ti >= tlen:
+            return -1
+        if __re_match_atom_char(pat, pi, pend, text[ti] & 255) == 0:
+            return -1
+        return __re_match_here(pat, plen, next_pi, text, tlen, ti + 1)
+
+    if q == 63: // '?'
+        if ti < tlen and __re_match_atom_char(pat, pi, pend, text[ti] & 255) == 1:
+            r1 = __re_match_here(pat, plen, next_pi, text, tlen, ti + 1)
+            if r1 >= 0:
+                return r1
+        return __re_match_here(pat, plen, next_pi, text, tlen, ti)
+
+    // '*' or '+'
+    max_ti = ti
+    while max_ti < tlen and __re_match_atom_char(pat, pi, pend, text[max_ti] & 255) == 1:
+        max_ti = max_ti + 1
+    min_ti = ti
+    if q == 43:
+        min_ti = ti + 1
+    k = max_ti
+    while k >= min_ti:
+        r2 = __re_match_here(pat, plen, next_pi, text, tlen, k)
+        if r2 >= 0:
+            return r2
+        k = k - 1
+    return -1
+
+fn __re_search_span(pat: str, text: str, start_at: int): array:
+    global __re_steps
+    if __re_validate_syntax(pat) == 0:
+        zd = 0
+        bad_re = 1 / zd
+        return [-1, -1]
+    plen = len(pat)
+    tlen = len(text)
+    if plen == 0:
+        return [start_at, start_at]
+    anchored = 0
+    p0 = 0
+    if (pat[0] & 255) == 94: // '^'
+        anchored = 1
+        p0 = 1
+    if anchored == 1:
+        if start_at > 0:
+            return [-1, -1]
+        __re_steps = 0
+        end_pos = __re_match_here(pat, plen, p0, text, tlen, 0)
+        if end_pos >= 0:
+            return [0, end_pos]
+        return [-1, -1]
+    // Fast literal prefix check for large text search
+    first_c = pat[p0] & 255
+    is_lit_first = 1
+    if first_c == 46 or first_c == 92 or first_c == 91 or first_c == 40 or first_c == 36:
+        is_lit_first = 0
+    if p0 + 1 < plen:
+        nc = pat[p0 + 1] & 255
+        if nc == 42 or nc == 63:
+            is_lit_first = 0
+    pos = start_at
+    while pos <= tlen:
+        if is_lit_first == 1:
+            if pos >= tlen or (text[pos] & 255) != first_c:
+                pos = pos + 1
+                continue
+        __re_steps = 0
+        end_pos = __re_match_here(pat, plen, p0, text, tlen, pos)
+        if end_pos >= 0:
+            return [pos, end_pos]
+        pos = pos + 1
+    return [-1, -1]
+
+fn regex__match(pat: str, text: str): int:
+    sp = __re_search_span(pat, text, 0)
+    if sp[0] >= 0:
+        return 1
+    return 0
+
+fn regex__search(pat: str, text: str): int:
+    sp = __re_search_span(pat, text, 0)
+    if sp[0] >= 0:
+        return 1
+    return 0
+
+fn regex__replace(pat: str, text: str, repl: str): str:
+    sp = __re_search_span(pat, text, 0)
+    if sp[0] < 0:
+        return text
+    s = sp[0]
+    e = sp[1]
+    tlen = len(text)
+    return text[0:s] + repl + text[e:tlen]

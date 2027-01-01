@@ -3,89 +3,89 @@
 // Modeled after Rust Crater & Go Enterprise Runtime Test Matrix
 // =========================================================================
 
-dikhao("==================================================================")
-dikhao("  NTH ENTERPRISE TITAN WORKLOAD & RUNTIME VERIFICATION SUITE")
-dikhao("==================================================================")
+print("==================================================================")
+print("  NTH ENTERPRISE TITAN WORKLOAD & RUNTIME VERIFICATION SUITE")
+print("==================================================================")
 
 // -------------------------------------------------------------------------
 // PILLAR 1: CRYPTOGRAPHIC & MATHEMATICAL PRECISION
 // -------------------------------------------------------------------------
-dikhao("[Pillar 1] Cryptographic & Mathematical Invariant Testing...")
+print("[Pillar 1] Cryptographic & Mathematical Invariant Testing...")
 
 // SHA-256 test
 msg = "The quick brown fox jumps over the lazy dog"
 h = crypto.sha256(msg)
-dikhao("  SHA-256 digest length =", len(h))
+print("  SHA-256 digest length =", len(h))
 assert(len(h) == 64, "SHA-256 hex length must be 64 characters")
 assert(h == "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592", "SHA-256 exact NIST vector parity")
-dikhao("  -> PASS: SHA-256 exact NIST CAVP parity verified")
+print("  -> PASS: SHA-256 exact NIST CAVP parity verified")
 
 // Base64 RFC 4648 test
 b64 = crypto.base64_encode("Enterprise NTH Language 2026")
-dikhao("  Base64 encoded =", b64)
+print("  Base64 encoded =", b64)
 assert(b64 == "RW50ZXJwcmlzZSBOVEggTGFuZ3VhZ2UgMjAyNg==", "Base64 RFC 4648 exact parity")
-dikhao("  -> PASS: Base64 encoding exact RFC parity verified")
+print("  -> PASS: Base64 encoding exact RFC parity verified")
 
 // Math intrinsics
 assert(math.sqrt(65536) == 256.0000, "math.sqrt precision")
 assert(math.pow(2, 16) == 65536, "math.pow precision")
 assert(math.abs(-987654321) == 987654321, "math.abs precision")
-dikhao("  -> PASS: Mathematical intrinsics (sqrt, pow, abs) verified")
+print("  -> PASS: Mathematical intrinsics (sqrt, pow, abs) verified")
 
 // -------------------------------------------------------------------------
 // PILLAR 2: HIGH-ITERATION COMPUTATIONAL STRESS & ALGORITHMIC SCALE
 // -------------------------------------------------------------------------
-dikhao("[Pillar 2] Computational Stress & Algorithmic Scale...")
+print("[Pillar 2] Computational Stress & Algorithmic Scale...")
 
 // 100,000 iteration accumulation with invariant check
 sum = 0
 i = 0
-jabtak i < 100000:
+while i < 100000:
     sum = sum + (i % 7)
     i = i + 1
-dikhao("  Accumulated 100,000 loop sum =", sum)
+print("  Accumulated 100,000 loop sum =", sum)
 assert(sum == 299997, "100,000 loop exact mathematical invariant")
-dikhao("  -> PASS: 100,000-cycle high-iteration loop verified")
+print("  -> PASS: 100,000-cycle high-iteration loop verified")
 
 // Deep recursion
-banao fib(n):
-    agar n <= 1:
-        give n
-    give fib(n - 1) + fib(n - 2)
+fn fib(n):
+    if n <= 1:
+        return n
+    return fib(n - 1) + fib(n - 2)
 
 fib20 = fib(20)
-dikhao("  fib(20) =", fib20)
+print("  fib(20) =", fib20)
 assert(fib20 == 6765, "Recursive Fibonacci(20) parity")
-dikhao("  -> PASS: Deep call-stack recursion verified")
+print("  -> PASS: Deep call-stack recursion verified")
 
 // Sorting Algorithm (Array mutation sort)
 arr = [64, 34, 25, 12, 22, 11, 90, 88, 76, 50, 42, 10, 5, 1]
 n = len(arr)
 // Bubble-sort for simplicity & array mutation stress
 si = 0
-jabtak si < n - 1:
+while si < n - 1:
     sj = 0
-    jabtak sj < n - si - 1:
-        agar arr[sj] > arr[sj + 1]:
+    while sj < n - si - 1:
+        if arr[sj] > arr[sj + 1]:
             temp = arr[sj]
             arr[sj] = arr[sj + 1]
             arr[sj + 1] = temp
         sj = sj + 1
     si = si + 1
 
-dikhao("  Sorted array first =", arr[0], ", last =", arr[n - 1])
+print("  Sorted array first =", arr[0], ", last =", arr[n - 1])
 assert(arr[0] == 1, "Array sorted min element")
 assert(arr[n - 1] == 90, "Array sorted max element")
-dikhao("  -> PASS: In-place array sorting and mutation verified")
+print("  -> PASS: In-place array sorting and mutation verified")
 
 // -------------------------------------------------------------------------
 // PILLAR 3: DYNAMIC MEMORY LIFECYCLE & ARENA RECYCLING
 // -------------------------------------------------------------------------
-dikhao("[Pillar 3] Dynamic Memory Subsystem Stress & Lifecycle...")
+print("[Pillar 3] Dynamic Memory Subsystem Stress & Lifecycle...")
 
 // 500 Raw allocations and frees with byte pattern verification
 alloc_round = 0
-jabtak alloc_round < 100:
+while alloc_round < 100:
     sz = 128 + (alloc_round % 128)
     p = raw.alloc(sz)
     poke(p + 0, 0xDE)
@@ -98,7 +98,7 @@ jabtak alloc_round < 100:
     assert(peek(p + 3) == 0xEF, "Memory byte pattern 3")
     raw.free(p)
     alloc_round = alloc_round + 1
-dikhao("  -> PASS: 100 rapid raw.alloc / raw.free cycles cleanly verified")
+print("  -> PASS: 100 rapid raw.alloc / raw.free cycles cleanly verified")
 
 // Linear Arena Allocator Stress
 arena = arena.create(65536)
@@ -106,19 +106,19 @@ a1 = arena.alloc(arena, 512)
 a2 = arena.alloc(arena, 1024)
 a3 = arena.alloc(arena, 2048)
 used_before = arena.used(arena)
-dikhao("  Arena used bytes before reset =", used_before)
+print("  Arena used bytes before reset =", used_before)
 assert(used_before == 3584, "Arena tracking used bytes")
 arena.reset(arena)
 used_after = arena.used(arena)
-dikhao("  Arena used bytes after reset =", used_after)
+print("  Arena used bytes after reset =", used_after)
 assert(used_after == 0, "Arena reset to zero")
 arena.destroy(arena)
-dikhao("  -> PASS: Linear Arena memory recycling verified")
+print("  -> PASS: Linear Arena memory recycling verified")
 
 // -------------------------------------------------------------------------
 // PILLAR 4: HARDWARE INTRINSICS, TIMING & LOW-LEVEL MEMORY
 // -------------------------------------------------------------------------
-dikhao("[Pillar 4] Hardware Intrinsics & Direct Memory Access...")
+print("[Pillar 4] Hardware Intrinsics & Direct Memory Access...")
 
 buf = raw.alloc(32)
 poke16(buf + 0, 0x55AA)
@@ -128,7 +128,7 @@ assert(peek32(buf + 4) == 0x12345678, "32-bit dword peek/poke")
 poke64(buf + 8, 0x0102030405060708)
 assert(peek64(buf + 8) == 0x0102030405060708, "64-bit qword peek/poke")
 raw.free(buf)
-dikhao("  -> PASS: 16/32/64-bit multi-width direct memory operations verified")
+print("  -> PASS: 16/32/64-bit multi-width direct memory operations verified")
 
 t_start = hardware.rdtsc()
 hardware.pause()
@@ -137,12 +137,12 @@ hardware.sfence()
 hardware.mfence()
 t_end = hardware.rdtsc()
 assert(t_end > t_start, "Hardware TSC time monotonically increasing")
-dikhao("  -> PASS: Hardware TSC, pause, lfence, sfence, mfence verified")
+print("  -> PASS: Hardware TSC, pause, lfence, sfence, mfence verified")
 
 // -------------------------------------------------------------------------
 // PILLAR 5: ASYNCHRONOUS I/O & CROSS-OS NETWORKING
 // -------------------------------------------------------------------------
-dikhao("[Pillar 5] Networking & Event Loop Subsystems...")
+print("[Pillar 5] Networking & Event Loop Subsystems...")
 
 epfd = net.epoll_create()
 assert(epfd > 0, "Valid epoll / kqueue descriptor")
@@ -153,18 +153,18 @@ assert(res_add == 0, "epoll_ctl add socket success")
 ready = net.epoll_wait(epfd, 10)
 net.close(udp_fd)
 net.close(epfd)
-dikhao("  -> PASS: Asynchronous Event Engine & UDP Network Socket verified")
+print("  -> PASS: Asynchronous Event Engine & UDP Network Socket verified")
 
 // Mutex synchronization
 mtx = mutex.create()
 mutex.lock(mtx)
 mutex.unlock(mtx)
-dikhao("  -> PASS: Mutex synchronization primitives verified")
+print("  -> PASS: Mutex synchronization primitives verified")
 
 // -------------------------------------------------------------------------
 // PILLAR 6: DATA STRUCTURES & PATTERN MATCHING
 // -------------------------------------------------------------------------
-dikhao("[Pillar 6] Data Structures, JSON & Pattern Matching...")
+print("[Pillar 6] Data Structures, JSON & Pattern Matching...")
 
 struct Transaction:
     id
@@ -176,7 +176,7 @@ assert(tx.id == 101, "Struct field access id")
 assert(tx.amount == 50000, "Struct field access amount")
 tx.amount = 75000
 assert(tx.amount == 75000, "Struct field mutation")
-dikhao("  -> PASS: Custom Struct instantiation and field mutation verified")
+print("  -> PASS: Custom Struct instantiation and field mutation verified")
 
 // Enums and pattern matching
 enum OrderState:
@@ -198,13 +198,13 @@ match mode:
         match_val = 99
 
 assert(match_val == 30, "Multi-branch enum pattern match")
-dikhao("  -> PASS: Enum definition and pattern matching verified")
+print("  -> PASS: Enum definition and pattern matching verified")
 
 // JSON stringify & parse
 json_str = "{\"project\": \"NTH\", \"tier\": 1, \"status\": \"ACTIVE\"}"
 parsed = json.parse(json_str)
 assert(len(parsed) == 3, "Parsed JSON key count")
-dikhao("  -> PASS: JSON parsing and serialization verified")
+print("  -> PASS: JSON parsing and serialization verified")
 
 // Result & Option Safe Types
 opt_val = Some(999)
@@ -214,8 +214,8 @@ assert(opt_val.unwrap() == 999, "Option unwrap value")
 res_val = Ok(12345)
 assert(res_val.is_ok == 1, "Result Ok check")
 assert(res_val.unwrap() == 12345, "Result unwrap value")
-dikhao("  -> PASS: Option and Result zero-panic safe types verified")
+print("  -> PASS: Option and Result zero-panic safe types verified")
 
-dikhao("==================================================================")
-dikhao("  [100% SUCCESS] ALL 6 ENTERPRISE PILLARS VERIFIED WITH ZERO ERRORS")
-dikhao("==================================================================")
+print("==================================================================")
+print("  [100% SUCCESS] ALL 6 ENTERPRISE PILLARS VERIFIED WITH ZERO ERRORS")
+print("==================================================================")

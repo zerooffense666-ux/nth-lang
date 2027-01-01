@@ -1,0 +1,114 @@
+// Pure-NTH on-demand runtime: net module (Linux x86-64 socket syscalls)
+fn __nth_parse_ipv4(ip: str): int:
+    n = len(ip)
+    if n < 7 or n > 15:
+        return -1
+    oct0 = 0
+    oct1 = 0
+    oct2 = 0
+    oct3 = 0
+    part = 0
+    cur = 0
+    digits = 0
+    i = 0
+    while i <= n:
+        ch = 0
+        if i < n:
+            ch = ip[i] & 255
+        if ch == 46 or i == n:
+            if digits == 0 or cur > 255:
+                return -1
+            if part == 0:
+                oct0 = cur
+            elif part == 1:
+                oct1 = cur
+            elif part == 2:
+                oct2 = cur
+            elif part == 3:
+                oct3 = cur
+            else:
+                return -1
+            part = part + 1
+            cur = 0
+            digits = 0
+        elif ch >= 48 and ch <= 57:
+            cur = cur * 10 + (ch - 48)
+            digits = digits + 1
+            if digits > 3:
+                return -1
+        else:
+            return -1
+        i = i + 1
+    if part != 4:
+        return -1
+    return oct0 | (oct1 << 8) | (oct2 << 16) | (oct3 << 24)
+
+fn net__connect(ip: str, port: int): int:
+    if port <= 0 or port > 65535:
+        return -1
+    ip_u32 = __nth_parse_ipv4(ip)
+    if ip_u32 < 0:
+        return -1
+    fd = syscall(41, 2, 1, 0)
+    if fd < 0:
+        return -1
+    sa = raw.alloc(16)
+    poke16(sa, 2)
+    port_be = ((port & 255) << 8) | ((port >> 8) & 255)
+    poke16(sa + 2, port_be)
+    poke32(sa + 4, ip_u32)
+    poke64(sa + 8, 0)
+    rc = syscall(42, fd, sa, 16)
+    raw.free(sa, 16)
+    if rc < 0:
+        syscall(3, fd)
+        return -1
+    return fd
+
+fn net__close(fd: int): int:
+    if fd < 0:
+        return -1
+    return syscall(3, fd)
+
+fn net__listen(port: int): int:
+    if port <= 0 or port > 65535:
+        return -1
+    fd = syscall(41, 2, 1, 0)
+    if fd < 0:
+        return -1
+    opt = raw.alloc(8)
+    poke32(opt, 1)
+    syscall(54, fd, 1, 2, opt, 4)
+    raw.free(opt, 8)
+    sa = raw.alloc(16)
+    poke16(sa, 2)
+    port_be = ((port & 255) << 8) | ((port >> 8) & 255)
+    poke16(sa + 2, port_be)
+    poke32(sa + 4, 0)
+    poke64(sa + 8, 0)
+    rc = syscall(49, fd, sa, 16)
+    raw.free(sa, 16)
+    if rc < 0:
+        syscall(3, fd)
+        return -1
+    rc2 = syscall(50, fd, 16)
+    if rc2 < 0:
+        syscall(3, fd)
+        return -1
+    return fd
+
+fn net__udp_socket(): int:
+    return syscall(41, 2, 2, 0)
+
+fn net__udp_bind(fd: int, port: int): int:
+    if fd < 0 or port <= 0 or port > 65535:
+        return -1
+    sa = raw.alloc(16)
+    poke16(sa, 2)
+    port_be = ((port & 255) << 8) | ((port >> 8) & 255)
+    poke16(sa + 2, port_be)
+    poke32(sa + 4, 0)
+    poke64(sa + 8, 0)
+    rc = syscall(49, fd, sa, 16)
+    raw.free(sa, 16)
+    return rc

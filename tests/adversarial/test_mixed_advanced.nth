@@ -1,46 +1,43 @@
-# Advanced Hindi/English Mixed Keywords Test
-# Testing dhancha (struct), soochi (enum), milao (match), baad_me (defer), koshish/pakdo (try/catch)
+# Advanced English Constructs Test
+# Testing struct, enum, match, defer, try/catch
 
-dhancha Point:
+struct Point:
     x: int
     y: int
 
-soochi Color:
+enum Color:
     RED = 1
     GREEN = 2
     BLUE = 3
 
-banao test_struct_and_match(pt: Point, c: Color): int:
-    // baad_me (defer)
-    baad_me dikhao("Exiting test_struct_and_match")
+fn test_struct_and_match(pt: Point, c: Color): int:
+    defer print("Exiting test_struct_and_match")
 
-    // milao (match) with stithi (case) and baki (default)
     res = 0
-    milao c:
-        stithi Color.RED:
+    match c:
+        case Color.RED:
             res = pt.x + pt.y
-        stithi Color.GREEN:
+        case Color.GREEN:
             res = pt.x * pt.y
-        baki:
+        default:
             res = -1
-    wapas res
+    return res
 
-banao test_try_catch(): int:
-    // koshish / pakdo
+fn test_try_catch(): int:
     status = 0
-    koshish:
+    try:
         status = 1
-    pakdo err:
+    catch err:
         status = -1
-    give status
+    return status
 
 p = Point(10, 20)
 ans = test_struct_and_match(p, Color.GREEN)
-dikhao("Match result: ", ans)
+print("Match result: ", ans)
 assert(ans == 200, "Point match result matches")
 
 tc = test_try_catch()
-dikhao("Try/catch result: ", tc)
+print("Try/catch result: ", tc)
 assert(tc == 1, "Try catch succeeds")
 
-dikhao("[PASS] Advanced Hindi/English constructs succeeded!")
+print("[PASS] Advanced English constructs succeeded!")

@@ -1,0 +1,86 @@
+// =============================================================================
+// NTH HARDWARE DRIVER: SCREEN FRAMEBUFFER ENGINE (lib/drivers/screen.nth)
+// Direct Pixel-Perfect 32-bit RGBA Framebuffer Driver
+// Hardware memory-mapped display with pixel, rect, line, and fill primitives
+// =============================================================================
+
+global FB_BASE = 0
+global FB_WIDTH = 1920
+global FB_HEIGHT = 1080
+global FB_INITIALIZED = 0
+
+// Initialize framebuffer: attempts /dev/fb0 open, falls back to allocated buffer
+fn screen_init(): int:
+    global FB_BASE, FB_WIDTH, FB_HEIGHT, FB_INITIALIZED
+    if FB_INITIALIZED != 0:
+        return FB_BASE
+
+    buf_size = FB_WIDTH * FB_HEIGHT * 4
+
+    // Fallback/standard buffer allocation in RAM
+    FB_BASE = raw.alloc(buf_size)
+    if FB_BASE != 0:
+        raw.set(FB_BASE, 0, buf_size)
+        FB_INITIALIZED = 1
+        return FB_BASE
+    return 0
+
+fn screen_get_base(): int:
+    global FB_BASE, FB_INITIALIZED
+    if FB_INITIALIZED == 0:
+        screen_init()
+    return FB_BASE
+
+fn screen_put_pixel(x: int, y: int, color: int): int:
+    global FB_BASE, FB_WIDTH, FB_HEIGHT, FB_INITIALIZED
+    if FB_INITIALIZED == 0:
+        screen_init()
+    if x >= 0 and x < FB_WIDTH and y >= 0 and y < FB_HEIGHT and FB_BASE != 0:
+        offset = (y * FB_WIDTH + x) * 4
+        poke32(FB_BASE + offset, color)
+    return 0
+
+fn screen_clear(color: int): int:
+    global FB_BASE, FB_WIDTH, FB_HEIGHT, FB_INITIALIZED
+    if FB_INITIALIZED == 0:
+        screen_init()
+    if FB_BASE == 0:
+        return 0
+    i = 0
+    total = FB_WIDTH * FB_HEIGHT
+    while i < total:
+        poke32(FB_BASE + i * 4, color)
+        i = i + 1
+    return 0
+
+fn screen_draw_rect(x: int, y: int, w: int, h: int, color: int): int:
+    py = y
+    while py < y + h:
+        px = x
+        while px < x + w:
+            screen_put_pixel(px, py, color)
+            px = px + 1
+        py = py + 1
+    return 0
+
+fn screen_draw_hline(x: int, y: int, length: int, color: int): int:
+    i = 0
+    while i < length:
+        screen_put_pixel(x + i, y, color)
+        i = i + 1
+    return 0
+
+fn screen_draw_vline(x: int, y: int, length: int, color: int): int:
+    i = 0
+    while i < length:
+        screen_put_pixel(x, y + i, color)
+        i = i + 1
+    return 0
+
+fn screen_close(): int:
+    global FB_BASE, FB_INITIALIZED
+    if FB_INITIALIZED != 0 and FB_BASE != 0:
+        raw.free(FB_BASE)
+        FB_BASE = 0
+        FB_INITIALIZED = 0
+    return 0

@@ -1,0 +1,25 @@
+// Pure-NTH on-demand runtime: math module
+fn math__abs(x: int): int:
+    if x < 0:
+        return 0 - x
+    return x
+
+fn math__min(a: int, b: int): int:
+    if a < b:
+        return a
+    return b
+
+fn math__max(a: int, b: int): int:
+    if a > b:
+        return a
+    return b
+
+fn math__pow(base: int, exp: int): int:
+    if exp <= 0:
+        return 1
+    res = 1
+    i = 0
+    while i < exp:
+        res = res * base
+        i = i + 1
+    return res

@@ -1,10 +1,10 @@
-// Super Turing-Complete Comptime & Nirman Samay Test
-val_en = comptime(12 * 8 + 4)
-val_hi = nirman_samay(50 * 2 + 10)
+// Super Turing-Complete Comptime Evaluation Test
+val_a = comptime(12 * 8 + 4)
+val_b = comptime(50 * 2 + 10)
 
-print("COMPTIME_EN: ", val_en)
-print("NIRMAN_SAMAY_HI: ", val_hi)
-if val_en == 100:
-    print("EN_COMPTIME_PASSED")
-if val_hi == 110:
-    print("HI_COMPTIME_PASSED")
+print("COMPTIME_A: ", val_a)
+print("COMPTIME_B: ", val_b)
+if val_a == 100:
+    print("COMPTIME_A_PASSED")
+if val_b == 110:
+    print("COMPTIME_B_PASSED")

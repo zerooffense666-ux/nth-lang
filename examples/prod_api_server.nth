@@ -1,0 +1,45 @@
+// =============================================================================
+// NTH PRODUCTION DEPLOYABLE REST API + SQLITE3 MICROSERVICE
+// Compile: ./nth examples/prod_api_server.nth -o prod_api_server
+// Run behind Nginx/Caddy reverse proxy + systemd on 127.0.0.1:8080
+// =============================================================================
+
+import "lib/http_server.nth"
+import "lib/sqlite.nth"
+
+fn start_prod_service(port: int, db_path: str): int:
+    db = sqlite_open(db_path)
+    if db.is_open == 0:
+        print("[Error] Failed to open SQLite DB: ", db_path)
+        return 1
+
+    sqlite_exec(db, "CREATE TABLE IF NOT EXISTS api_hits (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, ts INTEGER);")
+
+    srv = http_server_create(port)
+    if srv.is_listening == 0:
+        print("[Error] Failed to bind port ", port)
+        sqlite_close(db)
+        return 1
+
+    print("[NTH Prod API] Listening on http://127.0.0.1:", port)
+    while 1 == 1:
+        cfd = http_server_accept(srv)
+        if cfd > 0:
+            req = http_read_request(cfd, 8192)
+            if req.valid == 0:
+                http_send_json(cfd, 400, "{\"error\":\"malformed_request\"}")
+            elif req.method == "GET" and req.path == "/health":
+                total = sqlite_query_int(db, "SELECT COUNT(*) FROM api_hits;")
+                http_send_json(cfd, 200, "{\"status\":\"ok\",\"total_hits\":" + str(total) + "}")
+            elif req.method == "POST" and req.path == "/api/hit":
+                sqlite_exec(db, "INSERT INTO api_hits (path, ts) VALUES ('/api/hit', " + str(time.now()) + ");")
+                total = sqlite_query_int(db, "SELECT COUNT(*) FROM api_hits;")
+                http_send_json(cfd, 201, "{\"recorded\":true,\"total_hits\":" + str(total) + "}")
+            else:
+                http_send_json(cfd, 404, "{\"error\":\"not_found\"}")
+
+    http_server_close(srv)
+    sqlite_close(db)
+    return 0
+
+start_prod_service(8080, "prod_api.db")

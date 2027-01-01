@@ -1,15 +1,15 @@
-banao test_early_defer(x):
-    defer dikhao("DEFER_OUTER")
-    agar x > 5:
-        defer dikhao("DEFER_INNER")
-        give 42
-    defer dikhao("DEFER_FALLTHROUGH")
-    give 10
+fn test_early_defer(x):
+    defer print("DEFER_OUTER")
+    if x > 5:
+        defer print("DEFER_INNER")
+        return 42
+    defer print("DEFER_FALLTHROUGH")
+    return 10
 
-dikhao("Testing x = 10:")
+print("Testing x = 10:")
 r1 = test_early_defer(10)
-dikhao(r1)
+print(r1)
 
-dikhao("Testing x = 2:")
+print("Testing x = 2:")
 r2 = test_early_defer(2)
-dikhao(r2)
+print(r2)

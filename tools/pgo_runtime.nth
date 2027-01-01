@@ -8,25 +8,25 @@
 global PGO_PROBE_DATA_SIZE = 1024
 global pgo_probe_data = raw.alloc(PGO_PROBE_DATA_SIZE * 8)
 
-banao pgo_init():
+fn pgo_init():
     i = 0
-    jabtak i < PGO_PROBE_DATA_SIZE:
+    while i < PGO_PROBE_DATA_SIZE:
         poke_i64(pgo_probe_data, i * 8, 0)
         i = i + 1
 
-banao pgo_probe(probe_id: int):
-    agar probe_id >= 0 and probe_id < PGO_PROBE_DATA_SIZE:
+fn pgo_probe(probe_id: int):
+    if probe_id >= 0 and probe_id < PGO_PROBE_DATA_SIZE:
         count = peek_i64(pgo_probe_data, probe_id * 8)
         poke_i64(pgo_probe_data, probe_id * 8, count + 1)
 
-banao pgo_serialize():
+fn pgo_serialize():
     // Open profile.dat for writing
     // Using syscalls for file writing
     fd = syscall(2, 85, "profile.dat", 438) // open(filename, flags, mode) - O_CREAT|O_WRONLY
     
     // Write probe data
     i = 0
-    jabtak i < PGO_PROBE_DATA_SIZE:
+    while i < PGO_PROBE_DATA_SIZE:
         count = peek_i64(pgo_probe_data, i * 8)
         // Serialize as simple binary: id (8 bytes), count (8 bytes)
         // ... (syscall to write)

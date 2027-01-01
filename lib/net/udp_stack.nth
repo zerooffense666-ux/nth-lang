@@ -1,0 +1,193 @@
+// =============================================================================
+// NTH SOVEREIGN SYSTEMS LIBRARY: SOVEREIGN UDP STACK (lib/net/udp_stack.nth)
+// Pure-NTH Kernel-Bypass UDP Datagram Engine with RFC 768 Checksums
+// 100% Sovereign Implementation | Zero C / Zero External Network Daemons
+// =============================================================================
+
+import "lib/net/raw_packets.nth"
+
+struct UdpSegment:
+    src_port: int
+    dst_port: int
+    length: int
+    checksum: int
+    payload: array
+
+// -----------------------------------------------------------------------------
+// RFC 768 UDP Pseudo-Header Checksum
+// -----------------------------------------------------------------------------
+fn udp_checksum(src_ip: array, dst_ip: array, src_port: int, dst_port: int, payload: array): int:
+    global IPPROTO_UDP
+    udp_len = 8 + len(payload)
+    pseudo = []
+
+    // Source IP (4 bytes)
+    i = 0
+    while i < 4 and i < len(src_ip):
+        pseudo.append(src_ip[i])
+        i = i + 1
+
+    // Destination IP (4 bytes)
+    i = 0
+    while i < 4 and i < len(dst_ip):
+        pseudo.append(dst_ip[i])
+        i = i + 1
+
+    // Zero byte + Protocol (17 = UDP)
+    pseudo.append(0)
+    pseudo.append(IPPROTO_UDP)
+
+    // UDP Length (2 bytes)
+    pseudo.append((udp_len >> 8) & 255)
+    pseudo.append(udp_len & 255)
+
+    // UDP Header: Source Port, Dest Port, Length, Checksum placeholder (0x0000)
+    pseudo.append((src_port >> 8) & 255)
+    pseudo.append(src_port & 255)
+    pseudo.append((dst_port >> 8) & 255)
+    pseudo.append(dst_port & 255)
+    pseudo.append((udp_len >> 8) & 255)
+    pseudo.append(udp_len & 255)
+    pseudo.append(0)
+    pseudo.append(0)
+
+    // Payload
+    i = 0
+    p_len = len(payload)
+    while i < p_len:
+        pseudo.append(payload[i])
+        i = i + 1
+
+    cksum = net_checksum_16(pseudo, len(pseudo))
+    if cksum == 0:
+        cksum = 65535
+    return cksum
+
+// -----------------------------------------------------------------------------
+// Craft Raw UDP Datagram (8-byte Header + Payload)
+// -----------------------------------------------------------------------------
+fn udp_datagram_craft(src_ip: array, dst_ip: array, src_port: int, dst_port: int, payload: array): array:
+    cksum = udp_checksum(src_ip, dst_ip, src_port, dst_port, payload)
+    udp_len = 8 + len(payload)
+    pkt = []
+    pkt.append((src_port >> 8) & 255)
+    pkt.append(src_port & 255)
+    pkt.append((dst_port >> 8) & 255)
+    pkt.append(dst_port & 255)
+    pkt.append((udp_len >> 8) & 255)
+    pkt.append(udp_len & 255)
+    pkt.append((cksum >> 8) & 255)
+    pkt.append(cksum & 255)
+
+    i = 0
+    p_len = len(payload)
+    while i < p_len:
+        pkt.append(payload[i])
+        i = i + 1
+
+    return pkt
+
+// -----------------------------------------------------------------------------
+// Craft Complete Sovereign UDP Packet (Ethernet + IPv4 + UDP Datagram)
+// -----------------------------------------------------------------------------
+fn udp_craft(src_ip: array, dst_ip: array, src_port: int, dst_port: int, payload: array): array:
+    global IPPROTO_UDP
+    udp_pkt = udp_datagram_craft(src_ip, dst_ip, src_port, dst_port, payload)
+    ip_hdr = ipv4_header_craft(src_ip, dst_ip, IPPROTO_UDP, len(udp_pkt), 64, 1)
+    ip_packet = []
+    i = 0
+    while i < len(ip_hdr):
+        ip_packet.append(ip_hdr[i])
+        i = i + 1
+    i = 0
+    while i < len(udp_pkt):
+        ip_packet.append(udp_pkt[i])
+        i = i + 1
+
+    // Default broadcast / gateway MACs
+    dst_mac = [255, 255, 255, 255, 255, 255]
+    src_mac = [82, 84, 0, 18, 52, 86]
+    return ethernet_frame_craft(dst_mac, src_mac, 2048, ip_packet)
+
+// -----------------------------------------------------------------------------
+// UDP Packet Parser (Supports raw UDP datagrams & Ethernet frames)
+// -----------------------------------------------------------------------------
+fn udp_parse(bytes: array): UdpSegment:
+    offset = 0
+    // Check if full Ethernet + IPv4 packet
+    if len(bytes) >= 42 and bytes[12] == 8 and bytes[13] == 0:
+        ihl = bytes[14] & 15
+        proto = bytes[23]
+        if proto == 17:
+            offset = 14 + (ihl * 4)
+    // Check if raw IPv4 packet without Ethernet
+    elif len(bytes) >= 28 and (bytes[0] >> 4) == 4 and bytes[9] == 17:
+        ihl = bytes[0] & 15
+        offset = ihl * 4
+
+    if len(bytes) < offset + 8:
+        empty = []
+        return UdpSegment(0, 0, 0, 0, empty)
+
+    src_port = (bytes[offset + 0] << 8) | bytes[offset + 1]
+    dst_port = (bytes[offset + 2] << 8) | bytes[offset + 3]
+    length = (bytes[offset + 4] << 8) | bytes[offset + 5]
+    cksum = (bytes[offset + 6] << 8) | bytes[offset + 7]
+
+    payload = []
+    i = offset + 8
+    end_idx = offset + length
+    if end_idx > len(bytes):
+        end_idx = len(bytes)
+    while i < end_idx:
+        payload.append(bytes[i])
+        i = i + 1
+
+    return UdpSegment(src_port, dst_port, length, cksum, payload)
+
+// -----------------------------------------------------------------------------
+// Send UDP Datagram via Raw Socket
+// -----------------------------------------------------------------------------
+fn udp_send(raw_sock: RawSocket, src_ip: array, dst_ip: array, src_mac: array, dst_mac: array, src_port: int, dst_port: int, data: array): int:
+    global IPPROTO_UDP
+    udp_pkt = udp_datagram_craft(src_ip, dst_ip, src_port, dst_port, data)
+    ip_hdr = ipv4_header_craft(src_ip, dst_ip, IPPROTO_UDP, len(udp_pkt), 64, 1)
+    ip_packet = []
+    i = 0
+    while i < len(ip_hdr):
+        ip_packet.append(ip_hdr[i])
+        i = i + 1
+    i = 0
+    while i < len(udp_pkt):
+        ip_packet.append(udp_pkt[i])
+        i = i + 1
+    frame = ethernet_frame_craft(dst_mac, src_mac, 2048, ip_packet)
+    res = raw_packet_inject(raw_sock, frame)
+    return res
+
+// -----------------------------------------------------------------------------
+// Non-Blocking UDP Receive
+// -----------------------------------------------------------------------------
+fn udp_recv(raw_sock: RawSocket, max_len: int): UdpSegment:
+    empty = []
+    if raw_sock.is_open == 0 or raw_sock.fd < 0:
+        return UdpSegment(0, 0, 0, 0, empty)
+
+    buf = syscall(9, 0, max_len + 64, 3, 34, -1, 0)
+    if buf <= 0:
+        return UdpSegment(0, 0, 0, 0, empty)
+
+    // Linux syscall 45 = sys_recvfrom(fd, buf, len, flags=MSG_DONTWAIT=64, src_addr=0, addrlen=0)
+    recvd = syscall(45, raw_sock.fd, buf, max_len, 64, 0, 0)
+    if recvd <= 0:
+        syscall(11, buf, max_len + 64, 0, 0, 0)
+        return UdpSegment(0, 0, 0, 0, empty)
+
+    raw_bytes = []
+    i = 0
+    while i < recvd:
+        raw_bytes.append(peek(buf + i) & 255)
+        i = i + 1
+    syscall(11, buf, max_len + 64, 0, 0, 0)
+
+    return udp_parse(raw_bytes)

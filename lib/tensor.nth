@@ -12,33 +12,33 @@ struct Tensor:
 fn tensor_zeros(size: int): Tensor:
     d = []
     i = 0
-    jabtak i < size:
+    while i < size:
         d.append(0)
         i = i + 1
     sh = [size]
-    give Tensor(d, sh, size)
+    return Tensor(d, sh, size)
 
 fn tensor_new(rows: int, cols: int, init_val: int): Tensor:
     sz = rows * cols
     d = []
     i = 0
-    jabtak i < sz:
+    while i < sz:
         d.append(init_val)
         i = i + 1
     sh = [rows, cols]
-    give Tensor(d, sh, sz)
+    return Tensor(d, sh, sz)
 
 fn tensor_from_array(arr: array, rows: int, cols: int): Tensor:
     sz = rows * cols
     sh = [rows, cols]
-    give Tensor(arr, sh, sz)
+    return Tensor(arr, sh, sz)
 
 fn tensor_get_2d(t: Tensor, r: int, c: int): int:
     sh = t.shape
     cols = sh[1]
     d = t.data
     idx = r * cols + c
-    give d[idx]
+    return d[idx]
 
 fn tensor_set_2d(t: Tensor, r: int, c: int, val: int): int:
     sh = t.shape
@@ -46,7 +46,7 @@ fn tensor_set_2d(t: Tensor, r: int, c: int, val: int): int:
     d = t.data
     idx = r * cols + c
     d[idx] = val
-    give 1
+    return 1
 
 fn tensor_matmul(a: Tensor, b: Tensor): Tensor:
     sh_a = a.shape
@@ -55,25 +55,25 @@ fn tensor_matmul(a: Tensor, b: Tensor): Tensor:
     k = sh_a[1]
     k2 = sh_b[0]
     n = sh_b[1]
-    agar k != k2:
+    if k != k2:
         empty = []
         sh_err = [0, 0]
-        give Tensor(empty, sh_err, 0)
+        return Tensor(empty, sh_err, 0)
     
     out_sz = m * n
     res_data = []
     idx = 0
-    jabtak idx < out_sz:
+    while idx < out_sz:
         res_data.append(0)
         idx = idx + 1
     
     r = 0
-    jabtak r < m:
+    while r < m:
         c = 0
-        jabtak c < n:
+        while c < n:
             sum = 0
             i = 0
-            jabtak i < k:
+            while i < k:
                 val_a = tensor_get_2d(a, r, i)
                 val_b = tensor_get_2d(b, i, c)
                 sum = sum + val_a * val_b
@@ -84,7 +84,7 @@ fn tensor_matmul(a: Tensor, b: Tensor): Tensor:
         r = r + 1
     
     out_sh = [m, n]
-    give Tensor(res_data, out_sh, out_sz)
+    return Tensor(res_data, out_sh, out_sz)
 
 fn tensor_add(a: Tensor, b: Tensor): Tensor:
     d_a = a.data
@@ -92,10 +92,10 @@ fn tensor_add(a: Tensor, b: Tensor): Tensor:
     sz = a.size
     res_data = []
     i = 0
-    jabtak i < sz:
+    while i < sz:
         res_data.append(d_a[i] + d_b[i])
         i = i + 1
-    give Tensor(res_data, a.shape, sz)
+    return Tensor(res_data, a.shape, sz)
 
 fn tensor_sub(a: Tensor, b: Tensor): Tensor:
     d_a = a.data
@@ -103,10 +103,10 @@ fn tensor_sub(a: Tensor, b: Tensor): Tensor:
     sz = a.size
     res_data = []
     i = 0
-    jabtak i < sz:
+    while i < sz:
         res_data.append(d_a[i] - d_b[i])
         i = i + 1
-    give Tensor(res_data, a.shape, sz)
+    return Tensor(res_data, a.shape, sz)
 
 fn tensor_mul(a: Tensor, b: Tensor): Tensor:
     d_a = a.data
@@ -114,20 +114,20 @@ fn tensor_mul(a: Tensor, b: Tensor): Tensor:
     sz = a.size
     res_data = []
     i = 0
-    jabtak i < sz:
+    while i < sz:
         res_data.append(d_a[i] * d_b[i])
         i = i + 1
-    give Tensor(res_data, a.shape, sz)
+    return Tensor(res_data, a.shape, sz)
 
 fn tensor_scale(t: Tensor, factor: int): Tensor:
     d = t.data
     sz = t.size
     res_data = []
     i = 0
-    jabtak i < sz:
+    while i < sz:
         res_data.append(d[i] * factor)
         i = i + 1
-    give Tensor(res_data, t.shape, sz)
+    return Tensor(res_data, t.shape, sz)
 
 fn tensor_transpose(t: Tensor): Tensor:
     sh = t.shape
@@ -136,14 +136,14 @@ fn tensor_transpose(t: Tensor): Tensor:
     out_sz = rows * cols
     res_data = []
     idx = 0
-    jabtak idx < out_sz:
+    while idx < out_sz:
         res_data.append(0)
         idx = idx + 1
     
     r = 0
-    jabtak r < rows:
+    while r < rows:
         c = 0
-        jabtak c < cols:
+        while c < cols:
             val = tensor_get_2d(t, r, c)
             out_idx = c * rows + r
             res_data[out_idx] = val
@@ -151,43 +151,43 @@ fn tensor_transpose(t: Tensor): Tensor:
         r = r + 1
     
     out_sh = [cols, rows]
-    give Tensor(res_data, out_sh, out_sz)
+    return Tensor(res_data, out_sh, out_sz)
 
 fn tensor_relu(t: Tensor): Tensor:
     d = t.data
     sz = t.size
     res_data = []
     i = 0
-    jabtak i < sz:
+    while i < sz:
         v = d[i]
-        agar v < 0:
+        if v < 0:
             res_data.append(0)
-        warna:
+        else:
             res_data.append(v)
         i = i + 1
-    give Tensor(res_data, t.shape, sz)
+    return Tensor(res_data, t.shape, sz)
 
 fn tensor_sum(t: Tensor): int:
     d = t.data
     sz = t.size
     total = 0
     i = 0
-    jabtak i < sz:
+    while i < sz:
         total = total + d[i]
         i = i + 1
-    give total
+    return total
 
 fn tensor_argmax(t: Tensor): int:
     d = t.data
     sz = t.size
-    agar sz == 0:
-        give -1
+    if sz == 0:
+        return -1
     max_idx = 0
     max_val = d[0]
     i = 1
-    jabtak i < sz:
-        agar d[i] > max_val:
+    while i < sz:
+        if d[i] > max_val:
             max_val = d[i]
             max_idx = i
         i = i + 1
-    give max_idx
+    return max_idx

@@ -9,223 +9,618 @@ import "src_nth/core/ast.nth"
 import "src_nth/core/symbols.nth"
 import "src_nth/core/parser_expr.nth"
 
-fn cursor_skip_newlines(c: ParserCursor):
-    global TOK_NEWLINE
-    jabtak cursor_check(c, TOK_NEWLINE) == 1:
-        cursor_advance(c)
-
 fn parse_block_statements(c: ParserCursor, parent_col: int): array:
     global TOK_EOF, TOK_NEWLINE
     stmts = []
-    jabtak cursor_check(c, TOK_EOF) == 0:
+    while cursor_check(c, TOK_EOF) == 0:
         cursor_skip_newlines(c)
-        agar cursor_check(c, TOK_EOF) == 1:
-            ruk
+        if cursor_check(c, TOK_EOF) == 1:
+            break
         tok = cursor_peek(c)
-        agar tok.col <= parent_col:
-            ruk
+        if tok.col <= parent_col:
+            break
         before_pos = c.pos
         stmt = parse_statement(c)
         stmts.append(stmt)
-        agar c.pos == before_pos:
+        if c.pos == before_pos:
             cursor_advance(c)
-    give stmts
+    return stmts
 
 fn parse_stmt_return(c: ParserCursor): AstNode:
     global AST_STMT_RETURN, TOK_NEWLINE, TOK_EOF
     tok = cursor_advance(c) // consume 'give' or 'return'
     n = ast_node_new(AST_STMT_RETURN, tok.line, tok.col)
-    agar cursor_check(c, TOK_NEWLINE) == 0 and cursor_check(c, TOK_EOF) == 0:
+    if cursor_check(c, TOK_NEWLINE) == 0 and cursor_check(c, TOK_EOF) == 0:
         ret_val = parse_expr(c)
         n.right_node.append(ret_val)
-    give n
+    return n
 
 fn parse_stmt_if(c: ParserCursor): AstNode:
     global AST_STMT_IF, TOK_COLON, TOK_EOF, TOK_NEWLINE, TOK_ELIF, TOK_ELSE
     tok = cursor_advance(c) // consume 'if'
     if_col = tok.col
     cond_expr = parse_expr(c)
-    cursor_match(c, TOK_COLON)
+    if cursor_match(c, TOK_COLON) == 0:
+        parser_inc_error("Expected ':' after if condition", tok.line, tok.col)
 
     n = ast_node_new(AST_STMT_IF, tok.line, tok.col)
     n.cond_node.append(cond_expr)
 
     // Parse then branch statements
-    jabtak cursor_check(c, TOK_EOF) == 0:
+    while cursor_check(c, TOK_EOF) == 0:
         cursor_skip_newlines(c)
-        agar cursor_check(c, TOK_EOF) == 1:
-            ruk
+        if cursor_check(c, TOK_EOF) == 1:
+            break
         next_tok = cursor_peek(c)
-        agar next_tok.col <= if_col:
-            ruk
+        if next_tok.col <= if_col:
+            break
         before_pos = c.pos
         stmt = parse_statement(c)
         n.then_branch.append(stmt)
-        agar c.pos == before_pos:
+        if c.pos == before_pos:
             cursor_advance(c)
 
     // Check if next token is elif or else at the same indentation level
     cursor_skip_newlines(c)
     next_tok = cursor_peek(c)
-    agar next_tok.col == if_col:
-        agar cursor_match(c, TOK_ELIF) == 1:
+    if next_tok.col == if_col:
+        if cursor_check(c, TOK_ELIF) == 1:
             elif_node = parse_stmt_if(c)
             n.else_branch.append(elif_node)
         elif cursor_match(c, TOK_ELSE) == 1:
-            cursor_match(c, TOK_COLON)
+            if cursor_match(c, TOK_COLON) == 0:
+                parser_inc_error("Expected ':' after else", next_tok.line, next_tok.col)
             n.else_branch = parse_block_statements(c, if_col)
 
-    give n
+    return n
 
 fn parse_stmt_while(c: ParserCursor): AstNode:
     global AST_STMT_WHILE, TOK_COLON
-    tok = cursor_advance(c) // consume 'while' / 'jabtak'
+    tok = cursor_advance(c) // consume 'while'
     while_col = tok.col
     cond_expr = parse_expr(c)
-    cursor_match(c, TOK_COLON)
+    if cursor_match(c, TOK_COLON) == 0:
+        parser_inc_error("Expected ':' after while condition", tok.line, tok.col)
 
     n = ast_node_new(AST_STMT_WHILE, tok.line, tok.col)
     n.cond_node.append(cond_expr)
     n.then_branch = parse_block_statements(c, while_col)
-    give n
+    return n
 
 fn parse_stmt_for(c: ParserCursor): AstNode:
     global AST_STMT_FOR, TOK_IN, TOK_COLON
     tok = cursor_advance(c) // consume 'for'
     for_col = tok.col
     var_tok = cursor_advance(c)
-    cursor_match(c, TOK_IN)
+    if cursor_match(c, TOK_IN) == 0:
+        parser_inc_error("Expected 'in' in for loop", tok.line, tok.col)
     iter_expr = parse_expr(c)
-    cursor_match(c, TOK_COLON)
+    if cursor_match(c, TOK_COLON) == 0:
+        parser_inc_error("Expected ':' after for iterable", tok.line, tok.col)
 
     n = ast_node_new(AST_STMT_FOR, tok.line, tok.col)
     n.name = var_tok.text
     n.cond_node.append(iter_expr)
     n.then_branch = parse_block_statements(c, for_col)
-    give n
+    return n
+
+fn ast_replace_self_ident(node: AstNode, param_name: str):
+    global AST_EXPR_IDENT
+    if node == 0:
+        return
+    if node.kind == AST_EXPR_IDENT and nth_str_eq(node.name, "self") == 1:
+        node.name = param_name
+    i = 0
+    while i < len(node.left_node):
+        ast_replace_self_ident(node.left_node[i], param_name)
+        i = i + 1
+    i = 0
+    while i < len(node.right_node):
+        ast_replace_self_ident(node.right_node[i], param_name)
+        i = i + 1
+    i = 0
+    while i < len(node.cond_node):
+        ast_replace_self_ident(node.cond_node[i], param_name)
+        i = i + 1
+    i = 0
+    while i < len(node.args):
+        ast_replace_self_ident(node.args[i], param_name)
+        i = i + 1
+
+fn ast_extract_const_int(node: AstNode, ok_out: array): int:
+    global AST_EXPR_LIT_INT, AST_EXPR_UNARY, TOK_MINUS
+    if node.kind == AST_EXPR_LIT_INT:
+        ok_out[0] = 1
+        return node.val_int
+    if node.kind == AST_EXPR_UNARY and node.op == TOK_MINUS and len(node.left_node) > 0:
+        ch = node.left_node[0]
+        if ch.kind == AST_EXPR_LIT_INT:
+            ok_out[0] = 1
+            return 0 - ch.val_int
+    ok_out[0] = 0
+    return 0
+
+fn refine_op_from_tok(tok_type: int): int:
+    global TOK_NEQ, TOK_GT, TOK_GTE, TOK_LT, TOK_LTE, TOK_EQEQ
+    if tok_type == TOK_NEQ:
+        return 1
+    if tok_type == TOK_GT:
+        return 2
+    if tok_type == TOK_GTE:
+        return 3
+    if tok_type == TOK_LT:
+        return 5
+    if tok_type == TOK_LTE:
+        return 6
+    if tok_type == TOK_EQEQ:
+        return 7
+    return 0
+
+fn parse_param_refinement(c: ParserCursor, param_name: str, contracts_out: array):
+    global TOK_LBRACE, TOK_RBRACE, TOK_NUMBER, TOK_DOT, TOK_AND, TOK_GTE, TOK_LT, AST_STMT_REFINE, AST_EXPR_IDENT
+    if cursor_match(c, TOK_LBRACE) == 0:
+        return
+    ftok = cursor_peek(c)
+    op_code = refine_op_from_tok(ftok.type)
+    if op_code > 0:
+        cursor_advance(c)
+        rhs = parse_expr(c)
+        cursor_match(c, TOK_RBRACE)
+        lhs = ast_make_ident(param_name, ftok.line, ftok.col)
+        cond = ast_make_binary(ftok.type, lhs, rhs, ftok.line, ftok.col)
+        rn = ast_node_new(AST_STMT_REFINE, ftok.line, ftok.col)
+        rn.val_str = "param"
+        rn.name = param_name
+        rn.op = op_code
+        ok_arr = [0]
+        cval = ast_extract_const_int(rhs, ok_arr)
+        if ok_arr[0] == 1:
+            rn.val_int = cval
+        else:
+            rn.op = 0
+        rn.cond_node.append(cond)
+        contracts_out.append(rn)
+        return
+
+    // Check low..high range refinement: e.g. 0..10
+    if c.pos + 2 < c.count and ftok.type == TOK_NUMBER and c.tokens[c.pos + 1].type == TOK_DOT and c.tokens[c.pos + 2].type == TOK_DOT:
+        low_tok = cursor_advance(c)
+        cursor_advance(c) // first '.'
+        cursor_advance(c) // second '.'
+        high_expr = parse_expr(c)
+        cursor_match(c, TOK_RBRACE)
+        low_lit = ast_make_lit_int(low_tok.num_val, low_tok.line, low_tok.col)
+        c1 = ast_make_binary(TOK_GTE, ast_make_ident(param_name, ftok.line, ftok.col), low_lit, ftok.line, ftok.col)
+        c2 = ast_make_binary(TOK_LT, ast_make_ident(param_name, ftok.line, ftok.col), high_expr, ftok.line, ftok.col)
+        both = ast_make_binary(TOK_AND, c1, c2, ftok.line, ftok.col)
+        rn = ast_node_new(AST_STMT_REFINE, ftok.line, ftok.col)
+        rn.val_str = "param"
+        rn.name = param_name
+        rn.lifetime = low_tok.num_val
+        ok_arr = [0]
+        hval = ast_extract_const_int(high_expr, ok_arr)
+        if ok_arr[0] == 1:
+            rn.op = 4
+            rn.val_int = hval
+        else:
+            rn.op = 0
+        rn.cond_node.append(both)
+        contracts_out.append(rn)
+        return
+
+    // General refinement predicate expression (supports self != 0, etc.)
+    pred = parse_expr(c)
+    cursor_match(c, TOK_RBRACE)
+    ast_replace_self_ident(pred, param_name)
+    rn = ast_node_new(AST_STMT_REFINE, ftok.line, ftok.col)
+    rn.val_str = "param"
+    rn.name = param_name
+    rn.op = 0
+    if len(pred.left_node) > 0 and len(pred.right_node) > 0:
+        pl = pred.left_node[0]
+        pr = pred.right_node[0]
+        pop = refine_op_from_tok(pred.op)
+        if pop > 0 and ast_get_kind(pl) == AST_EXPR_IDENT and nth_str_eq(ast_get_name(pl), param_name) == 1:
+            ok_arr = [0]
+            pval = ast_extract_const_int(pr, ok_arr)
+            if ok_arr[0] == 1:
+                rn.op = pop
+                rn.val_int = pval
+    rn.cond_node.append(pred)
+    contracts_out.append(rn)
+
+fn parse_func_caps_clause(c: ParserCursor): int:
+    global TOK_WITH, TOK_LBRACKET, TOK_RBRACKET, TOK_COLON, TOK_EOF, TOK_NEWLINE, TOK_IDENT, TOK_RAW, TOK_COMMA
+    if cursor_match(c, TOK_WITH) == 0:
+        return 0
+    mask = 0
+    has_b = cursor_match(c, TOK_LBRACKET)
+    while cursor_check(c, TOK_EOF) == 0 and cursor_check(c, TOK_COLON) == 0 and cursor_check(c, TOK_NEWLINE) == 0:
+        if has_b == 1 and cursor_check(c, TOK_RBRACKET) == 1:
+            break
+        if cursor_check(c, TOK_IDENT) == 1 or cursor_check(c, TOK_RAW) == 1:
+            ctok = cursor_advance(c)
+            cn = ctok.text
+            if nth_str_eq(cn, "net") == 1 or nth_str_eq(cn, "network") == 1:
+                mask = mask | 1
+            elif nth_str_eq(cn, "fs") == 1 or nth_str_eq(cn, "file") == 1:
+                mask = mask | 2
+            elif nth_str_eq(cn, "raw") == 1 or nth_str_eq(cn, "hardware") == 1 or nth_str_eq(cn, "vga") == 1:
+                mask = mask | 4
+            elif nth_str_eq(cn, "sys") == 1 or nth_str_eq(cn, "system") == 1:
+                mask = mask | 8
+            elif nth_str_eq(cn, "all") == 1:
+                mask = mask | 15
+        elif has_b == 0:
+            break
+        else:
+            cursor_advance(c)
+        if cursor_match(c, TOK_COMMA) == 0:
+            break
+    if has_b == 1:
+        cursor_match(c, TOK_RBRACKET)
+    return 256 + mask
+
+global g_in_trait = 0
 
 fn parse_decl_func(c: ParserCursor): AstNode:
-    global AST_DECL_FUNC, TOK_LPAREN, TOK_RPAREN, TOK_COLON, TOK_COMMA, TOK_ARROW, TOK_IDENT
+    global AST_DECL_FUNC, AST_STMT_REFINE, TOK_LPAREN, TOK_RPAREN, TOK_COLON, TOK_COMMA, TOK_ARROW, TOK_IDENT, TOK_LT, TOK_GT, TOK_UNSAFE, TOK_ASYNC, TOK_LBRACE, TOK_WITH, TOK_RAW, g_in_trait
+    prev_unsafe_col = -1
+    if c.pos > 0:
+        ptok = c.tokens[c.pos - 1]
+        if ptok.type == TOK_UNSAFE or ptok.type == TOK_ASYNC:
+            prev_unsafe_col = ptok.col
     tok = cursor_advance(c) // consume 'mk' or 'fn'
     fn_col = tok.col
+    if prev_unsafe_col > 0 and prev_unsafe_col < fn_col:
+        fn_col = prev_unsafe_col
+    fn_line = tok.line
     fn_name_tok = cursor_advance(c)
-    n = ast_node_new(AST_DECL_FUNC, tok.line, tok.col)
+    if fn_name_tok.type != TOK_IDENT:
+        parser_inc_error("Expected function name", fn_name_tok.line, fn_name_tok.col)
+    n = ast_node_new(AST_DECL_FUNC, tok.line, fn_col)
     n.name = fn_name_tok.text
 
-    cursor_match(c, TOK_LPAREN)
-    agar cursor_check(c, TOK_RPAREN) == 0:
+    // Check for generic type parameters: fn compute_sum<T>(a: T, b: T): T:
+    if cursor_match(c, TOK_LT) == 1:
+        while cursor_is_at_gt(c) == 0 and cursor_check(c, TOK_EOF) == 0:
+            tp_tok = cursor_advance(c)
+            n.type_params.append(tp_tok.text)
+            if cursor_match(c, TOK_COMMA) == 0:
+                break
+        cursor_match_gt(c)
+
+    if cursor_match(c, TOK_LPAREN) == 0:
+        parser_inc_error("Expected '(' after function name", tok.line, tok.col)
+    if cursor_check(c, TOK_RPAREN) == 0:
         param_tok = cursor_advance(c)
         n.args.append(param_tok.text)
-        agar cursor_match(c, TOK_COLON) == 1:
-            cursor_advance(c) // type annotation
-        jabtak cursor_match(c, TOK_COMMA) == 1:
+        pt_name = ""
+        if cursor_match(c, TOK_COLON) == 1:
+            pt_name = parse_type_name_str(c)
+            if cursor_check(c, TOK_LBRACE) == 1:
+                parse_param_refinement(c, param_tok.text, n.cond_node)
+        n.type_args.append(pt_name)
+        while cursor_match(c, TOK_COMMA) == 1:
             next_param = cursor_advance(c)
             n.args.append(next_param.text)
-            agar cursor_match(c, TOK_COLON) == 1:
-                cursor_advance(c) // type annotation
-    cursor_match(c, TOK_RPAREN)
+            pt_name2 = ""
+            if cursor_match(c, TOK_COLON) == 1:
+                pt_name2 = parse_type_name_str(c)
+                if cursor_check(c, TOK_LBRACE) == 1:
+                    parse_param_refinement(c, next_param.text, n.cond_node)
+            n.type_args.append(pt_name2)
+    if cursor_match(c, TOK_RPAREN) == 0:
+        parser_inc_error("Expected ')' after function parameters", tok.line, tok.col)
 
-    agar cursor_match(c, TOK_ARROW) == 1 or cursor_match(c, TOK_COLON) == 1:
-        agar cursor_check(c, TOK_IDENT) == 1:
-            ret_type_tok = cursor_advance(c)
-            n.type_name = ret_type_tok.text
+    if cursor_match(c, TOK_ARROW) == 1:
+        ret_t = parse_type_name_str(c)
+        if ret_t != "":
+            n.type_name = ret_t
+        caps_val = parse_func_caps_clause(c)
+        if caps_val >= 256:
+            n.val_int = caps_val
+        if cursor_match(c, TOK_COLON) == 1:
+            n.children = parse_block_statements(c, fn_col)
+        elif g_in_trait == 0:
+            parser_inc_error("Expected ':' before function body", tok.line, tok.col)
+    elif cursor_check(c, TOK_COLON) == 1:
+        next_pos = c.pos + 1
+        if next_pos < c.count:
+            next_t = c.tokens[next_pos]
+            if (next_t.type == TOK_IDENT or next_t.type == TOK_RAW) and next_t.line == fn_line:
+                cursor_advance(c) // consume the colon before return type
+                n.type_name = parse_type_name_str(c)
+                caps_val2 = parse_func_caps_clause(c)
+                if caps_val2 >= 256:
+                    n.val_int = caps_val2
+                if cursor_match(c, TOK_COLON) == 1:
+                    n.children = parse_block_statements(c, fn_col)
+                elif g_in_trait == 0:
+                    parser_inc_error("Expected ':' after return type", tok.line, tok.col)
+            else:
+                cursor_advance(c) // consume colon
+                n.children = parse_block_statements(c, fn_col)
+        else:
+            cursor_advance(c) // consume colon
+            n.children = parse_block_statements(c, fn_col)
+    elif cursor_check(c, TOK_WITH) == 1:
+        caps_val3 = parse_func_caps_clause(c)
+        if caps_val3 >= 256:
+            n.val_int = caps_val3
+        if cursor_match(c, TOK_COLON) == 1:
+            n.children = parse_block_statements(c, fn_col)
+        elif g_in_trait == 0:
+            parser_inc_error("Expected ':' before function body", tok.line, tok.col)
 
-    cursor_match(c, TOK_COLON)
-    n.children = parse_block_statements(c, fn_col)
-    give n
+    return n
 
 fn parse_decl_struct(c: ParserCursor): AstNode:
-    global AST_DECL_STRUCT, TOK_COLON, TOK_EOF, TOK_NEWLINE, TOK_IDENT
+    global AST_DECL_STRUCT, TOK_COLON, TOK_EOF, TOK_NEWLINE, TOK_IDENT, TOK_LT, TOK_GT, TOK_COMMA, TOK_LPAREN, TOK_RPAREN
     tok = cursor_advance(c) // consume 'struct'
     struct_col = tok.col
     name_tok = cursor_advance(c)
-    cursor_match(c, TOK_COLON)
 
     n = ast_node_new(AST_DECL_STRUCT, tok.line, tok.col)
     n.name = name_tok.text
 
-    jabtak cursor_check(c, TOK_EOF) == 0:
+    // Check for generic type parameters: struct Pair<A, B>:
+    if cursor_match(c, TOK_LT) == 1:
+        while cursor_check(c, TOK_GT) == 0 and cursor_check(c, TOK_EOF) == 0:
+            tp_tok = cursor_advance(c)
+            n.type_params.append(tp_tok.text)
+            cursor_match(c, TOK_COMMA)
+        cursor_match(c, TOK_GT)
+
+    // Check for parenthesized fields: struct Point(x: int, y: int)
+    if cursor_match(c, TOK_LPAREN) == 1:
+        if cursor_check(c, TOK_RPAREN) == 0:
+            p_tok = cursor_advance(c)
+            n.args.append(p_tok.text)
+            if cursor_match(c, TOK_COLON) == 1:
+                ft1 = parse_type_name_str(c)
+                n.type_args.append(ft1)
+            else:
+                n.type_args.append("")
+            while cursor_match(c, TOK_COMMA) == 1:
+                p_tok2 = cursor_advance(c)
+                n.args.append(p_tok2.text)
+                if cursor_match(c, TOK_COLON) == 1:
+                    ft2 = parse_type_name_str(c)
+                    n.type_args.append(ft2)
+                else:
+                    n.type_args.append("")
+        cursor_match(c, TOK_RPAREN)
+        return n
+
+    // Inline or indented block fields:
+    cursor_match(c, TOK_COLON)
+    if cursor_check(c, TOK_IDENT) == 1 and cursor_peek(c).line == tok.line:
+        f_inl = cursor_advance(c)
+        n.args.append(f_inl.text)
+        if cursor_match(c, TOK_COLON) == 1:
+            n.type_args.append(parse_type_name_str(c))
+        else:
+            n.type_args.append("")
+        while cursor_match(c, TOK_COMMA) == 1:
+            if cursor_check(c, TOK_IDENT) == 1:
+                f_inl2 = cursor_advance(c)
+                n.args.append(f_inl2.text)
+                if cursor_match(c, TOK_COLON) == 1:
+                    n.type_args.append(parse_type_name_str(c))
+                else:
+                    n.type_args.append("")
+        return n
+
+    while cursor_check(c, TOK_EOF) == 0:
         cursor_skip_newlines(c)
-        agar cursor_check(c, TOK_EOF) == 1:
-            ruk
+        if cursor_check(c, TOK_EOF) == 1:
+            break
         f_tok = cursor_peek(c)
-        agar f_tok.col <= struct_col:
-            ruk
-        agar cursor_check(c, TOK_IDENT) == 1:
+        if f_tok.col <= struct_col:
+            break
+        if cursor_check(c, TOK_IDENT) == 1:
             cursor_advance(c)
             n.args.append(f_tok.text)
-            agar cursor_match(c, TOK_COLON) == 1:
-                cursor_advance(c) // field type
-        warna:
-            ruk
+            if cursor_match(c, TOK_COLON) == 1:
+                ft3 = parse_type_name_str(c)
+                n.type_args.append(ft3)
+            else:
+                n.type_args.append("")
+            cursor_match(c, TOK_COMMA)
+        else:
+            break
 
-    give n
+    return n
 
 fn parse_decl_enum(c: ParserCursor): AstNode:
-    global AST_DECL_ENUM, TOK_COLON, TOK_EOF, TOK_NEWLINE, TOK_IDENT, TOK_EQ
+    global AST_DECL_ENUM, TOK_COLON, TOK_EOF, TOK_NEWLINE, TOK_IDENT, TOK_EQ, TOK_COMMA
     tok = cursor_advance(c) // consume 'enum'
     enum_col = tok.col
+    enum_line = tok.line
     name_tok = cursor_advance(c)
     cursor_match(c, TOK_COLON)
 
     n = ast_node_new(AST_DECL_ENUM, tok.line, tok.col)
     n.name = name_tok.text
 
-    jabtak cursor_check(c, TOK_EOF) == 0:
+    if cursor_check(c, TOK_IDENT) == 1 and cursor_peek(c).line == enum_line:
+        while cursor_check(c, TOK_IDENT) == 1 and cursor_peek(c).line == enum_line:
+            mt = cursor_advance(c)
+            n.args.append(mt.text)
+            if cursor_match(c, TOK_EQ) == 1:
+                cursor_advance(c)
+            if cursor_match(c, TOK_COMMA) == 0:
+                break
+        return n
+
+    while cursor_check(c, TOK_EOF) == 0:
         cursor_skip_newlines(c)
-        agar cursor_check(c, TOK_EOF) == 1:
-            ruk
+        if cursor_check(c, TOK_EOF) == 1:
+            break
         m_tok = cursor_peek(c)
-        agar m_tok.col <= enum_col:
-            ruk
-        agar cursor_check(c, TOK_IDENT) == 1:
+        if m_tok.col <= enum_col:
+            break
+        if cursor_check(c, TOK_IDENT) == 1:
             cursor_advance(c)
             n.args.append(m_tok.text)
-            agar cursor_match(c, TOK_EQ) == 1:
+            if cursor_match(c, TOK_EQ) == 1:
                 cursor_advance(c) // explicit value
-        warna:
-            ruk
+            cursor_match(c, TOK_COMMA)
+        else:
+            break
 
-    give n
+    return n
 
 fn parse_decl_trait(c: ParserCursor): AstNode:
-    global AST_DECL_TRAIT, TOK_COLON, TOK_IDENT
+    global AST_DECL_TRAIT, TOK_COLON, TOK_IDENT, TOK_LT, TOK_GT, TOK_COMMA, TOK_LPAREN, TOK_RPAREN, TOK_EOF, TOK_MK, g_in_trait
     tok = cursor_advance(c) // consume 'trait'
+    trait_col = tok.col
     name_tok = cursor_advance(c)
-    parent = ""
-    agar cursor_match(c, TOK_COLON) == 1:
-        agar cursor_check(c, TOK_IDENT) == 1:
-            p_tok = cursor_advance(c)
-            parent = p_tok.text
-    cursor_match(c, TOK_COLON)
-
     n = ast_node_new(AST_DECL_TRAIT, tok.line, tok.col)
     n.name = name_tok.text
-    n.type_name = parent
-    give n
 
-fn parse_decl_impl(c: ParserCursor): AstNode:
-    global AST_DECL_IMPL, TOK_FOR, TOK_COLON
-    tok = cursor_advance(c) // consume 'impl'
-    trait_tok = cursor_advance(c)
-    cursor_match(c, TOK_FOR)
-    type_tok = cursor_advance(c)
+    // Generic trait: trait Trait<T>:
+    if cursor_match(c, TOK_LT) == 1:
+        while cursor_check(c, TOK_GT) == 0 and cursor_check(c, TOK_EOF) == 0:
+            tp_tok = cursor_advance(c)
+            n.type_params.append(tp_tok.text)
+            cursor_match(c, TOK_COMMA)
+        cursor_match(c, TOK_GT)
+
+    parent = ""
+    if cursor_match(c, TOK_LPAREN) == 1:
+        if cursor_check(c, TOK_IDENT) == 1:
+            p_tok = cursor_advance(c)
+            parent = p_tok.text
+            if cursor_match(c, TOK_LT) == 1:
+                while cursor_check(c, TOK_GT) == 0 and cursor_check(c, TOK_EOF) == 0:
+                    cursor_advance(c)
+                cursor_match(c, TOK_GT)
+        cursor_match(c, TOK_RPAREN)
+    elif cursor_match(c, TOK_COLON) == 1:
+        if cursor_check(c, TOK_IDENT) == 1 and cursor_peek(c).line == tok.line:
+            p_tok = cursor_advance(c)
+            parent = p_tok.text
+    n.type_name = parent
+
     cursor_match(c, TOK_COLON)
 
+    // Parse trait methods
+    g_in_trait = 1
+    while cursor_check(c, TOK_EOF) == 0:
+        cursor_skip_newlines(c)
+        if cursor_check(c, TOK_EOF) == 1:
+            break
+        m_tok = cursor_peek(c)
+        if m_tok.col <= trait_col:
+            break
+        if m_tok.type == TOK_MK:
+            m_node = parse_decl_func(c)
+            n.children.append(m_node)
+        else:
+            cursor_advance(c)
+    g_in_trait = 0
+
+    return n
+
+fn parse_decl_impl(c: ParserCursor): AstNode:
+    global AST_DECL_IMPL, TOK_FOR, TOK_COLON, TOK_LT, TOK_GT, TOK_COMMA, TOK_EOF
+    tok = cursor_advance(c) // consume 'impl'
+    impl_col = tok.col
+
+    tp = []
+    if cursor_match(c, TOK_LT) == 1:
+        while cursor_check(c, TOK_GT) == 0 and cursor_check(c, TOK_EOF) == 0:
+            tp_tok = cursor_advance(c)
+            tp.append(tp_tok.text)
+            cursor_match(c, TOK_COMMA)
+        cursor_match(c, TOK_GT)
+
+    first_name = parse_type_name_str(c)
+
+    trait_name = ""
+    type_name = ""
+    if cursor_match(c, TOK_FOR) == 1:
+        // Trait impl: impl Trait for Type:
+        trait_name = first_name
+        type_name = parse_type_name_str(c)
+    else:
+        // Inherent impl: impl Type:
+        trait_name = ""
+        type_name = first_name
+
+    cursor_match(c, TOK_COLON)
     n = ast_node_new(AST_DECL_IMPL, tok.line, tok.col)
-    n.name = trait_tok.text
-    n.type_name = type_tok.text
-    give n
+    n.name = trait_name
+    n.type_name = type_name
+    n.type_params = tp
+    n.children = parse_block_statements(c, impl_col)
+    return n
 
 fn parse_stmt_match(c: ParserCursor): AstNode:
-    global AST_STMT_MATCH, TOK_COLON
+    global AST_STMT_MATCH, AST_MATCH_CASE, AST_MATCH_DEFAULT, TOK_COLON, TOK_CASE, TOK_DEFAULT, TOK_COMMA, TOK_EOF
     tok = cursor_advance(c) // consume 'match'
+    match_col = tok.col
     target = parse_expr(c)
     cursor_match(c, TOK_COLON)
 
     n = ast_node_new(AST_STMT_MATCH, tok.line, tok.col)
     n.cond_node.append(target)
-    give n
+
+    while cursor_check(c, TOK_EOF) == 0:
+        cursor_skip_newlines(c)
+        if cursor_check(c, TOK_EOF) == 1:
+            break
+        arm_tok = cursor_peek(c)
+        if arm_tok.col <= match_col:
+            break
+        if cursor_match(c, TOK_CASE) == 1:
+            case_col = arm_tok.col
+            case_node = ast_node_new(AST_MATCH_CASE, arm_tok.line, arm_tok.col)
+            pat = parse_expr(c)
+            case_node.args.append(pat)
+            while cursor_match(c, TOK_COMMA) == 1:
+                next_pat = parse_expr(c)
+                case_node.args.append(next_pat)
+            cursor_match(c, TOK_COLON)
+            case_node.children = parse_block_statements(c, case_col)
+            n.children.append(case_node)
+        elif cursor_match(c, TOK_DEFAULT) == 1:
+            def_col = arm_tok.col
+            def_node = ast_node_new(AST_MATCH_DEFAULT, arm_tok.line, arm_tok.col)
+            cursor_match(c, TOK_COLON)
+            def_node.children = parse_block_statements(c, def_col)
+            n.children.append(def_node)
+        else:
+            break
+
+    return n
+
+fn parse_stmt_try(c: ParserCursor): AstNode:
+    global AST_STMT_TRY, AST_CATCH, TOK_COLON, TOK_CATCH, TOK_IDENT
+    tok = cursor_advance(c) // consume 'try'
+    try_col = tok.col
+    cursor_match(c, TOK_COLON)
+
+    n = ast_node_new(AST_STMT_TRY, tok.line, tok.col)
+    n.then_branch = parse_block_statements(c, try_col)
+
+    cursor_skip_newlines(c)
+    if cursor_check(c, TOK_CATCH) == 1:
+        catch_tok = cursor_advance(c) // consume 'catch'
+        catch_col = catch_tok.col
+        err_name = ""
+        if cursor_check(c, TOK_IDENT) == 1:
+            err_tok = cursor_advance(c)
+            err_name = err_tok.text
+        cursor_match(c, TOK_COLON)
+        catch_arm = ast_node_new(AST_CATCH, catch_tok.line, catch_tok.col)
+        catch_arm.name = err_name
+        catch_arm.children = parse_block_statements(c, catch_col)
+        n.else_branch.append(catch_arm)
+
+    return n
 
 fn parse_stmt_defer(c: ParserCursor): AstNode:
     global AST_STMT_DEFER
@@ -233,14 +628,14 @@ fn parse_stmt_defer(c: ParserCursor): AstNode:
     deferred_stmt = parse_statement(c)
     n = ast_node_new(AST_STMT_DEFER, tok.line, tok.col)
     n.children.append(deferred_stmt)
-    give n
+    return n
 
 fn parse_stmt_comptime(c: ParserCursor): AstNode:
     global AST_STMT_COMPTIME, TOK_COLON
     tok = cursor_advance(c) // consume 'comptime'
     cursor_match(c, TOK_COLON)
     n = ast_node_new(AST_STMT_COMPTIME, tok.line, tok.col)
-    give n
+    return n
 
 fn parse_decl_macro(c: ParserCursor): AstNode:
     global AST_DECL_MACRO, TOK_LPAREN, TOK_RPAREN, TOK_COLON, TOK_COMMA, TOK_IDENT
@@ -251,70 +646,274 @@ fn parse_decl_macro(c: ParserCursor): AstNode:
     n.name = name_tok.text
 
     cursor_match(c, TOK_LPAREN)
-    agar cursor_check(c, TOK_RPAREN) == 0:
+    if cursor_check(c, TOK_RPAREN) == 0:
         param_tok = cursor_advance(c)
         n.args.append(param_tok.text)
-        jabtak cursor_match(c, TOK_COMMA) == 1:
+        while cursor_match(c, TOK_COMMA) == 1:
             next_param = cursor_advance(c)
             n.args.append(next_param.text)
     cursor_match(c, TOK_RPAREN)
 
     cursor_match(c, TOK_COLON)
     n.children = parse_block_statements(c, macro_col)
-    give n
+    return n
+
+fn parse_stmt_unsafe(c: ParserCursor): AstNode:
+    global AST_STMT_UNSAFE, TOK_COLON, TOK_MK, TOK_NEWLINE
+    tok = cursor_advance(c) // consume 'unsafe'
+    unsafe_col = tok.col
+    if cursor_check(c, TOK_MK) == 1:
+        fn_node = parse_decl_func(c)
+        fn_node.op = 1 // mark as unsafe fn
+        return fn_node
+    cursor_match(c, TOK_COLON)
+    n = ast_node_new(AST_STMT_UNSAFE, tok.line, tok.col)
+    if cursor_check(c, TOK_NEWLINE) == 0:
+        inline_s = parse_statement(c)
+        n.children.append(inline_s)
+        return n
+    n.children = parse_block_statements(c, unsafe_col)
+    return n
+
+fn parse_stmt_contract(c: ParserCursor, kind_name: str): AstNode:
+    global AST_STMT_REFINE, TOK_COLON, TOK_LPAREN, TOK_RPAREN
+    tok = cursor_advance(c)
+    cursor_match(c, TOK_COLON)
+    has_p = cursor_match(c, TOK_LPAREN)
+    cond = parse_expr(c)
+    if has_p == 1:
+        cursor_match(c, TOK_RPAREN)
+    n = ast_node_new(AST_STMT_REFINE, tok.line, tok.col)
+    n.val_str = kind_name
+    n.cond_node.append(cond)
+    return n
+
+fn compound_op_to_binary(tt: int): int:
+    global TOK_PLUSEQ, TOK_MINUSEQ, TOK_STAREQ, TOK_SLASHEQ, TOK_PERCENTEQ, TOK_AMPEQ, TOK_PIPEEQ, TOK_CARETEQ, TOK_LSHIFTEQ, TOK_RSHIFTEQ
+    global TOK_PLUS, TOK_MINUS, TOK_STAR, TOK_SLASH, TOK_PERCENT, TOK_AMP, TOK_PIPE, TOK_CARET, TOK_LSHIFT, TOK_RSHIFT
+    if tt == TOK_PLUSEQ:
+        return TOK_PLUS
+    if tt == TOK_MINUSEQ:
+        return TOK_MINUS
+    if tt == TOK_STAREQ:
+        return TOK_STAR
+    if tt == TOK_SLASHEQ:
+        return TOK_SLASH
+    if tt == TOK_PERCENTEQ:
+        return TOK_PERCENT
+    if tt == TOK_AMPEQ:
+        return TOK_AMP
+    if tt == TOK_PIPEEQ:
+        return TOK_PIPE
+    if tt == TOK_CARETEQ:
+        return TOK_CARET
+    if tt == TOK_LSHIFTEQ:
+        return TOK_LSHIFT
+    if tt == TOK_RSHIFTEQ:
+        return TOK_RSHIFT
+    return 0
 
 fn parse_statement(c: ParserCursor): AstNode:
-    global TOK_MK, TOK_STRUCT, TOK_ENUM, TOK_TRAIT, TOK_IMPL, TOK_MACRO, TOK_IF, TOK_WHILE, TOK_FOR, TOK_GIVE, TOK_STOP, TOK_SKIP, TOK_MATCH, TOK_DEFER, TOK_COMPTIME, TOK_EQ, AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_ASSIGN, AST_STMT_EXPR
+    global TOK_MK, TOK_STRUCT, TOK_ENUM, TOK_TRAIT, TOK_IMPL, TOK_MACRO, TOK_IF, TOK_WHILE, TOK_FOR, TOK_GIVE, TOK_STOP, TOK_SKIP, TOK_MATCH, TOK_TRY, TOK_DEFER, TOK_COMPTIME, TOK_UNSAFE, TOK_REFINE, TOK_GLOBAL, TOK_EQ, TOK_COMMA, TOK_IDENT, TOK_COLON, TOK_LPAREN, TOK_NUMBER, TOK_MINUS, TOK_BANG, TOK_NOT, TOK_TRUE, TOK_FALSE, TOK_ASYNC, TOK_YIELD, TOK_NEWLINE, TOK_EOF
+    global AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_ASSIGN, AST_STMT_EXPR, AST_STMT_IF, AST_EXPR_YIELD, AST_DECL_FUNC, AST_DECL_STRUCT
     tok = cursor_peek(c)
 
+    // Function / Struct Attributes: @c_abi, @naked, @interrupt, @interrupt_err, #[packed], #[no_std]
+    if tok.type == TOK_IDENT and (nth_str_eq(tok.text, "__attr_c_abi") == 1 or nth_str_eq(tok.text, "__attr_naked") == 1 or nth_str_eq(tok.text, "__attr_interrupt") == 1 or nth_str_eq(tok.text, "__attr_interrupt_err") == 1 or nth_str_eq(tok.text, "__attr_packed") == 1 or nth_str_eq(tok.text, "__attr_no_std") == 1):
+        attr_flags = 0
+        is_packed_attr = 0
+        while cursor_check(c, TOK_IDENT) == 1:
+            at = cursor_peek(c)
+            if nth_str_eq(at.text, "__attr_c_abi") == 1:
+                attr_flags = attr_flags | 2
+                cursor_advance(c)
+                cursor_skip_newlines(c)
+            elif nth_str_eq(at.text, "__attr_naked") == 1:
+                attr_flags = attr_flags | 4
+                cursor_advance(c)
+                cursor_skip_newlines(c)
+            elif nth_str_eq(at.text, "__attr_interrupt") == 1:
+                attr_flags = attr_flags | 8
+                cursor_advance(c)
+                cursor_skip_newlines(c)
+            elif nth_str_eq(at.text, "__attr_interrupt_err") == 1:
+                attr_flags = attr_flags | 16
+                cursor_advance(c)
+                cursor_skip_newlines(c)
+            elif nth_str_eq(at.text, "__attr_packed") == 1:
+                is_packed_attr = 1
+                cursor_advance(c)
+                cursor_skip_newlines(c)
+            elif nth_str_eq(at.text, "__attr_no_std") == 1:
+                cursor_advance(c)
+                cursor_skip_newlines(c)
+                if cursor_check(c, TOK_EOF) == 1:
+                    return ast_node_new(AST_STMT_EXPR, at.line, at.col)
+            else:
+                break
+        next_at = cursor_peek(c)
+        if next_at.type == TOK_STRUCT:
+            st_n = parse_decl_struct(c)
+            st_n.val_int = is_packed_attr
+            return st_n
+        if next_at.type == TOK_UNSAFE:
+            attr_flags = attr_flags | 1
+            cursor_advance(c)
+            next_at = cursor_peek(c)
+        if next_at.type == TOK_ASYNC:
+            attr_flags = attr_flags | 32
+            cursor_advance(c)
+            next_at = cursor_peek(c)
+        if next_at.type == TOK_MK:
+            fn_n = parse_decl_func(c)
+            fn_n.op = fn_n.op | attr_flags
+            return fn_n
+        tok = cursor_peek(c)
+
+    // Async function declaration: async fn name(...):
+    if tok.type == TOK_ASYNC:
+        cursor_advance(c)
+        if cursor_check(c, TOK_MK) == 1:
+            afn = parse_decl_func(c)
+            afn.op = afn.op | 32
+            return afn
+
+    // Yield statement: yield [expr]
+    if tok.type == TOK_YIELD:
+        cursor_advance(c)
+        yn = ast_node_new(AST_EXPR_YIELD, tok.line, tok.col)
+        if cursor_check(c, TOK_NEWLINE) == 0 and cursor_check(c, TOK_EOF) == 0:
+            yv = parse_expr(c)
+            yn.right_node.append(yv)
+        return yn
+
     // Declarations
-    agar tok.type == TOK_MK:
-        give parse_decl_func(c)
-    agar tok.type == TOK_STRUCT:
-        give parse_decl_struct(c)
-    agar tok.type == TOK_ENUM:
-        give parse_decl_enum(c)
-    agar tok.type == TOK_TRAIT:
-        give parse_decl_trait(c)
-    agar tok.type == TOK_IMPL:
-        give parse_decl_impl(c)
-    agar tok.type == TOK_MACRO:
-        give parse_decl_macro(c)
+    if tok.type == TOK_UNSAFE:
+        return parse_stmt_unsafe(c)
+    if tok.type == TOK_MK:
+        return parse_decl_func(c)
+    if tok.type == TOK_STRUCT:
+        return parse_decl_struct(c)
+    if tok.type == TOK_ENUM:
+        return parse_decl_enum(c)
+    if tok.type == TOK_TRAIT:
+        return parse_decl_trait(c)
+    if tok.type == TOK_IMPL:
+        return parse_decl_impl(c)
+    if tok.type == TOK_MACRO:
+        return parse_decl_macro(c)
+    if tok.type == TOK_GLOBAL:
+        cursor_advance(c)
+        first_ident = cursor_advance(c)
+        if cursor_match(c, TOK_EQ) == 1:
+            rhs = parse_expr(c)
+            assign_node = ast_node_new(AST_STMT_ASSIGN, tok.line, tok.col)
+            assign_node.name = first_ident.text
+            ident_node = ast_make_ident(first_ident.text, first_ident.line, first_ident.col)
+            assign_node.left_node.append(ident_node)
+            assign_node.right_node.append(rhs)
+            return assign_node
+        glob_node = ast_node_new(AST_STMT_EXPR, tok.line, tok.col)
+        glob_node.name = "__nth_global__"
+        glob_node.args.append(first_ident.text)
+        while cursor_match(c, TOK_COMMA) == 1:
+            g_ident = cursor_advance(c)
+            glob_node.args.append(g_ident.text)
+        return glob_node
 
     // Control Flow
-    agar tok.type == TOK_IF:
-        give parse_stmt_if(c)
-    agar tok.type == TOK_WHILE:
-        give parse_stmt_while(c)
-    agar tok.type == TOK_FOR:
-        give parse_stmt_for(c)
-    agar tok.type == TOK_GIVE:
-        give parse_stmt_return(c)
-    agar tok.type == TOK_STOP:
+    if tok.type == TOK_IF:
+        return parse_stmt_if(c)
+    if tok.type == TOK_WHILE:
+        return parse_stmt_while(c)
+    if tok.type == TOK_FOR:
+        return parse_stmt_for(c)
+    if tok.type == TOK_GIVE:
+        return parse_stmt_return(c)
+    if tok.type == TOK_STOP:
         cursor_advance(c)
-        give ast_node_new(AST_STMT_BREAK, tok.line, tok.col)
-    agar tok.type == TOK_SKIP:
+        return ast_node_new(AST_STMT_BREAK, tok.line, tok.col)
+    if tok.type == TOK_SKIP:
         cursor_advance(c)
-        give ast_node_new(AST_STMT_CONTINUE, tok.line, tok.col)
+        return ast_node_new(AST_STMT_CONTINUE, tok.line, tok.col)
 
-    // Special constructs
-    agar tok.type == TOK_MATCH:
-        give parse_stmt_match(c)
-    agar tok.type == TOK_DEFER:
-        give parse_stmt_defer(c)
-    agar tok.type == TOK_COMPTIME:
-        give parse_stmt_comptime(c)
+    // Scoped block statement: block:
+    if tok.type == TOK_IDENT and nth_str_eq(tok.text, "block") == 1 and (c.pos + 1) < c.count:
+        if c.tokens[c.pos + 1].type == TOK_COLON:
+            b_col = tok.col
+            cursor_advance(c)
+            cursor_advance(c)
+            bn = ast_node_new(AST_STMT_IF, tok.line, tok.col)
+            bn.cond_node.append(ast_make_lit_int(1, tok.line, tok.col))
+            bn.then_branch = parse_block_statements(c, b_col)
+            return bn
 
-    // Assignment or Expression Statement
+    // Special constructs & Contracts (refine, pre, requires, post, ensures, invariant)
+    if tok.type == TOK_REFINE:
+        return parse_stmt_contract(c, "refine")
+    if tok.type == TOK_IDENT and (c.pos + 1) < c.count:
+        if nth_str_eq(tok.text, "pre") == 1 or nth_str_eq(tok.text, "post") == 1 or nth_str_eq(tok.text, "invariant") == 1 or nth_str_eq(tok.text, "requires") == 1 or nth_str_eq(tok.text, "ensures") == 1:
+            ntok = c.tokens[c.pos + 1]
+            if ntok.line == tok.line:
+                if ntok.type == TOK_COLON or ntok.type == TOK_LPAREN or ntok.type == TOK_IDENT or ntok.type == TOK_NUMBER or ntok.type == TOK_MINUS or ntok.type == TOK_BANG or ntok.type == TOK_NOT or ntok.type == TOK_TRUE or ntok.type == TOK_FALSE:
+                    cname = tok.text
+                    if nth_str_eq(tok.text, "requires") == 1:
+                        cname = "pre"
+                    elif nth_str_eq(tok.text, "ensures") == 1:
+                        cname = "post"
+                    return parse_stmt_contract(c, cname)
+    if tok.type == TOK_MATCH:
+        return parse_stmt_match(c)
+    if tok.type == TOK_TRY:
+        return parse_stmt_try(c)
+    if tok.type == TOK_DEFER:
+        return parse_stmt_defer(c)
+    if tok.type == TOK_COMPTIME:
+        return parse_stmt_comptime(c)
+
+    // Optional 'var' / 'let' / 'val' prefix and typed local declaration: [var] ident: type = expr
+    if tok.type == TOK_IDENT and (nth_str_eq(tok.text, "var") == 1 or nth_str_eq(tok.text, "let") == 1 or nth_str_eq(tok.text, "val") == 1) and (c.pos + 1) < c.count:
+        if c.tokens[c.pos + 1].type == TOK_IDENT:
+            cursor_advance(c)
+            tok = cursor_peek(c)
+
+    if tok.type == TOK_IDENT and (c.pos + 2) < c.count:
+        if c.tokens[c.pos + 1].type == TOK_COLON and c.tokens[c.pos + 1].line == tok.line:
+            save_pos = c.pos
+            vname_tok = cursor_advance(c)
+            cursor_advance(c) // ':'
+            vtype_str = parse_type_name_str(c)
+            if vtype_str != "" and cursor_match(c, TOK_EQ) == 1:
+                trhs = parse_expr(c)
+                t_assign = ast_node_new(AST_STMT_ASSIGN, vname_tok.line, vname_tok.col)
+                t_assign.name = vname_tok.text
+                t_assign.type_name = vtype_str
+                t_assign.left_node.append(ast_make_ident(vname_tok.text, vname_tok.line, vname_tok.col))
+                t_assign.right_node.append(trhs)
+                return t_assign
+            c.pos = save_pos
+
+    // Assignment, Compound Assignment, or Expression Statement
     expr = parse_expr(c)
-    agar cursor_check(c, TOK_EQ) == 1:
+    if cursor_check(c, TOK_EQ) == 1:
         eq_tok = cursor_advance(c)
         rhs = parse_expr(c)
         assign_node = ast_node_new(AST_STMT_ASSIGN, eq_tok.line, eq_tok.col)
         assign_node.left_node.append(expr)
         assign_node.right_node.append(rhs)
-        give assign_node
+        return assign_node
+
+    next_op_tok = cursor_peek(c)
+    comp_bin_op = compound_op_to_binary(next_op_tok.type)
+    if comp_bin_op > 0:
+        cursor_advance(c)
+        rhs2 = parse_expr(c)
+        combined = ast_make_binary(comp_bin_op, expr, rhs2, next_op_tok.line, next_op_tok.col)
+        assign_node2 = ast_node_new(AST_STMT_ASSIGN, next_op_tok.line, next_op_tok.col)
+        assign_node2.left_node.append(expr)
+        assign_node2.right_node.append(combined)
+        return assign_node2
 
     stmt_node = ast_node_new(AST_STMT_EXPR, expr.line, expr.col)
     stmt_node.children.append(expr)
-    give stmt_node
+    return stmt_node

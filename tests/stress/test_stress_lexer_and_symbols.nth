@@ -1,0 +1,553 @@
+// =============================================================================
+// NTH SOVEREIGN STRESS TEST: COMPLETE LEXER & SYMBOL TABLE / SCOPE TREE
+// Tests:
+//   1. All Token Kinds, Compound Delimiters & Operators
+//   2. English Keywords + Verification that Hinglish words are free identifiers (TOK_IDENT)
+//   3. Numeric Formats: Decimal, Hex (0x), Binary (0b), Octal (0o), Float & Scientific Notation (e/E)
+//   4. Strings: Standard, Escapes (\n, \t, \r, \a, \b, \f, \v, \xHH), Raw Strings (r"..."), Comments (//, #, /* */)
+//   5. Symbol Table: Hierarchical Scopes (Global, Function, Block, Closure), Shadowing Resolution
+//   6. Struct Definition Registration, Member Offset & Type Queries
+//   7. 1,000-Cycle High-Throughput Lexing & Symbol Resolution Stress Loop
+// =============================================================================
+
+import "src_nth/core/token.nth"
+import "src_nth/core/types.nth"
+import "src_nth/core/ast.nth"
+import "src_nth/core/symbols.nth"
+import "src_nth/core/lexer.nth"
+
+fn test_english_keywords(): int:
+    print("  [1/7] Testing English-only keywords...")
+
+    global TOK_MK, TOK_GIVE, TOK_IF, TOK_ELIF, TOK_ELSE, TOK_LOOP, TOK_REPEAT, TOK_WHILE, TOK_FOR, TOK_IN, TOK_STOP, TOK_SKIP, TOK_PRINT, TOK_ASK, TOK_AND, TOK_OR, TOK_NOT, TOK_TRUE, TOK_FALSE, TOK_TRY, TOK_CATCH, TOK_SYSCALL, TOK_PEEK, TOK_POKE, TOK_RAW, TOK_BOX, TOK_STORE, TOK_RETRIEVE, TOK_SNAPSHOT, TOK_REWIND, TOK_IMPORT, TOK_EXTERN, TOK_GLOBAL, TOK_ASM, TOK_SIZEOF, TOK_LAMBDA, TOK_ASSERT, TOK_STRUCT, TOK_ENUM, TOK_MATCH, TOK_CASE, TOK_DEFAULT, TOK_TRAIT, TOK_IMPL, TOK_YIELD, TOK_ASYNC, TOK_AWAIT, TOK_NOALIAS, TOK_WITH, TOK_REFINE, TOK_DEFER, TOK_MUT, TOK_COMPTIME, TOK_MACRO, TOK_UNSAFE, TOK_IDENT
+
+    // English keywords
+    if lookup_keyword("fn") != TOK_MK or lookup_keyword("mk") != TOK_MK or lookup_keyword("def") != TOK_MK:
+        print("FAIL: fn/mk/def keyword lookup")
+        return 1
+    if lookup_keyword("give") != TOK_GIVE or lookup_keyword("return") != TOK_GIVE:
+        print("FAIL: give/return keyword lookup")
+        return 1
+    if lookup_keyword("if") != TOK_IF or lookup_keyword("elif") != TOK_ELIF or lookup_keyword("else") != TOK_ELSE:
+        print("FAIL: if/elif/else keyword lookup")
+        return 1
+    if lookup_keyword("while") != TOK_WHILE or lookup_keyword("for") != TOK_FOR or lookup_keyword("in") != TOK_IN:
+        print("FAIL: while/for/in keyword lookup")
+        return 1
+    if lookup_keyword("stop") != TOK_STOP or lookup_keyword("break") != TOK_STOP:
+        print("FAIL: stop/break keyword lookup")
+        return 1
+    if lookup_keyword("skip") != TOK_SKIP or lookup_keyword("continue") != TOK_SKIP:
+        print("FAIL: skip/continue keyword lookup")
+        return 1
+    if lookup_keyword("print") != TOK_PRINT or lookup_keyword("ask") != TOK_ASK or lookup_keyword("input") != TOK_ASK:
+        print("FAIL: print/ask/input keyword lookup")
+        return 1
+    if lookup_keyword("and") != TOK_AND or lookup_keyword("or") != TOK_OR or lookup_keyword("not") != TOK_NOT:
+        print("FAIL: and/or/not keyword lookup")
+        return 1
+    if lookup_keyword("true") != TOK_TRUE or lookup_keyword("false") != TOK_FALSE:
+        print("FAIL: true/false keyword lookup")
+        return 1
+    if lookup_keyword("struct") != TOK_STRUCT or lookup_keyword("enum") != TOK_ENUM:
+        print("FAIL: struct/enum keyword lookup")
+        return 1
+    if lookup_keyword("match") != TOK_MATCH or lookup_keyword("case") != TOK_CASE or lookup_keyword("default") != TOK_DEFAULT:
+        print("FAIL: match/case/default keyword lookup")
+        return 1
+    if lookup_keyword("trait") != TOK_TRAIT or lookup_keyword("impl") != TOK_IMPL:
+        print("FAIL: trait/impl keyword lookup")
+        return 1
+    if lookup_keyword("yield") != TOK_YIELD or lookup_keyword("async") != TOK_ASYNC or lookup_keyword("await") != TOK_AWAIT:
+        print("FAIL: yield/async/await keyword lookup")
+        return 1
+    if lookup_keyword("global") != TOK_GLOBAL or lookup_keyword("import") != TOK_IMPORT or lookup_keyword("extern") != TOK_EXTERN:
+        print("FAIL: global/import/extern keyword lookup")
+        return 1
+    if lookup_keyword("try") != TOK_TRY or lookup_keyword("catch") != TOK_CATCH or lookup_keyword("defer") != TOK_DEFER:
+        print("FAIL: try/catch/defer keyword lookup")
+        return 1
+    if lookup_keyword("noalias") != TOK_NOALIAS or lookup_keyword("with") != TOK_WITH or lookup_keyword("refine") != TOK_REFINE:
+        print("FAIL: noalias/with/refine keyword lookup")
+        return 1
+    if lookup_keyword("comptime") != TOK_COMPTIME or lookup_keyword("unsafe") != TOK_UNSAFE:
+        print("FAIL: comptime/unsafe keyword lookup")
+        return 1
+
+    // Removed Hinglish words must now resolve cleanly as regular identifiers
+    if lookup_keyword("bad") != TOK_IDENT or lookup_keyword("do") != TOK_IDENT or lookup_keyword("agar") != TOK_IDENT or lookup_keyword("jabtak") != TOK_IDENT or lookup_keyword("banao") != TOK_IDENT or lookup_keyword("dikhao") != TOK_IDENT:
+        print("FAIL: removed Hinglish words must resolve to TOK_IDENT")
+        return 1
+
+    // Non-keywords
+    if lookup_keyword("my_variable") != TOK_IDENT or lookup_keyword("calculate_total") != TOK_IDENT:
+        print("FAIL: non-keyword ident lookup")
+        return 1
+
+    print("  [1/7 PASS] All English keywords verified successfully.")
+    return 0
+
+fn test_operators_and_delimiters(): int:
+    print("  [2/7] Testing operators, compound delimiters & token helpers...")
+
+    global TOK_PLUS, TOK_MINUS, TOK_STAR, TOK_SLASH, TOK_PERCENT, TOK_PLUSPLUS, TOK_MINUSMINUS, TOK_QUESTION, TOK_EQ, TOK_EQEQ, TOK_NEQ, TOK_LT, TOK_GT, TOK_LTE, TOK_GTE, TOK_AMP, TOK_PIPE, TOK_CARET, TOK_TILDE, TOK_BANG, TOK_LSHIFT, TOK_RSHIFT, TOK_URSHIFT, TOK_AMPAMP, TOK_PIPEPIPE, TOK_PLUSEQ, TOK_MINUSEQ, TOK_STAREQ, TOK_SLASHEQ, TOK_PERCENTEQ, TOK_AMPEQ, TOK_PIPEEQ, TOK_CARETEQ, TOK_LSHIFTEQ, TOK_RSHIFTEQ, TOK_ARROW, TOK_ELLIPSIS, TOK_DOT, TOK_COLON, TOK_COMMA, TOK_LPAREN, TOK_RPAREN, TOK_LBRACKET, TOK_RBRACKET, TOK_LBRACE, TOK_RBRACE, TOK_NEWLINE, TOK_EOF
+
+    src = "+ - * / % ++ -- ? == != < > <= >= && || += -= *= /= %= &= |= ^= << >> >>> <<= >>= -> => ... . : , ( ) [ ] { } ;"
+    tokens = tokenize_source(src, ".")
+
+    // Verify token sequence
+    if len(tokens) < 40:
+        print("FAIL: Operator token count expected >= 40, got ", len(tokens))
+        return 1
+
+    if tokens[0].type != TOK_PLUS: return 1
+    if tokens[1].type != TOK_MINUS: return 1
+    if tokens[2].type != TOK_STAR: return 1
+    if tokens[3].type != TOK_SLASH: return 1
+    if tokens[4].type != TOK_PERCENT: return 1
+    if tokens[5].type != TOK_PLUSPLUS: return 1
+    if tokens[6].type != TOK_MINUSMINUS: return 1
+    if tokens[7].type != TOK_QUESTION: return 1
+    if tokens[8].type != TOK_EQEQ: return 1
+    if tokens[9].type != TOK_NEQ: return 1
+    if tokens[10].type != TOK_LT: return 1
+    if tokens[11].type != TOK_GT: return 1
+    if tokens[12].type != TOK_LTE: return 1
+    if tokens[13].type != TOK_GTE: return 1
+    if tokens[14].type != TOK_AMPAMP: return 1
+    if tokens[15].type != TOK_PIPEPIPE: return 1
+    if tokens[16].type != TOK_PLUSEQ: return 1
+    if tokens[17].type != TOK_MINUSEQ: return 1
+    if tokens[18].type != TOK_STAREQ: return 1
+    if tokens[19].type != TOK_SLASHEQ: return 1
+    if tokens[20].type != TOK_PERCENTEQ: return 1
+    if tokens[21].type != TOK_AMPEQ: return 1
+    if tokens[22].type != TOK_PIPEEQ: return 1
+    if tokens[23].type != TOK_CARETEQ: return 1
+    if tokens[24].type != TOK_LSHIFT: return 1
+    if tokens[25].type != TOK_RSHIFT: return 1
+    if tokens[26].type != TOK_URSHIFT: return 1
+    if tokens[27].type != TOK_LSHIFTEQ: return 1
+    if tokens[28].type != TOK_RSHIFTEQ: return 1
+    if tokens[29].type != TOK_ARROW: return 1
+    if tokens[30].type != TOK_ARROW: return 1
+    if tokens[31].type != TOK_ELLIPSIS: return 1
+
+    // Semicolon produces TOK_NEWLINE
+    semicolon_found = 0
+    si = 0
+    while si < len(tokens):
+        if tokens[si].type == TOK_NEWLINE and tok_str_eq(tokens[si].text, ";") == 1:
+            semicolon_found = 1
+        si = si + 1
+    if semicolon_found != 1:
+        print("FAIL: Semicolon did not produce TOK_NEWLINE with ';'")
+        return 1
+
+    // Predicates
+    if token_is_binary_op(TOK_PLUS) != 1 or token_is_binary_op(TOK_PIPEPIPE) != 1: return 1
+    if token_is_assignment_op(TOK_EQ) != 1 or token_is_assignment_op(TOK_PLUSEQ) != 1: return 1
+    if token_is_unary_op(TOK_BANG) != 1 or token_is_unary_op(TOK_MINUS) != 1: return 1
+    if token_is_comparison_op(TOK_EQEQ) != 1 or token_is_comparison_op(TOK_LTE) != 1: return 1
+
+    // token_type_name
+    if tok_str_eq(token_type_name(TOK_PLUS), "PLUS") != 1: return 1
+    if tok_str_eq(token_type_name(TOK_URSHIFT), "URSHIFT") != 1: return 1
+    if tok_str_eq(token_type_name(TOK_ELLIPSIS), "ELLIPSIS") != 1: return 1
+
+    print("  [2/7 PASS] All operators and compound delimiters verified.")
+    return 0
+
+fn test_numeric_formats(): int:
+    print("  [3/7] Testing numeric formats (Dec, Hex, Bin, Oct, Float, Scientific)...")
+
+    global TOK_NUMBER, TOK_FLOAT
+
+    // Decimal with digit separators
+    toks_dec = tokenize_source("0 42 1000 1_000_000", ".")
+    if toks_dec[0].num_val != 0 or toks_dec[1].num_val != 42 or toks_dec[2].num_val != 1000 or toks_dec[3].num_val != 1000000:
+        print("FAIL: Decimal integer parsing")
+        return 1
+
+    // Hexadecimal
+    toks_hex = tokenize_source("0x0 0x2A 0xFF 0xDEAD_BEEF", ".")
+    if toks_hex[0].num_val != 0 or toks_hex[1].num_val != 42 or toks_hex[2].num_val != 255 or toks_hex[3].num_val != 3735928559:
+        print("FAIL: Hexadecimal integer parsing")
+        return 1
+
+    // Binary
+    toks_bin = tokenize_source("0b0 0b101010 0b1111_0000", ".")
+    if toks_bin[0].num_val != 0 or toks_bin[1].num_val != 42 or toks_bin[2].num_val != 240:
+        print("FAIL: Binary integer parsing")
+        return 1
+
+    // Octal
+    toks_oct = tokenize_source("0o0 0o52 0o755", ".")
+    if toks_oct[0].num_val != 0 or toks_oct[1].num_val != 42 or toks_oct[2].num_val != 493:
+        print("FAIL: Octal integer parsing")
+        return 1
+
+    // Floating-point
+    toks_flt = tokenize_source("3.14 0.5 100.0", ".")
+    if toks_flt[0].type != TOK_FLOAT or toks_flt[1].type != TOK_FLOAT or toks_flt[2].type != TOK_FLOAT:
+        print("FAIL: Floating point type tag")
+        return 1
+    if tok_str_eq(toks_flt[0].text, "3.14") != 1:
+        print("FAIL: Float string representation mismatch")
+        return 1
+
+    // Scientific notation
+    toks_sci = tokenize_source("1e6 2.5e3 4E-2 1.5e+2", ".")
+    if toks_sci[0].type != TOK_FLOAT or toks_sci[1].type != TOK_FLOAT or toks_sci[2].type != TOK_FLOAT:
+        print("FAIL: Scientific notation float token type")
+        return 1
+
+    print("  [3/7 PASS] All 6 numeric formats verified successfully.")
+    return 0
+
+fn test_strings_raw_escapes_comments(): int:
+    print("  [4/7] Testing strings, escape sequences, raw strings & comments...")
+
+    global TOK_STRING, TOK_NUMBER, TOK_EOF
+
+    // Standard string with escapes: \n, \t, \r, \a, \b, \f, \v, \\, \", \', \x41
+    src_str = "\"line1\\nline2\\ttab\\x41\\\"done\""
+    toks_str = tokenize_source(src_str, ".")
+    if toks_str[0].type != TOK_STRING:
+        print("FAIL: String token kind expected TOK_STRING")
+        return 1
+    txt = toks_str[0].text
+    if tok_str_len(txt) < 15:
+        print("FAIL: Escaped string length unexpected: ", tok_str_len(txt))
+        return 1
+
+    // Raw strings: backslashes must remain literal
+    src_raw1 = "r\"C:\\Windows\\System32\\driver.sys\""
+    toks_raw1 = tokenize_source(src_raw1, ".")
+    if toks_raw1[0].type != TOK_STRING:
+        print("FAIL: Raw string token type")
+        return 1
+    if tok_str_eq(toks_raw1[0].text, "C:\\Windows\\System32\\driver.sys") != 1:
+        print("FAIL: Raw string literal backslash mismatch: ", toks_raw1[0].text)
+        return 1
+
+    src_raw2 = "r'hello\\nworld'"
+    toks_raw2 = tokenize_source(src_raw2, ".")
+    if tok_str_eq(toks_raw2[0].text, "hello\\nworld") != 1:
+        print("FAIL: Single quote raw string mismatch")
+        return 1
+
+    // Comments: //, #, and /* */
+    src_comm = "// line comment 1\nx = 10 # hash comment\n/* multi\nline\ncomment */\ny = 20"
+    toks_comm = tokenize_source(src_comm, ".")
+    // Check that 'x', '=', '10', '\n', 'y', '=', '20' are found and comments skipped
+    num_found = 0
+    ci = 0
+    while ci < len(toks_comm):
+        if toks_comm[ci].type == TOK_NUMBER:
+            num_found = num_found + 1
+        ci = ci + 1
+    if num_found != 2:
+        print("FAIL: Comment stripping failed, numbers found: ", num_found)
+        return 1
+
+    // Line and column tracking
+    if toks_comm[0].type != TOK_NEWLINE:
+        print("FAIL: Expected TOK_NEWLINE after line 1 comment")
+        return 1
+    if toks_comm[1].line != 2 or tok_str_eq(toks_comm[1].text, "x") != 1:
+        print("FAIL: Line tracking across line comment: line=", toks_comm[1].line)
+        return 1
+
+    print("  [4/7 PASS] Strings, raw strings, escape sequences & comments verified.")
+    return 0
+
+fn test_hierarchical_scopes_and_shadowing(): int:
+    print("  [5/7] Testing hierarchical scopes, shadowing resolution & closure analysis...")
+
+    global SCOPE_GLOBAL, SCOPE_FUNCTION, SCOPE_BLOCK, SCOPE_CLOSURE, TYPE_INT, TYPE_STR
+
+    st = symtab_new()
+    if st.scope_depth != 0:
+        print("FAIL: st.scope_depth != 0 at start, got: ", st.scope_depth)
+        return 1
+    if symtab_current_scope_kind(st) != SCOPE_GLOBAL:
+        print("FAIL: current scope kind != SCOPE_GLOBAL, got: ", symtab_current_scope_kind(st))
+        return 1
+
+    // 1. Root / Global Scope
+    g1 = symbol_new("count", TYPE_INT, 0, 1)
+    g2 = symbol_new("status", TYPE_STR, 8, 1)
+    symtab_add_global(st, g1)
+    symtab_add_global(st, g2)
+
+    found_g = symtab_find_symbol(st, "count")
+    if tok_str_eq(found_g.name, "count") != 1 or found_g.is_global != 1:
+        print("FAIL: Global symbol lookup")
+        return 1
+
+    // 2. Push Function Scope
+    symtab_push_scope_kind(st, SCOPE_FUNCTION)
+    if st.scope_depth != 1:
+        print("FAIL: scope_depth != 1 after push function, got: ", st.scope_depth)
+        return 1
+    if symtab_current_scope_kind(st) != SCOPE_FUNCTION:
+        print("FAIL: current scope kind != SCOPE_FUNCTION, got: ", symtab_current_scope_kind(st))
+        return 1
+
+    // Add local 'count' shadowing global 'count'
+    loc_fn = symbol_new("count", TYPE_INT, -8, 0)
+    symtab_add_local(st, loc_fn)
+
+    // Lookup must return local 'count' (-8), not global (0)
+    shadow1 = symtab_find_symbol(st, "count")
+    if shadow1.offset != -8 or shadow1.is_global != 0:
+        print("FAIL: Function scope shadowing of global 'count'")
+        return 1
+
+    // Global 'status' still visible
+    stat = symtab_find_symbol(st, "status")
+    if tok_str_eq(stat.name, "status") != 1 or stat.is_global != 1:
+        print("FAIL: Global symbol visible from inner scope")
+        return 1
+
+    // 3. Push Block Scope
+    symtab_push_scope_kind(st, SCOPE_BLOCK)
+    if st.scope_depth != 2:
+        print("FAIL: scope_depth != 2 after push block, got: ", st.scope_depth)
+        return 1
+    if symtab_current_scope_kind(st) != SCOPE_BLOCK:
+        print("FAIL: current scope kind != SCOPE_BLOCK, got: ", symtab_current_scope_kind(st))
+        return 1
+
+    // Add block 'count' shadowing function 'count'
+    loc_blk = symbol_new("count", TYPE_INT, -16, 0)
+    symtab_add_local(st, loc_blk)
+
+    shadow2 = symtab_find_symbol(st, "count")
+    if shadow2.offset != -16:
+        print("FAIL: Block scope shadowing of function 'count'")
+        return 1
+    if symtab_find_symbol_depth(st, "count") != 2:
+        print("FAIL: Block scope depth query, got: ", symtab_find_symbol_depth(st, "count"))
+        return 1
+
+    // 4. Push Closure Scope
+    symtab_push_scope_kind(st, SCOPE_CLOSURE)
+    if st.scope_depth != 3:
+        print("FAIL: scope_depth != 3 after push closure, got: ", st.scope_depth)
+        return 1
+    if symtab_current_scope_kind(st) != SCOPE_CLOSURE:
+        print("FAIL: current scope kind != SCOPE_CLOSURE, got: ", symtab_current_scope_kind(st))
+        return 1
+
+    closure_sym = symbol_new("closure_env", TYPE_INT, -24, 0)
+    symtab_add_local(st, closure_sym)
+
+    // Promote 'count' to cell
+    symtab_promote_cell(st, "count")
+    promoted = symtab_find_symbol(st, "count")
+    if promoted.is_cell != 1:
+        print("FAIL: Cell promotion for closure variable")
+        return 1
+
+    // Pop closure scope
+    symtab_pop_scope(st)
+    if st.scope_depth != 2:
+        print("FAIL: scope_depth != 2 after pop closure, got: ", st.scope_depth)
+        return 1
+
+    // Pop block scope
+    symtab_pop_scope(st)
+    if st.scope_depth != 1:
+        print("FAIL: scope_depth != 1 after pop block, got: ", st.scope_depth)
+        return 1
+
+    // Shadowing reverted to function scope 'count' (-8)
+    reverted = symtab_find_symbol(st, "count")
+    if reverted.offset != -8:
+        print("FAIL: Shadowing reversion to function scope after block pop, got offset: ", reverted.offset)
+        return 1
+
+    // Pop function scope
+    symtab_pop_scope(st)
+    if st.scope_depth != 0:
+        print("FAIL: scope_depth != 0 after pop function, got: ", st.scope_depth)
+        return 1
+
+    // Shadowing reverted to global 'count' (0)
+    global_reverted = symtab_find_symbol(st, "count")
+    if global_reverted.offset != 0 or global_reverted.is_global != 1:
+        print("FAIL: Reversion to global scope after function pop, got offset: ", global_reverted.offset)
+        return 1
+
+    print("  [5/7 PASS] Hierarchical scopes, shadowing & closure cells verified.")
+    return 0
+
+fn test_struct_registry_and_type_tracking(): int:
+    print("  [6/7] Testing struct definition registration & type tracking...")
+
+    global TYPE_INT, TYPE_FLOAT, TYPE_STR, TYPE_STRUCT, TYPE_ARRAY
+
+    st = symtab_new()
+
+    // Create StructDef: Vector3(x: float, y: float, z: float)
+    v3 = struct_def_new("Vector3", 0, 0)
+    struct_def_add_field(v3, "x", TYPE_FLOAT, "")
+    struct_def_add_field(v3, "y", TYPE_FLOAT, "")
+    struct_def_add_field(v3, "z", TYPE_FLOAT, "")
+
+    // Create StructDef: Player(id: int, name: str, pos: Vector3)
+    p = struct_def_new("Player", 0, 0)
+    struct_def_add_field(p, "id", TYPE_INT, "")
+    struct_def_add_field(p, "name", TYPE_STR, "")
+    struct_def_add_field(p, "pos", TYPE_STRUCT, "Vector3")
+
+    // Register structs in SymbolTable
+    symtab_add_struct(st, v3)
+    symtab_add_struct(st, p)
+
+    // Lookup structs
+    s_v3 = symtab_find_struct(st, "Vector3")
+    if tok_str_eq(s_v3.name, "Vector3") != 1 or s_v3.field_count != 3:
+        print("FAIL: Vector3 struct registration lookup")
+        return 1
+
+    s_p = symtab_find_struct(st, "Player")
+    if tok_str_eq(s_p.name, "Player") != 1 or s_p.field_count != 3:
+        print("FAIL: Player struct registration lookup")
+        return 1
+
+    // Query field offsets
+    if symtab_get_struct_field_offset(st, "Player", "id") != 0:
+        print("FAIL: Player.id offset != 0")
+        return 1
+    if symtab_get_struct_field_offset(st, "Player", "name") != 8:
+        print("FAIL: Player.name offset != 8")
+        return 1
+    if symtab_get_struct_field_offset(st, "Player", "pos") != 16:
+        print("FAIL: Player.pos offset != 16")
+        return 1
+    if symtab_get_struct_field_offset(st, "Player", "nonexistent") != -1:
+        print("FAIL: Nonexistent field offset != -1")
+        return 1
+
+    // Query field types
+    if symtab_get_struct_field_type(st, "Player", "id") != TYPE_INT: return 1
+    if symtab_get_struct_field_type(st, "Player", "name") != TYPE_STR: return 1
+    if symtab_get_struct_field_type(st, "Player", "pos") != TYPE_STRUCT: return 1
+
+    // Typed Symbols
+    player_sym = symbol_new_typed("player1", TYPE_STRUCT, "Player", -24, 0)
+    if tok_str_eq(player_sym.struct_type, "Player") != 1: return 1
+    if symbol_is_valid(player_sym) != 1: return 1
+
+    array_sym = symbol_new_array("scores", TYPE_INT, "", -32, 0)
+    if array_sym.type != TYPE_ARRAY or array_sym.elem_type != TYPE_INT: return 1
+
+    // Refinement attributes
+    symbol_set_refinement(player_sym, 2, 100) // Kind 2, Bound 100
+    if player_sym.refinement_kind != 2 or player_sym.refinement_bound != 100: return 1
+
+    print("  [6/7 PASS] Struct definitions and symbol type tracking verified.")
+    return 0
+
+fn test_high_throughput_stress_loop(): int:
+    print("  [7/7] Running 1,000-cycle high-throughput lexing & symbol resolution stress loop...")
+
+    global SCOPE_FUNCTION, SCOPE_BLOCK, TYPE_INT, TYPE_STRUCT
+
+    // Program snippet exercising keywords, numbers, strings, and operators
+    snippet = "fn calculate(mut limit: int): int:\n    if limit <= 0:\n        return 0\n    total = 0x10\n    while total < limit:\n        total += 0b10 + 5\n        if total == 100:\n            continue\n    print(r\"Result:\\n\", total)\n    return total"
+
+    iter = 0
+    total_tokens = 0
+    accum_symbols = 0
+
+    while iter < 1000:
+        // 1. Lexing phase
+        toks = tokenize_source(snippet, ".")
+        total_tokens = total_tokens + len(toks)
+
+        // 2. Symbol resolution & Scoping phase
+        st = symtab_new()
+
+        // Root struct registration
+        st_node = struct_def_new("Node", 0, 0)
+        struct_def_add_field(st_node, "val", TYPE_INT, "")
+        symtab_add_struct(st, st_node)
+
+        // Root globals
+        symtab_add_global(st, symbol_new("g_limit", TYPE_INT, 0, 1))
+
+        // Function scope
+        symtab_push_scope_kind(st, SCOPE_FUNCTION)
+        symtab_add_local(st, symbol_new("limit", TYPE_INT, -8, 0))
+        symtab_add_local(st, symbol_new("total", TYPE_INT, -16, 0))
+
+        // Block scope with shadowing
+        symtab_push_scope_kind(st, SCOPE_BLOCK)
+        symtab_add_local(st, symbol_new("total", TYPE_INT, -24, 0))
+
+        // Resolve shadowed 'total'
+        t_sym = symtab_find_symbol(st, "total")
+        accum_symbols = accum_symbols + t_sym.offset // should be -24
+
+        // Query struct
+        off = symtab_get_struct_field_offset(st, "Node", "val")
+        accum_symbols = accum_symbols + off
+
+        // Pop scopes
+        symtab_pop_scope(st) // pop block
+        t_outer = symtab_find_symbol(st, "total")
+        accum_symbols = accum_symbols + t_outer.offset // should be -16
+
+        symtab_pop_scope(st) // pop function
+
+        iter = iter + 1
+
+    if total_tokens != 55000:
+        print("FAIL: High-throughput token accumulation expected 55000, got: ", total_tokens)
+        return 1
+
+    if accum_symbols != -40000: // (-24 + 0 + -16) * 1000 = -40,000
+        print("FAIL: Symbol resolution accumulation expected -40000, got: ", accum_symbols)
+        return 1
+
+    print("  [7/7 PASS] 1,000 cycles completed (", total_tokens, " tokens lexed, ", iter, " scope trees resolved).")
+    return 0
+
+fn main(): int:
+    print("======================================================================")
+    print("NTH SOVEREIGN STRESS TEST: LEXER & SYMBOL TABLE / SCOPE TREE (PURE NTH)")
+    print("======================================================================")
+
+    rc1 = test_english_keywords()
+    if rc1 != 0: return rc1
+
+    rc2 = test_operators_and_delimiters()
+    if rc2 != 0: return rc2
+
+    rc3 = test_numeric_formats()
+    if rc3 != 0: return rc3
+
+    rc4 = test_strings_raw_escapes_comments()
+    if rc4 != 0: return rc4
+
+    rc5 = test_hierarchical_scopes_and_shadowing()
+    if rc5 != 0: return rc5
+
+    rc6 = test_struct_registry_and_type_tracking()
+    if rc6 != 0: return rc6
+
+    rc7 = test_high_throughput_stress_loop()
+    if rc7 != 0: return rc7
+
+    print("======================================================================")
+    print("=== 1,000-CYCLE LEXER & SYMBOL TABLE STRESS TEST COMPLETE: 100% SUCCESS! ===")
+    print("======================================================================")
+    return 0
+
+rc = main()
+if rc != 0:
+    exit(rc)

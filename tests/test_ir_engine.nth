@@ -2,7 +2,7 @@ mk calculate_tax(amount):
     rate = 18
     discount = 5 - 5
     bonus = 10 + 20 * 2
-    give amount + bonus
+    return amount + bonus
 
 mk main():
     total = calculate_tax(1000)

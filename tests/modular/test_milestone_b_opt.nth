@@ -1,0 +1,168 @@
+// =============================================================================
+// MILESTONE B TEST SUITE: Inliner, Const/Strength Red, LICM, RegAlloc, AVX2 SIMD
+// =============================================================================
+
+fn hot_mix(x: int, y: int): int:
+    return (x * 8) + (y * 4) + 3
+
+fn multi_ret_abs(x: int): int:
+    if x < 0:
+        return 0 - x
+    return x
+
+fn helper_inner(v: int): int:
+    return v * 2 + 1
+
+fn helper_outer(v: int): int:
+    return helper_inner(v) + 5
+
+// 1. Hot-Function Inlining + Strength Reduction + Constant Folding
+acc = 0
+i = 0
+while i < 200:
+    acc = acc + hot_mix(i & 7, 2) + multi_ret_abs(i - 50) + helper_outer(i & 3)
+    i = i + 1
+assert(acc == 22050, "Inlining + multi-ret + strength reduction sum mismatch")
+print("[PASS] 1. Hot-function inlining & strength reduction")
+
+// 2. Compile-Time Constant Folding & Algebraic Identities
+c_fold = (12 * 10 + 5) * 4 - 200
+assert(c_fold == 300, "Constant folding failed")
+c_alg = (c_fold + 0) * 1 - (c_fold - c_fold) + (c_fold ^ c_fold)
+assert(c_alg == 300, "Algebraic identity failed")
+print("[PASS] 2. Constant folding & algebraic identities")
+
+// 3. LICM (Loop-Invariant Code Motion) inside nested loop
+fn test_licm(p: int, q: int, n: int): int:
+    res = 0
+    outer = 0
+    while outer < n:
+        inner = 0
+        while inner < 50:
+            inv = (p * 16) + (q * 8) + 7
+            res = res + inv + (inner & 3)
+            inner = inner + 1
+        outer = outer + 1
+    return res
+
+assert(test_licm(3, 5, 10) == 48230, "LICM nested loop failed")
+print("[PASS] 3. Loop-Invariant Code Motion (LICM)")
+
+// 4. Register Allocator Stress: >10 live vars across recursive/leaf calls + loops
+fn leaf_step(x: int): int:
+    return x * 3 + 1
+
+fn reg_pressure_calls(seed: int): int:
+    a0 = seed + 1
+    a1 = seed + 2
+    a2 = seed + 3
+    a3 = seed + 4
+    a4 = seed + 5
+    a5 = seed + 6
+    a6 = seed + 7
+    a7 = seed + 8
+    a8 = seed + 9
+    a9 = seed + 10
+    a10 = seed + 11
+    a11 = seed + 12
+
+    k = 0
+    while k < 5:
+        t = leaf_step(k)
+        a0 = a0 + t
+        a1 = a1 + 1
+        a2 = a2 + 2
+        a3 = a3 + 3
+        a4 = a4 + 4
+        a5 = a5 + 5
+        a6 = a6 + 6
+        a7 = a7 + 7
+        a8 = a8 + 8
+        a9 = a9 + 9
+        a10 = a10 + 10
+        a11 = a11 + 11
+        k = k + 1
+
+    return a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11
+
+assert(reg_pressure_calls(10) == 563, "Register pressure across calls failed")
+print("[PASS] 4. Linear-Scan RegAlloc >10 live variables across calls")
+
+// 5. AVX2 Auto-Vectorization: Array Map (add/sub/xor) & Sum Reduction + Non-4 Tails
+n_arr = 1003
+arr_a = []
+arr_b = []
+arr_c = []
+arr_d = []
+arr_x = []
+vi = 0
+while vi < n_arr:
+    arr_a.append(vi + 1)
+    arr_b.append(vi * 2)
+    arr_c.append(0)
+    arr_d.append(0)
+    arr_x.append(0)
+    vi = vi + 1
+
+vi = 0
+while vi < n_arr:
+    arr_c[vi] = arr_a[vi] + arr_b[vi]
+    vi = vi + 1
+
+vi = 0
+while vi < n_arr:
+    arr_d[vi] = arr_b[vi] - arr_a[vi]
+    vi = vi + 1
+
+vi = 0
+while vi < n_arr:
+    arr_x[vi] = arr_a[vi] ^ arr_b[vi]
+    vi = vi + 1
+
+assert(arr_c[0] == 1, "AVX2 add [0]")
+assert(arr_c[100] == 301, "AVX2 add [100]")
+assert(arr_c[999] == 2998, "AVX2 add [999]")
+assert(arr_c[1000] == 3001, "AVX2 scalar tail add [1000]")
+assert(arr_c[1002] == 3007, "AVX2 scalar tail add [1002]")
+assert(arr_d[500] == 499, "AVX2 sub [500]")
+assert(arr_d[1002] == 1001, "AVX2 scalar tail sub [1002]")
+assert(arr_x[7] == (8 ^ 14), "AVX2 xor [7]")
+assert(arr_x[1001] == (1002 ^ 2002), "AVX2 scalar tail xor [1001]")
+
+sum_c = 0
+vi = 0
+while vi < n_arr:
+    sum_c = sum_c + arr_c[vi]
+    vi = vi + 1
+
+// sum_{i=0..1002} (3*i + 1) = 3 * (1002*1003/2) + 1003 = 1508512
+assert(sum_c == 1508512, "AVX2 sum reduction mismatch")
+print("[PASS] 5. AVX2 auto-vectorized array map & reduction (+ tail elements)")
+
+// 6. Explicit Hardware SIMD Intrinsics: simd.available(), simd.i64x4_add()
+assert(simd.available() == 1, "AVX2 simd.available() expected 1")
+pa = raw.alloc(4096)
+pb = raw.alloc(4096)
+pc = raw.alloc(4096)
+raw.set(pa, 0, 32)
+raw.set(pb, 0, 32)
+raw.set(pc, 0, 32)
+poke(pa + 0, 11)
+poke(pa + 8, 22)
+poke(pa + 16, 33)
+poke(pa + 24, 44)
+poke(pb + 0, 5)
+poke(pb + 8, 6)
+poke(pb + 16, 7)
+poke(pb + 24, 8)
+simd.i64x4_add(pc, pa, pb)
+assert(peek(pc + 0) == 16, "simd.i64x4_add lane 0")
+assert(peek(pc + 8) == 28, "simd.i64x4_add lane 1")
+assert(peek(pc + 16) == 40, "simd.i64x4_add lane 2")
+assert(peek(pc + 24) == 52, "simd.i64x4_add lane 3")
+raw.free(pa, 4096)
+raw.free(pb, 4096)
+raw.free(pc, 4096)
+print("[PASS] 6. Explicit Hardware AVX2 simd.* intrinsics")
+
+print("[Milestone B] All Optimization, RegAlloc, Inliner & AVX2 Tests PASSED!")

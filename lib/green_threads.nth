@@ -1,0 +1,176 @@
+// =============================================================================
+// NTH ENTERPRISE CONCURRENCY: M:N COOPERATIVE WORK-STEALING SCHEDULER (lib/green_threads.nth)
+// Pure-NTH Multi-Worker Work-Stealing Green Threads / Fibers
+// =============================================================================
+
+global FIBER_READY = 0
+global FIBER_RUNNING = 1
+global FIBER_YIELDED = 2
+global FIBER_COMPLETED = 3
+global FIBER_FAILED = 4
+
+struct GreenFiber:
+    id: int
+    worker_id: int
+    state: int
+    task_id: int
+    arg: int
+    val: int
+    steps_left: int
+    result: int
+
+struct WorkerQueue:
+    tasks: array
+    head: int
+
+fn worker_queue_new(): WorkerQueue:
+    return WorkerQueue([], 0)
+
+fn wq_push(wq: WorkerQueue, fiber_id: int):
+    wq.tasks.append(fiber_id)
+
+fn wq_pop(wq: WorkerQueue): int:
+    t_len = len(wq.tasks)
+    if wq.head >= t_len:
+        return -1
+    fid = wq.tasks[wq.head]
+    wq.head = wq.head + 1
+    // Compact queue if head becomes large to avoid memory bloat
+    if wq.head > 1024 and wq.head * 2 > t_len:
+        compacted = []
+        c_i = wq.head
+        while c_i < t_len:
+            compacted.append(wq.tasks[c_i])
+            c_i = c_i + 1
+        wq.tasks = compacted
+        wq.head = 0
+    return fid
+
+fn wq_steal(wq: WorkerQueue): int:
+    t_len = len(wq.tasks)
+    if wq.head >= t_len:
+        return -1
+    // Steal from tail of the victim worker queue
+    tail_idx = t_len - 1
+    if tail_idx < wq.head:
+        return -1
+    fid = wq.tasks[tail_idx]
+    // remove tail
+    new_t = []
+    i = 0
+    while i < tail_idx:
+        new_t.append(wq.tasks[i])
+        i = i + 1
+    wq.tasks = new_t
+    return fid
+
+struct GreenScheduler:
+    workers: array      // array of WorkerQueue
+    worker_count: int
+    fibers: array       // array of GreenFiber
+    total_spawned: int
+    total_completed: int
+    total_yields: int
+    total_steals: int
+
+fn green_scheduler_new(num_workers: int): GreenScheduler:
+    if num_workers <= 0:
+        num_workers = 4
+    w_list = []
+    w_i = 0
+    while w_i < num_workers:
+        w_list.append(worker_queue_new())
+        w_i = w_i + 1
+    return GreenScheduler(w_list, num_workers, [], 0, 0, 0, 0)
+
+fn green_spawn(sched: GreenScheduler, task_id: int, arg: int, steps: int): int:
+    fid = sched.total_spawned
+    // Round-robin initial worker placement
+    target_worker = fid % sched.worker_count
+    f = GreenFiber(fid, target_worker, FIBER_READY, task_id, arg, arg, steps, 0)
+    sched.fibers.append(f)
+    
+    wq = sched.workers[target_worker]
+    wq_push(wq, fid)
+    sched.total_spawned = sched.total_spawned + 1
+    return fid
+
+// Real computational step for fiber tasks
+fn green_task_execute(task_id: int, val: int, step_num: int): int:
+    if task_id == 0:
+        // Accumulator / Linear transform
+        return val + (step_num * 11) + 3
+    elif task_id == 1:
+        // LCG PRNG / Hash mixing step
+        h = (val * 1103515245 + 12345) & 0x7FFFFFFF
+        return h
+    elif task_id == 2:
+        // Collatz-style step
+        if (val % 2) == 0:
+            return val / 2
+        else:
+            return val * 3 + 1
+    else:
+        return val + step_num + 1
+
+fn green_step_fiber(sched: GreenScheduler, fid: int, worker_id: int): int:
+    f = sched.fibers[fid]
+    if f.state == FIBER_COMPLETED or f.state == FIBER_FAILED:
+        return f.state
+        
+    f.state = FIBER_RUNNING
+    f.worker_id = worker_id
+    sched.total_yields = sched.total_yields + 1
+    
+    // Execute a computational slice
+    f.val = green_task_execute(f.task_id, f.val, f.steps_left)
+    f.steps_left = f.steps_left - 1
+    
+    if f.steps_left <= 0:
+        f.result = f.val
+        f.state = FIBER_COMPLETED
+        sched.total_completed = sched.total_completed + 1
+        return FIBER_COMPLETED
+        
+    // Cooperative yield: re-enqueue in current worker's queue
+    f.state = FIBER_YIELDED
+    wq = sched.workers[worker_id]
+    wq_push(wq, fid)
+    return FIBER_YIELDED
+
+// Executes work-stealing event loop across all workers until all fibers complete
+fn green_scheduler_run(sched: GreenScheduler): int:
+    active = 1
+    while active == 1:
+        active = 0
+        w = 0
+        while w < sched.worker_count:
+            wq = sched.workers[w]
+            fid = wq_pop(wq)
+            
+            // If local queue is empty, attempt to steal from other workers!
+            if fid < 0:
+                victim = 0
+                while victim < sched.worker_count:
+                    if victim != w:
+                        v_wq = sched.workers[victim]
+                        stolen_fid = wq_steal(v_wq)
+                        if stolen_fid >= 0:
+                            sched.total_steals = sched.total_steals + 1
+                            fid = stolen_fid
+                            break
+                    victim = victim + 1
+                    
+            if fid >= 0:
+                active = 1
+                green_step_fiber(sched, fid, w)
+                
+            w = w + 1
+            
+    return sched.total_completed
+
+fn green_fiber_result(sched: GreenScheduler, fid: int): int:
+    if fid >= 0 and fid < len(sched.fibers):
+        f = sched.fibers[fid]
+        return f.result
+    return -1

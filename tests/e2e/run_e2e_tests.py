@@ -17,10 +17,11 @@ import shutil
 from pathlib import Path
 
 DEFAULT_COMPILER_PATHS = [
+    os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "nth")),
+    "./nth",
+    "/tmp/nth",
     "/home/zero/.gemini/antigravity/scratch/work/nth",
     "/home/zero/.gemini/antigravity/scratch/nth",
-    "/tmp/nth",
-    "./nth",
 ]
 
 def find_compiler(explicit_path=None):
@@ -106,6 +107,8 @@ def parse_metadata(file_path):
     return metadata
 
 def run_single_test(test_file, compiler_path, timeout_sec=10, verbose=False):
+    test_file = os.path.abspath(test_file)
+    compiler_path = os.path.abspath(compiler_path)
     meta = parse_metadata(test_file)
     test_id = meta["id"]
     start_time = time.time()

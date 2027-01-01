@@ -1,59 +1,231 @@
 // =============================================================================
-// NTH CSP CONCURRENCY CHANNEL ENGINE (lib/channel.nth)
-// Go-Style Typed Message-Passing Channels for Fibers & Tasks
+// NTH CSP CONCURRENCY CHANNEL & SYNCHRONIZATION ENGINE (lib/channel.nth)
+// Thread-Safe Ring-Buffer Channels, Barriers, and WaitGroups for Multi-Core Workers
 // =============================================================================
 
 struct Channel:
     capacity: int
-    items: array
+    count: int
+    head: int
+    tail: int
     is_closed: int
+    mutex_ptr: int
+    buf_ptr: int
 
 fn chan_make(cap: int): Channel:
     actual_cap = cap
-    agar actual_cap <= 0:
+    if actual_cap <= 0:
         actual_cap = 1
-    d = []
-    give Channel(actual_cap, d, 0)
-
-fn chan_len(ch: Channel): int:
-    it = ch.items
-    give len(it)
+    m = mutex.create()
+    buf = raw.alloc(actual_cap * 8)
+    i = 0
+    while i < actual_cap:
+        poke64(buf + i * 8, 0)
+        i = i + 1
+    return Channel(actual_cap, 0, 0, 0, 0, m, buf)
 
 fn chan_cap(ch: Channel): int:
-    give ch.capacity
+    return ch.capacity
+
+fn chan_len(ch: Channel): int:
+    mutex.lock(ch.mutex_ptr)
+    c = ch.count
+    mutex.unlock(ch.mutex_ptr)
+    return c
 
 fn chan_is_closed(ch: Channel): int:
-    give ch.is_closed
+    mutex.lock(ch.mutex_ptr)
+    cl = ch.is_closed
+    mutex.unlock(ch.mutex_ptr)
+    return cl
 
 fn chan_close(ch: Channel): int:
+    mutex.lock(ch.mutex_ptr)
     ch.is_closed = 1
-    give 1
+    mutex.unlock(ch.mutex_ptr)
+    return 1
 
 fn chan_send(ch: Channel, val: int): int:
-    agar ch.is_closed == 1:
-        give -1 // Cannot send to closed channel
-        
-    it = ch.items
-    agar len(it) >= ch.capacity:
-        give 0 // Channel full (would block)
-        
-    it.append(val)
-    give 1 // Successfully sent
+    mutex.lock(ch.mutex_ptr)
+    if ch.is_closed == 1:
+        mutex.unlock(ch.mutex_ptr)
+        return -1 // Cannot send to closed channel
+    if ch.count >= ch.capacity:
+        mutex.unlock(ch.mutex_ptr)
+        return 0 // Channel full (would block)
+    poke64(ch.buf_ptr + ch.tail * 8, val)
+    ch.tail = (ch.tail + 1) % ch.capacity
+    ch.count = ch.count + 1
+    mutex.unlock(ch.mutex_ptr)
+    return 1 // Successfully sent
 
 fn chan_recv(ch: Channel): int:
-    it = ch.items
-    agar len(it) == 0:
-        agar ch.is_closed == 1:
-            give -2 // Channel closed and empty
-        give -1 // Channel empty (would block)
-        
-    // Pop front (FIFO)
-    val = it[0]
-    new_items = []
-    idx = 1
-    jabtak idx < len(it):
-        new_items.append(it[idx])
-        idx = idx + 1
-        
-    ch.items = new_items
-    give val
+    mutex.lock(ch.mutex_ptr)
+    if ch.count == 0:
+        if ch.is_closed == 1:
+            mutex.unlock(ch.mutex_ptr)
+            return -2 // Channel closed and empty
+        mutex.unlock(ch.mutex_ptr)
+        return -1 // Channel empty (would block)
+    val = peek64(ch.buf_ptr + ch.head * 8)
+    ch.head = (ch.head + 1) % ch.capacity
+    ch.count = ch.count - 1
+    mutex.unlock(ch.mutex_ptr)
+    return val
+
+fn chan_try_recv(ch: Channel): int:
+    return chan_recv(ch)
+
+fn chan_send_blocking(ch: Channel, val: int): int:
+    while 1 == 1:
+        rc = chan_send(ch, val)
+        if rc == 1:
+            return 1
+        if rc == -1:
+            return -1 // Closed
+        hardware.pause()
+
+fn chan_recv_blocking(ch: Channel): int:
+    while 1 == 1:
+        val = chan_recv(ch)
+        if val >= 0:
+            return val
+        if val == -2:
+            return -2 // Closed and empty
+        hardware.pause()
+
+fn chan_free(ch: Channel): int:
+    if ch.buf_ptr != 0:
+        raw.free(ch.buf_ptr)
+        ch.buf_ptr = 0
+    return 1
+
+// Channel Namespace Aliases
+fn Channel_send(ch: Channel, val: int): int:
+    return chan_send(ch, val)
+
+fn Channel_recv(ch: Channel): int:
+    return chan_recv(ch)
+
+fn Channel_try_recv(ch: Channel): int:
+    return chan_try_recv(ch)
+
+fn Channel_close(ch: Channel): int:
+    return chan_close(ch)
+
+fn Channel_len(ch: Channel): int:
+    return chan_len(ch)
+
+fn Channel_cap(ch: Channel): int:
+    return chan_cap(ch)
+
+fn Channel_is_closed(ch: Channel): int:
+    return chan_is_closed(ch)
+
+fn Channel_free(ch: Channel): int:
+    return chan_free(ch)
+
+// =============================================================================
+// WORKER COMPLETION BARRIER (lib/channel.nth)
+// Synchronizes a fixed group of threads at a rendezvous point
+// =============================================================================
+
+struct Barrier:
+    parties: int
+    arrived_ptr: int
+    generation_ptr: int
+    mutex_ptr: int
+
+fn barrier_make(parties: int): Barrier:
+    actual_parties = parties
+    if actual_parties <= 0:
+        actual_parties = 1
+    a_ptr = raw.alloc(8)
+    poke64(a_ptr, 0)
+    g_ptr = raw.alloc(8)
+    poke64(g_ptr, 0)
+    m = mutex.create()
+    return Barrier(actual_parties, a_ptr, g_ptr, m)
+
+fn barrier_wait(b: Barrier): int:
+    mutex.lock(b.mutex_ptr)
+    gen = peek64(b.generation_ptr)
+    arr = peek64(b.arrived_ptr) + 1
+    poke64(b.arrived_ptr, arr)
+    if arr >= b.parties:
+        // Reset arrived count and advance generation to release waiters
+        poke64(b.arrived_ptr, 0)
+        poke64(b.generation_ptr, gen + 1)
+        mutex.unlock(b.mutex_ptr)
+        return 1
+    else:
+        mutex.unlock(b.mutex_ptr)
+        // Wait for generation to change
+        while 1 == 1:
+            mutex.lock(b.mutex_ptr)
+            cur_gen = peek64(b.generation_ptr)
+            mutex.unlock(b.mutex_ptr)
+            if cur_gen != gen:
+                return 1
+            time.sleep_ms(1)
+
+fn barrier_free(b: Barrier): int:
+    if b.arrived_ptr != 0:
+        raw.free(b.arrived_ptr)
+        b.arrived_ptr = 0
+    if b.generation_ptr != 0:
+        raw.free(b.generation_ptr)
+        b.generation_ptr = 0
+    return 1
+
+fn Barrier_wait(b: Barrier): int:
+    return barrier_wait(b)
+
+fn Barrier_free(b: Barrier): int:
+    return barrier_free(b)
+
+// =============================================================================
+// WAITGROUP SYNCHRONIZATION (lib/channel.nth)
+// Dynamic worker counter and deterministic completion join barrier
+// =============================================================================
+
+struct WaitGroup:
+    counter_ptr: int
+    mutex_ptr: int
+
+fn wg_make(): WaitGroup:
+    c = raw.alloc(8)
+    poke64(c, 0)
+    m = mutex.create()
+    return WaitGroup(c, m)
+
+fn wg_add(wg: WaitGroup, delta: int): int:
+    atomic.fetch_add(wg.counter_ptr, delta)
+    return 1
+
+fn wg_done(wg: WaitGroup): int:
+    atomic.fetch_add(wg.counter_ptr, -1)
+    return 1
+
+fn wg_wait(wg: WaitGroup): int:
+    while atomic.load(wg.counter_ptr) > 0:
+        time.sleep_ms(1)
+    return 1
+
+fn wg_free(wg: WaitGroup): int:
+    if wg.counter_ptr != 0:
+        raw.free(wg.counter_ptr)
+        wg.counter_ptr = 0
+    return 1
+
+fn WaitGroup_add(wg: WaitGroup, delta: int): int:
+    return wg_add(wg, delta)
+
+fn WaitGroup_done(wg: WaitGroup): int:
+    return wg_done(wg)
+
+fn WaitGroup_wait(wg: WaitGroup): int:
+    return wg_wait(wg)
+
+fn WaitGroup_free(wg: WaitGroup): int:
+    return wg_free(wg)

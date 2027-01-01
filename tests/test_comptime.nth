@@ -5,7 +5,7 @@ COMPILED_FACT = comptime:
     while i <= 5:
         acc = acc * i
         i = i + 1
-    give acc
+    return acc
 
 COMPILED_MATH = comptime(10 * 20 + 42)
 
@@ -17,7 +17,7 @@ print("COMPILED_MATH: ")
 print(COMPILED_MATH)
 print("\n")
 
-agar COMPILED_FACT == 120 and COMPILED_MATH == 242:
+if COMPILED_FACT == 120 and COMPILED_MATH == 242:
     print("[PASS] Comptime evaluation verified!\n")
-warna:
+else:
     print("[FAIL] Comptime evaluation failed!\n")

@@ -1,0 +1,28 @@
+# =============================================================================
+# TEST: test_ffi_negative.nth
+# FEATURE: R3 - Host C Shared-Library FFI Dynamic Error Handling
+# MILESTONE: M3
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] test_ffi_negative verified
+# =============================================================================
+
+# 1. Non-existent .so file via dynamic ffi.open
+h_bad = ffi.open("/nonexistent_dir/libdoesnotexist_xyz123.so")
+assert(h_bad == 0, "ffi.open non-existent library must return 0")
+err_so = ffi.error()
+assert(len(err_so) > 0, "ffi.error() must return error message for non-existent library")
+
+# 2. Non-existent symbol via ffi.sym
+h_valid = ffi.open("tests/ffi/libc_test_lib.so")
+assert(h_valid != 0, "ffi.open valid library must return non-zero handle")
+
+sym_bad = ffi.sym(h_valid, "symbol_that_does_not_exist_xyz123")
+assert(sym_bad == 0, "ffi.sym non-existent symbol must return 0")
+err_sym = ffi.error()
+assert(len(err_sym) > 0, "ffi.error() must return error message for non-existent symbol")
+
+# 3. Clean up valid handle
+rc = ffi.close(h_valid)
+assert(rc == 0, "ffi.close valid handle")
+
+print("[PASS] test_ffi_negative verified")

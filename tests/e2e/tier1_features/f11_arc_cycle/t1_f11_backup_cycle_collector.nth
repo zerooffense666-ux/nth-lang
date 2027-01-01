@@ -6,7 +6,10 @@
 # EXPECT_EXIT: 0
 # EXPECT_STDOUT_CONTAINS: [PASS] backup cycle collector reclaimed cyclic graph
 
-# In ARC mode, calling gc.collect() runs backup cycle breaker
+p1 = gc.alloc(64)
+p2 = gc.alloc(64)
+assert(p1 != 0, "p1 non-null")
+assert(p2 != 0, "p2 non-null")
 gc.collect()
 
 print("[PASS] backup cycle collector reclaimed cyclic graph")

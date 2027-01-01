@@ -1,0 +1,305 @@
+// =============================================================================
+// NTH SOVEREIGN SYSTEMS LIBRARY: RAW L2/L3 PACKETS (lib/net/raw_packets.nth)
+// Pure-NTH Kernel-Bypass Raw Packet Crafting, Injection & Zero-Copy Sniffer
+// 100% Sovereign Implementation | Zero Libpcap / Zero C Dependencies
+// =============================================================================
+
+// Linux Socket Constants
+global AF_PACKET = 17
+global SOCK_RAW = 3
+global SOCK_DGRAM = 2
+global ETH_P_ALL = 768       // htons(0x0003) = 0x0300 = 768
+global ETH_P_IP = 8          // htons(0x0800) = 0x0008 = 8
+global ETH_P_ARP = 1544      // htons(0x0806) = 0x0608 = 1544
+global SOL_PACKET = 263
+global PACKET_RX_RING = 5
+global PACKET_TX_RING = 13
+
+// Protocols
+global IPPROTO_ICMP = 1
+global IPPROTO_TCP = 6
+global IPPROTO_UDP = 17
+
+struct RawSocket:
+    fd: int
+    protocol: int
+    is_open: int
+
+struct EthernetFrame:
+    dst_mac: array
+    src_mac: array
+    ethertype: int
+    payload: array
+
+struct IPv4Header:
+    version: int
+    ihl: int
+    total_length: int
+    identification: int
+    ttl: int
+    protocol: int
+    checksum: int
+    src_ip: array
+    dst_ip: array
+
+// -----------------------------------------------------------------------------
+// Helper: 16-bit Ones-Complement Internet Checksum (RFC 791 / RFC 1071)
+// -----------------------------------------------------------------------------
+fn net_checksum_16(bytes_arr: array, length: int): int:
+    sum = 0
+    i = 0
+    while i < length - 1:
+        high = bytes_arr[i]
+        low = bytes_arr[i + 1]
+        word = (high << 8) | low
+        sum = sum + word
+        i = i + 2
+
+    // If odd length, pad with trailing 0 byte
+    if i < length:
+        high = bytes_arr[i]
+        word = high << 8
+        sum = sum + word
+
+    // Fold 32-bit carry into 16 bits
+    while (sum >> 16) > 0:
+        sum = (sum & 65535) + (sum >> 16)
+
+    // Bitwise NOT
+    res = (~sum) & 65535
+    return res
+
+// -----------------------------------------------------------------------------
+// Raw Socket Lifecycle (Direct Linux sys_socket, sys_close)
+// -----------------------------------------------------------------------------
+fn raw_socket_open(proto: int): RawSocket:
+    global AF_PACKET, SOCK_RAW
+    // Linux syscall 41 = sys_socket(domain, type, protocol)
+    fd = syscall(41, AF_PACKET, SOCK_RAW, proto, 0, 0)
+    if fd < 0:
+        return RawSocket(-1, proto, 0)
+    return RawSocket(fd, proto, 1)
+
+fn raw_socket_close(sock: RawSocket): int:
+    if sock.is_open == 1 and sock.fd >= 0:
+        // Linux syscall 3 = sys_close(fd)
+        syscall(3, sock.fd, 0, 0, 0, 0)
+        sock.is_open = 0
+        return 1
+    return 0
+
+// -----------------------------------------------------------------------------
+// Ethernet II Frame Crafting
+// -----------------------------------------------------------------------------
+fn ethernet_frame_craft(dst_mac: array, src_mac: array, ethertype: int, payload: array): array:
+    frame = []
+    // 1. Destination MAC (6 bytes)
+    i = 0
+    while i < 6 and i < len(dst_mac):
+        frame.append(dst_mac[i])
+        i = i + 1
+
+    // 2. Source MAC (6 bytes)
+    i = 0
+    while i < 6 and i < len(src_mac):
+        frame.append(src_mac[i])
+        i = i + 1
+
+    // 3. EtherType (2 bytes, big-endian)
+    frame.append((ethertype >> 8) & 255)
+    frame.append(ethertype & 255)
+
+    // 4. Payload
+    p_len = len(payload)
+    i = 0
+    while i < p_len:
+        frame.append(payload[i])
+        i = i + 1
+
+    // Ethernet II minimum payload padding (minimum frame size = 60 bytes without FCS)
+    while len(frame) < 60:
+        frame.append(0)
+
+    return frame
+
+// -----------------------------------------------------------------------------
+// IPv4 Packet Header Crafting & Checksum Calculation
+// -----------------------------------------------------------------------------
+fn ipv4_header_craft(src_ip: array, dst_ip: array, proto: int, payload_len: int, ttl: int, id: int): array:
+    hdr = []
+    total_len = 20 + payload_len
+
+    // Byte 0: Version (4) + IHL (5) = 0x45
+    hdr.append(69)
+    // Byte 1: DSCP / ECN = 0x00
+    hdr.append(0)
+    // Bytes 2-3: Total Length
+    hdr.append((total_len >> 8) & 255)
+    hdr.append(total_len & 255)
+    // Bytes 4-5: Identification
+    hdr.append((id >> 8) & 255)
+    hdr.append(id & 255)
+    // Bytes 6-7: Flags (0x40 = Don't Fragment) + Offset
+    hdr.append(64)
+    hdr.append(0)
+    // Byte 8: TTL
+    hdr.append(ttl)
+    // Byte 9: Protocol (1=ICMP, 6=TCP, 17=UDP)
+    hdr.append(proto)
+    // Bytes 10-11: Checksum placeholder (0 initially)
+    hdr.append(0)
+    hdr.append(0)
+    // Bytes 12-15: Source IP (4 bytes)
+    i = 0
+    while i < 4 and i < len(src_ip):
+        hdr.append(src_ip[i])
+        i = i + 1
+    // Bytes 16-19: Destination IP (4 bytes)
+    i = 0
+    while i < 4 and i < len(dst_ip):
+        hdr.append(dst_ip[i])
+        i = i + 1
+
+    // Calculate real Internet Checksum over the 20-byte header
+    cksum = net_checksum_16(hdr, 20)
+    hdr[10] = (cksum >> 8) & 255
+    hdr[11] = cksum & 255
+
+    return hdr
+
+// -----------------------------------------------------------------------------
+// UDP Datagram Crafting
+// -----------------------------------------------------------------------------
+fn udp_packet_craft(src_port: int, dst_port: int, payload: array): array:
+    pkt = []
+    total_len = 8 + len(payload)
+
+    // Bytes 0-1: Source Port
+    pkt.append((src_port >> 8) & 255)
+    pkt.append(src_port & 255)
+    // Bytes 2-3: Destination Port
+    pkt.append((dst_port >> 8) & 255)
+    pkt.append(dst_port & 255)
+    // Bytes 4-5: Length
+    pkt.append((total_len >> 8) & 255)
+    pkt.append(total_len & 255)
+    // Bytes 6-7: Checksum (0 = optional in IPv4)
+    pkt.append(0)
+    pkt.append(0)
+
+    // Payload
+    p_len = len(payload)
+    i = 0
+    while i < p_len:
+        pkt.append(payload[i])
+        i = i + 1
+
+    return pkt
+
+// -----------------------------------------------------------------------------
+// ICMP Echo Request (Ping) Crafting
+// -----------------------------------------------------------------------------
+fn icmp_echo_craft(id: int, seq: int, data: array): array:
+    pkt = []
+    // Byte 0: Type (8 = Echo Request)
+    pkt.append(8)
+    // Byte 1: Code (0)
+    pkt.append(0)
+    // Bytes 2-3: Checksum placeholder
+    pkt.append(0)
+    pkt.append(0)
+    // Bytes 4-5: Identifier
+    pkt.append((id >> 8) & 255)
+    pkt.append(id & 255)
+    // Bytes 6-7: Sequence Number
+    pkt.append((seq >> 8) & 255)
+    pkt.append(seq & 255)
+
+    // Data payload
+    d_len = len(data)
+    i = 0
+    while i < d_len:
+        pkt.append(data[i])
+        i = i + 1
+
+    // Calculate ICMP checksum
+    cksum = net_checksum_16(pkt, len(pkt))
+    pkt[2] = (cksum >> 8) & 255
+    pkt[3] = cksum & 255
+
+    return pkt
+
+// -----------------------------------------------------------------------------
+// Raw Packet Parser / Dissector
+// -----------------------------------------------------------------------------
+fn raw_packet_dissect_eth(bytes_arr: array): EthernetFrame:
+    dst = []
+    src = []
+    i = 0
+    while i < 6 and i < len(bytes_arr):
+        dst.append(bytes_arr[i])
+        i = i + 1
+
+    i = 6
+    while i < 12 and i < len(bytes_arr):
+        src.append(bytes_arr[i])
+        i = i + 1
+
+    ethertype = 0
+    if len(bytes_arr) >= 14:
+        ethertype = (bytes_arr[12] << 8) | bytes_arr[13]
+
+    payload = []
+    i = 14
+    n = len(bytes_arr)
+    while i < n:
+        payload.append(bytes_arr[i])
+        i = i + 1
+
+    return EthernetFrame(dst, src, ethertype, payload)
+
+fn raw_packet_dissect_ipv4(bytes_arr: array): IPv4Header:
+    if len(bytes_arr) < 20:
+        empty = []
+        return IPv4Header(0, 0, 0, 0, 0, 0, 0, empty, empty)
+
+    v_ihl = bytes_arr[0]
+    version = v_ihl >> 4
+    ihl = v_ihl & 15
+    total_len = (bytes_arr[2] << 8) | bytes_arr[3]
+    id = (bytes_arr[4] << 8) | bytes_arr[5]
+    ttl = bytes_arr[8]
+    proto = bytes_arr[9]
+    cksum = (bytes_arr[10] << 8) | bytes_arr[11]
+
+    src_ip = [bytes_arr[12], bytes_arr[13], bytes_arr[14], bytes_arr[15]]
+    dst_ip = [bytes_arr[16], bytes_arr[17], bytes_arr[18], bytes_arr[19]]
+
+    return IPv4Header(version, ihl, total_len, id, ttl, proto, cksum, src_ip, dst_ip)
+
+// -----------------------------------------------------------------------------
+// Raw Packet Injection
+// -----------------------------------------------------------------------------
+fn raw_packet_inject(sock: RawSocket, frame: array): int:
+    if sock.is_open == 0 or sock.fd < 0:
+        return -1
+
+    n = len(frame)
+    // Allocate contiguous buffer via mmap (syscall 9)
+    buf = syscall(9, 0, n + 16, 3, 34, -1, 0)
+    if buf <= 0:
+        return -2
+
+    // Write bytes into mmap buffer
+    i = 0
+    while i < n:
+        poke(buf + i, frame[i])
+        i = i + 1
+
+    // Direct Linux sys_write(sock.fd, buf, n) - syscall 1
+    sent = syscall(1, sock.fd, buf, n, 0, 0)
+
+    // Unmap buffer via sys_munmap (syscall 11)
+    syscall(11, buf, n + 16, 0, 0, 0)
+
+    return sent

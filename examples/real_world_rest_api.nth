@@ -1,0 +1,66 @@
+// =============================================================================
+// REAL-WORLD STANDALONE REST API SERVICE IN 100% PURE NTH
+// Full Working Production Example: Zero C, Zero Python, Zero Frameworks
+// Direct Linux Syscall Networking + Disk File Storage
+// =============================================================================
+
+import "lib/http_server.nth"
+
+fn start_real_api_service(port: int, max_requests: int): int:
+    print("=================================================================")
+    print("[REAL-WORLD NTH APP] Starting Sovereign REST API Microservice")
+    print("[REAL-WORLD NTH APP] Listening on http://127.0.0.1:", port)
+    print("=================================================================")
+
+    srv = http_server_create(port)
+    if srv.is_listening == 0:
+        print("[-] Error: Could not bind to port ", port)
+        return 1
+
+    db_path = "/tmp/real_world_notes.txt"
+    req_count = 0
+    buf = raw.alloc(2048)
+
+    while req_count < max_requests:
+        client_fd = http_server_accept(srv)
+        if client_fd > 0:
+            req_count = req_count + 1
+            n = http_server_read(client_fd, buf, 2047)
+            poke(buf + n, 0) // Null terminate
+            
+            // Inspect first bytes of HTTP request:
+            // "GET /health": buf[0] == 'G'(71), buf[5] == 'h'(104)
+            // "POST /api/note": buf[0] == 'P'(80)
+            // "GET /api/notes": buf[0] == 'G'(71), buf[5] == 'a'(97)
+            b0 = peek(buf)
+            b5 = peek(buf + 5)
+
+            response_body = ""
+            status_line = "HTTP/1.1 200 OK\r\n"
+
+            if b0 == 71 and b5 == 104: // GET /health
+                response_body = "{\"status\":\"healthy\",\"server\":\"pure_nth_v5\",\"requests_served\":" + str(req_count) + "}"
+            elif b0 == 80: // POST /api/note
+                file.append(db_path, "Note #" + str(req_count) + " persisted via pure NTH\n")
+                response_body = "{\"status\":\"created\",\"note_id\":" + str(req_count) + ",\"persisted_on_disk\":true}"
+            elif b0 == 71 and b5 == 97: // GET /api/notes
+                notes_data = "No notes yet"
+                if file.exists(db_path) == 1:
+                    notes_data = file.read(db_path)
+                response_body = "{\"notes\":\"" + str.trim(notes_data) + "\"}"
+            else:
+                status_line = "HTTP/1.1 404 Not Found\r\n"
+                response_body = "{\"error\":\"Route not found\"}"
+
+            full_resp = status_line + "Content-Type: application/json\r\nContent-Length: " + str(len(response_body)) + "\r\nConnection: close\r\n\r\n" + response_body
+            http_server_send_response(client_fd, full_resp)
+            print("[REAL-WORLD NTH APP] Request #", req_count, " handled successfully.")
+
+    http_server_close(srv)
+    print("[REAL-WORLD NTH APP] Finished serving ", req_count, " requests gracefully.")
+    return 0
+
+fn main():
+    start_real_api_service(9090, 3)
+
+main()

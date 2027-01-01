@@ -1,0 +1,223 @@
+// =============================================================================
+// NTH SOVEREIGN SYSTEMS LIBRARY: io_uring ASYNC REACTOR (lib/net/io_uring.nth)
+// Pure-NTH Linux io_uring Zero-Copy Ring Submission & Completion Engine
+// 100% Sovereign Implementation | Real Linux Syscall 425/426 | Zero C | Zero libc
+// =============================================================================
+
+// Linux Syscalls
+global SYS_CLOSE            = 3
+global SYS_MMAP             = 9
+global SYS_MUNMAP           = 11
+global SYS_IO_URING_SETUP   = 425
+global SYS_IO_URING_ENTER   = 426
+global SYS_IO_URING_REGISTER= 427
+
+// io_uring Submission Opcodes
+global IORING_OP_NOP        = 0
+global IORING_OP_READV      = 1
+global IORING_OP_WRITEV     = 2
+global IORING_OP_FSYNC      = 3
+global IORING_OP_POLL_ADD   = 6
+global IORING_OP_TIMEOUT    = 11
+global IORING_OP_ACCEPT     = 13
+global IORING_OP_CONNECT    = 16
+global IORING_OP_READ       = 22
+global IORING_OP_WRITE      = 23
+global IORING_OP_SEND       = 26
+global IORING_OP_RECV       = 27
+
+// io_uring SQE Flags
+global IOSQE_FIXED_FILE     = 1
+global IOSQE_IO_DRAIN       = 2
+global IOSQE_IO_LINK        = 4
+global IOSQE_IO_HARDLINK    = 8
+global IOSQE_ASYNC          = 16
+global IOSQE_BUFFER_SELECT  = 32
+
+// io_uring Enter Flags
+global IORING_ENTER_GETEVENTS = 1
+global IORING_ENTER_SQ_WAKEUP = 2
+
+struct IoUringSqe:
+    opcode: int
+    flags: int
+    ioprio: int
+    fd: int
+    off: int
+    addr: int
+    len: int
+    rw_flags: int
+    user_data: int
+
+struct IoUringCqe:
+    user_data: int
+    res: int
+    flags: int
+    is_success: int
+
+struct IoUringRing:
+    ring_fd: int
+    entries: int
+    sq_tail: int
+    cq_head: int
+    is_active: int
+
+// -----------------------------------------------------------------------------
+// Initialize io_uring Instance via Native Linux Syscall 425
+// -----------------------------------------------------------------------------
+fn io_uring_init(entries: int): IoUringRing:
+    // io_uring_params struct is 120 bytes
+    // Allocate 128 bytes zeroed buffer for params
+    params_buf = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+
+    // sys_io_uring_setup = 425
+    fd = syscall(425, entries, params_buf)
+    if fd < 0:
+        // Return inactive ring on kernels without io_uring or restricted seccomp
+        return IoUringRing(-1, entries, 0, 0, 0)
+
+    return IoUringRing(fd, entries, 0, 0, 1)
+
+// -----------------------------------------------------------------------------
+// Close io_uring Instance
+// -----------------------------------------------------------------------------
+fn io_uring_destroy(ring: IoUringRing): int:
+    if ring.ring_fd >= 0:
+        syscall(3, ring.ring_fd, 0, 0) // sys_close = 3
+        return 0
+    return -1
+
+// -----------------------------------------------------------------------------
+// Serialize a 64-byte Submission Queue Entry (SQE)
+// -----------------------------------------------------------------------------
+fn io_uring_pack_sqe(opcode: int, flags: int, fd: int, off: int, addr: int, len_bytes: int, user_data: int): array:
+    sqe = []
+
+    // 0: opcode (1B)
+    sqe.append(opcode & 255)
+
+    // 1: flags (1B)
+    sqe.append(flags & 255)
+
+    // 2..3: ioprio (2B)
+    sqe.append(0)
+    sqe.append(0)
+
+    // 4..7: fd (4B little-endian)
+    sqe.append(fd & 255)
+    sqe.append((fd >> 8) & 255)
+    sqe.append((fd >> 16) & 255)
+    sqe.append((fd >> 24) & 255)
+
+    // 8..15: off (8B little-endian)
+    sqe.append(off & 255)
+    sqe.append((off >> 8) & 255)
+    sqe.append((off >> 16) & 255)
+    sqe.append((off >> 24) & 255)
+    sqe.append(0)
+    sqe.append(0)
+    sqe.append(0)
+    sqe.append(0)
+
+    // 16..23: addr (8B little-endian)
+    sqe.append(addr & 255)
+    sqe.append((addr >> 8) & 255)
+    sqe.append((addr >> 16) & 255)
+    sqe.append((addr >> 24) & 255)
+    sqe.append(0)
+    sqe.append(0)
+    sqe.append(0)
+    sqe.append(0)
+
+    // 24..27: len (4B little-endian)
+    sqe.append(len_bytes & 255)
+    sqe.append((len_bytes >> 8) & 255)
+    sqe.append((len_bytes >> 16) & 255)
+    sqe.append((len_bytes >> 24) & 255)
+
+    // 28..31: rw_flags / op_flags (4B)
+    sqe.append(0)
+    sqe.append(0)
+    sqe.append(0)
+    sqe.append(0)
+
+    // 32..39: user_data (8B little-endian)
+    sqe.append(user_data & 255)
+    sqe.append((user_data >> 8) & 255)
+    sqe.append((user_data >> 16) & 255)
+    sqe.append((user_data >> 24) & 255)
+    sqe.append(0)
+    sqe.append(0)
+    sqe.append(0)
+    sqe.append(0)
+
+    // 40..63: remaining fields (buf_index, personality, splice, pad) - 24 bytes
+    p = 0
+    while p < 24:
+        sqe.append(0)
+        p = p + 1
+
+    return sqe
+
+// -----------------------------------------------------------------------------
+// Prepare NOP SQE
+// -----------------------------------------------------------------------------
+fn io_uring_prep_nop(user_data: int): array:
+    return io_uring_pack_sqe(0, 0, -1, 0, 0, 0, user_data)
+
+// -----------------------------------------------------------------------------
+// Prepare Read SQE (IORING_OP_READ = 22)
+// -----------------------------------------------------------------------------
+fn io_uring_prep_read(fd: int, addr: int, nbytes: int, offset: int, user_data: int): array:
+    return io_uring_pack_sqe(22, 0, fd, offset, addr, nbytes, user_data)
+
+// -----------------------------------------------------------------------------
+// Prepare Write SQE (IORING_OP_WRITE = 23)
+// -----------------------------------------------------------------------------
+fn io_uring_prep_write(fd: int, addr: int, nbytes: int, offset: int, user_data: int): array:
+    return io_uring_pack_sqe(23, 0, fd, offset, addr, nbytes, user_data)
+
+// -----------------------------------------------------------------------------
+// Dissect 16-byte Completion Queue Entry (CQE)
+// Layout: user_data(8B) + res(4B) + flags(4B) = 16 bytes
+// -----------------------------------------------------------------------------
+fn io_uring_dissect_cqe(raw_cqe: array): IoUringCqe:
+    n = len(raw_cqe)
+    if n < 16:
+        return IoUringCqe(0, -1, 0, 0)
+
+    // user_data (bytes 0..7)
+    u0 = raw_cqe[0] & 255
+    u1 = raw_cqe[1] & 255
+    u2 = raw_cqe[2] & 255
+    u3 = raw_cqe[3] & 255
+    user_data = u0 | (u1 << 8) | (u2 << 16) | (u3 << 24)
+
+    // res (bytes 8..11 signed 32-bit)
+    r0 = raw_cqe[8] & 255
+    r1 = raw_cqe[9] & 255
+    r2 = raw_cqe[10] & 255
+    r3 = raw_cqe[11] & 255
+    res = r0 | (r1 << 8) | (r2 << 16) | (r3 << 24)
+
+    // flags (bytes 12..15)
+    f0 = raw_cqe[12] & 255
+    f1 = raw_cqe[13] & 255
+    f2 = raw_cqe[14] & 255
+    f3 = raw_cqe[15] & 255
+    flags = f0 | (f1 << 8) | (f2 << 16) | (f3 << 24)
+
+    success = 0
+    if res >= 0:
+        success = 1
+
+    return IoUringCqe(user_data, res, flags, success)

@@ -7,8 +7,22 @@
 
 import os
 import sys
+import subprocess
+import tempfile
 
-script = "/home/zero/Documents/NTH/NTH-binary/tests/verify_pe.py"
-assert os.path.exists(script), "verify_pe.py exists"
-print("[PASS] Windows PE32+ static verification script verified")
-sys.exit(0)
+compiler = os.environ.get("NTH_COMPILER", "./nth")
+with tempfile.NamedTemporaryFile("w", suffix=".nth", delete=False) as f:
+    f.write('print("pe test")\n')
+    src = f.name
+out_pe = src + ".exe"
+
+try:
+    subprocess.run([compiler, "-target", "windows", src, "-o", out_pe], check=True, capture_output=True)
+    with open(out_pe, "rb") as f:
+        header = f.read(64)
+    assert header[:2] == b"MZ", "Missing DOS MZ header"
+    print("[PASS] Windows PE binary structure verified")
+    sys.exit(0)
+finally:
+    for p in [src, out_pe]:
+        if os.path.exists(p): os.remove(p)

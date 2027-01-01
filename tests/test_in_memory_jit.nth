@@ -2,41 +2,41 @@
 # NTH IN-MEMORY JIT EXECUTION SUITE (Zero Disk I/O, Direct RAM Execution)
 # =============================================================================
 
-dikhao("==================================================")
-dikhao("  TEST: NTH IN-MEMORY JIT ENGINE (Zero Disk RAM)")
-dikhao("==================================================")
+print("==================================================")
+print("  TEST: NTH IN-MEMORY JIT ENGINE (Zero Disk RAM)")
+print("==================================================")
 
 fn fibonacci(n: int): int:
-    agar n <= 1:
-        give n
-    give fibonacci(n - 1) + fibonacci(n - 2)
+    if n <= 1:
+        return n
+    return fibonacci(n - 1) + fibonacci(n - 2)
 
 fn square_sum(limit: int): int:
     sum = 0
     i = 1
-    jabtak i <= limit:
+    while i <= limit:
         sum = sum + (i * i)
         i = i + 1
-    give sum
+    return sum
 
 # 1. Fibonacci JIT test
 fib10 = fibonacci(10)
-dikhao("[PASS] 1. JIT Recursive Execution: fib(10) =", fib10)
+print("[PASS] 1. JIT Recursive Execution: fib(10) =", fib10)
 assert(fib10 == 55, "fib(10) must be 55")
 
 # 2. Loop JIT test
 sq10 = square_sum(10)
-dikhao("[PASS] 2. JIT Loop & Accumulation: sum(i^2, 1..10) =", sq10)
+print("[PASS] 2. JIT Loop & Accumulation: sum(i^2, 1..10) =", sq10)
 assert(sq10 == 385, "sum(i^2, 1..10) must be 385")
 
 # 3. String & List Operations in JIT
 msg = "Titan NTH In-Memory JIT Engine"
-dikhao("[PASS] 3. JIT String Handling:", msg)
+print("[PASS] 3. JIT String Handling:", msg)
 
 # 4. Hardware SIMD inside JIT
 simd_supported = simd.available()
-dikhao("[PASS] 4. JIT SIMD Integration: simd.available() =", simd_supported)
+print("[PASS] 4. JIT SIMD Integration: simd.available() =", simd_supported)
 
-dikhao("==================================================")
-dikhao("  IN-MEMORY JIT EXECUTION 100% OPERATIONAL! [PASS]")
-dikhao("==================================================")
+print("==================================================")
+print("  IN-MEMORY JIT EXECUTION 100% OPERATIONAL! [PASS]")
+print("==================================================")

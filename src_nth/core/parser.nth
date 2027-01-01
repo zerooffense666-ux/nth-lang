@@ -32,35 +32,111 @@ fn parser_state_new(tokens: array, file_path: str): ParserState:
     gens = generics_registry_new()
     prog = AstProgram(file_path, [], [])
     eng = import_engine_new(path_get_dirname(file_path))
-    give ParserState(tokens, 0, len(tokens), syms, typs, trts, gens, prog, eng)
+    return ParserState(tokens, 0, len(tokens), syms, typs, trts, gens, prog, eng)
 
 fn parse_program(state: ParserState): AstProgram:
     global TOK_EOF, TOK_NEWLINE, TOK_IMPORT, TOK_STRING, TOK_IDENT, AST_STMT_EXPR, AST_DECL_FUNC, AST_DECL_STRUCT, AST_DECL_ENUM, AST_DECL_TRAIT, AST_DECL_IMPL, AST_DECL_MACRO
     cursor = cursor_new(state.tokens)
 
-    jabtak cursor.pos < cursor.count:
-        agar cursor_check(cursor, TOK_EOF) == 1:
-            ruk
+    while cursor.pos < cursor.count:
+        if cursor_check(cursor, TOK_EOF) == 1:
+            break
 
-        agar cursor_check(cursor, TOK_NEWLINE) == 1:
+        if cursor_check(cursor, TOK_NEWLINE) == 1:
             cursor_advance(cursor)
         elif cursor_check(cursor, TOK_IMPORT) == 1:
             // Handle import statement
             imp_tok = cursor_advance(cursor)
-            agar cursor_check(cursor, TOK_STRING) == 1 or cursor_check(cursor, TOK_IDENT) == 1:
+            if cursor_check(cursor, TOK_STRING) == 1 or cursor_check(cursor, TOK_IDENT) == 1:
                 target_mod = cursor_advance(cursor)
                 resolved = import_engine_resolve(state.engine, target_mod.text, state.engine.base_dir)
                 imp_node = ast_node_new(AST_STMT_EXPR, imp_tok.line, imp_tok.col)
                 imp_node.name = resolved
                 state.program.stmts.append(imp_node)
-        warna:
+            else:
+                parser_inc_error("Expected module name or path after 'import'", imp_tok.line, imp_tok.col)
+                if cursor_check(cursor, TOK_EOF) == 0 and cursor_check(cursor, TOK_NEWLINE) == 0:
+                    cursor_advance(cursor)
+        else:
+            before_pos = cursor.pos
             stmt = parse_statement(cursor)
-            agar stmt.kind == AST_DECL_FUNC or stmt.kind == AST_DECL_STRUCT or stmt.kind == AST_DECL_ENUM or stmt.kind == AST_DECL_TRAIT or stmt.kind == AST_DECL_IMPL or stmt.kind == AST_DECL_MACRO:
+            if stmt.kind == AST_DECL_FUNC or stmt.kind == AST_DECL_STRUCT or stmt.kind == AST_DECL_ENUM or stmt.kind == AST_DECL_TRAIT or stmt.kind == AST_DECL_IMPL or stmt.kind == AST_DECL_MACRO:
                 state.program.decls.append(stmt)
-            warna:
+            else:
                 state.program.stmts.append(stmt)
+            if cursor.pos == before_pos:
+                cursor_advance(cursor)
 
-    give state.program
+    return state.program
+
+fn populate_registry(state: ParserState):
+    global AST_DECL_TRAIT, AST_DECL_IMPL, AST_DECL_FUNC, AST_DECL_STRUCT, TYPE_INT
+    decls = state.program.decls
+    count = len(decls)
+    i = 0
+    while i < count:
+        d = decls[i]
+        d_kind = ast_get_kind(d)
+        d_name = ast_get_name(d)
+        d_tname = ast_get_type_name(d)
+        d_line = ast_get_line(d)
+        d_col = ast_get_col(d)
+        d_tparams = ast_get_type_params(d)
+        d_children = ast_get_children(d)
+        if d_kind == AST_DECL_TRAIT:
+            t = trait_def_new(d_name, d_tname, d_line, d_col)
+            t.type_params = d_tparams
+            m_count = len(d_children)
+            m_i = 0
+            while m_i < m_count:
+                m_node = d_children[m_i]
+                if ast_get_kind(m_node) == AST_DECL_FUNC:
+                    m_name = ast_get_name(m_node)
+                    m_args = ast_get_args(m_node)
+                    m_ret_str = ast_get_type_name(m_node)
+                    ret_id = type_id(m_ret_str)
+                    has_self = 0
+                    if len(m_args) > 0 and m_args[0] == "self":
+                        has_self = 1
+                    tm = trait_method_new(m_name, len(m_args), ret_id, has_self, ast_get_line(m_node), ast_get_col(m_node))
+                    trait_def_add_method(t, tm)
+                m_i = m_i + 1
+            trait_registry_add_trait(state.traits, t)
+        elif d_kind == AST_DECL_IMPL:
+            ti = trait_impl_new(d_name, d_tname, d_line)
+            m_count = len(d_children)
+            m_i = 0
+            while m_i < m_count:
+                m_node = d_children[m_i]
+                if ast_get_kind(m_node) == AST_DECL_FUNC:
+                    m_name = ast_get_name(m_node)
+                    m_args = ast_get_args(m_node)
+                    m_ret_str = ast_get_type_name(m_node)
+                    m_ret_id = type_id(m_ret_str)
+                    mangled = d_tname + "__" + m_name
+                    trait_impl_add_method(ti, m_name, mangled)
+                    fdef = function_def_new(mangled, len(m_args), m_ret_id)
+                    symtab_add_func(state.symtab, fdef)
+                m_i = m_i + 1
+            trait_registry_add_impl(state.traits, ti)
+        elif d_kind == AST_DECL_STRUCT:
+            st_def = struct_def_new(d_name, 0, 0)
+            d_args = ast_get_args(d)
+            f_idx = 0
+            f_cnt = len(d_args)
+            while f_idx < f_cnt:
+                struct_def_add_field(st_def, d_args[f_idx], TYPE_INT, "")
+                f_idx = f_idx + 1
+            type_registry_add_struct(state.types, st_def)
+            if len(d_tparams) > 0:
+                gst = generic_struct_def_new(d_name, d_tparams, 0, 0)
+                generics_add_struct(state.generics, gst)
+        elif d_kind == AST_DECL_FUNC:
+            if len(d_tparams) > 0:
+                gfn = generic_func_def_new(d_name, d_tparams, 0, 0)
+                generics_add_func(state.generics, gfn)
+        i = i + 1
+
 
 fn compile_source_to_ast(source_text: str, file_path: str): AstProgram:
     global TOK_EOF
@@ -68,12 +144,12 @@ fn compile_source_to_ast(source_text: str, file_path: str): AstProgram:
     engine = import_engine_new(base_dir)
     engine.imported_paths.append(file_path)
     tokens = []
-    agar file.exists(file_path) == 1:
+    if file.exists(file_path) == 1:
         tokens = import_engine_load_file(engine, file_path, tokens)
-    warna:
+    else:
         raw_toks = tokenize_source(source_text, file_path)
         tokens = import_engine_expand_tokens(engine, raw_toks, base_dir, tokens)
     tokens.append(token_new(TOK_EOF, "", 0, 0))
     state = parser_state_new(tokens, file_path)
     state.engine = engine
-    give parse_program(state)
+    return parse_program(state)

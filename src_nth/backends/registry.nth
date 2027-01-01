@@ -1,13 +1,26 @@
 import "src_nth/backends/backend_interface.nth"
-import "src_nth/backends/polyglot/ptx.nth"
 
-var registry: map = map_new()
+global g_backend_names = []
+global g_backend_impls = []
 
-fn register_backend(name: string, backend: Backend) -> void:
-    registry[name] = backend
+fn register_backend(name: str, backend: int): int:
+    global g_backend_names, g_backend_impls
+    g_backend_names.append(name)
+    g_backend_impls.append(backend)
+    return 1
 
-fn get_backend(name: string) -> Backend:
-    return registry[name]
+fn get_backend(name: str): int:
+    global g_backend_names, g_backend_impls
+    i = 0
+    n = len(g_backend_names)
+    while i < n:
+        if g_backend_names[i] == name:
+            return g_backend_impls[i]
+        i = i + 1
+    return 0
 
-fn init_registry() -> void:
-    register_backend("ptx", PtxBackend{"", "", ""})
+fn init_registry(): int:
+    global g_backend_names, g_backend_impls
+    g_backend_names = []
+    g_backend_impls = []
+    return 1

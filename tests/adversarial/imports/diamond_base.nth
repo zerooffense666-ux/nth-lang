@@ -1,2 +1,2 @@
 fn get_base_val(): int:
-    give 999
+    return 999

@@ -1,0 +1,55 @@
+// =============================================================================
+// TEST: test_tls_echo.nth
+// FEATURE: R5 - Real TLS Encrypted Echo Handshake & Socket Transmission
+// MILESTONE: M5
+// EXPECT_EXIT: 0
+// EXPECT_STDOUT_CONTAINS: [PASS] test_tls_echo verified
+// =============================================================================
+
+import "lib/tls_client.nth"
+
+ctx = tls_init_context()
+assert(ctx.ctx != 0, "Valid OpenSSL SSL_CTX created")
+
+// Connect to local loopback TLS server on port 19443
+sock = tls_connect(ctx, "127.0.0.1", 19443)
+assert(sock.is_connected == 1, "Connected TLS socket with successful SSL_connect handshake")
+
+// Send encrypted message
+msg = "NTH_TLS_ECHO_VERIFY_42"
+bytes_sent = tls_send(ctx, sock, msg)
+assert(bytes_sent == len(msg), "All encrypted bytes transmitted via SSL_write")
+
+// Receive encrypted response
+buf = raw.alloc(512)
+bytes_recv = tls_recv(ctx, sock, buf, 512)
+assert(bytes_recv > 0, "Received positive bytes from SSL_read")
+poke8(buf + bytes_recv, 0) // Null terminate
+
+// Check prefix: "ECHO:"
+// 'E'=69, 'C'=67, 'H'=72, 'O'=79, ':'=58
+c0 = peek8(buf + 0)
+c1 = peek8(buf + 1)
+c2 = peek8(buf + 2)
+c3 = peek8(buf + 3)
+c4 = peek8(buf + 4)
+
+assert(c0 == 69, "Prefix 'E'")
+assert(c1 == 67, "Prefix 'C'")
+assert(c2 == 72, "Prefix 'H'")
+assert(c3 == 79, "Prefix 'O'")
+assert(c4 == 58, "Prefix ':'")
+
+// Check original payload echo: 'N'=78, 'T'=84, 'H'=72
+assert(peek8(buf + 5) == 78, "Payload 'N'")
+assert(peek8(buf + 6) == 84, "Payload 'T'")
+assert(peek8(buf + 7) == 72, "Payload 'H'")
+
+// Clean teardown
+tls_close(ctx, sock)
+assert(sock.is_connected == 0, "Socket closed cleanly")
+
+tls_free_context(ctx)
+raw.free(buf)
+
+print("[PASS] test_tls_echo verified")

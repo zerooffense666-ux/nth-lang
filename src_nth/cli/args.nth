@@ -26,81 +26,113 @@ struct CliConfig:
     emit_zk: int
     cfi_enabled: int
     sanitize_enabled: int
+    profile_generate: int
+    profile_use: int
+    profile_path: str
+    strict_unsafe: int
+    borrow_check_only: int
+    checked_overflow: int
+    strict_sandbox: int
     extra_args: array
 
+global g_arg_strict_check = 0
+global g_arg_json_diag = 0
+global g_arg_emit_bin = 0
+
+fn cli_arg_strict_check(): int:
+    global g_arg_strict_check
+    return g_arg_strict_check
+
+fn cli_arg_json_diag(): int:
+    global g_arg_json_diag
+    return g_arg_json_diag
+
+fn cli_arg_emit_bin(): int:
+    global g_arg_emit_bin
+    return g_arg_emit_bin
+
 fn cli_config_default(): CliConfig:
+    global g_arg_strict_check, g_arg_json_diag, g_arg_emit_bin
+    g_arg_strict_check = 0
+    g_arg_json_diag = 0
+    g_arg_emit_bin = 0
     extras = []
-    give CliConfig("build", "", "", "host", 2, "arc", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, extras)
+    return CliConfig("build", "", "", "host", 2, "arc", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "default.nthprof", 0, 0, 1, 0, extras)
 
 fn print_version():
-    dikhao("==================================================================")
-    dikhao("  NTH Sovereign Modular Compiler v5.0 (Pure NTH Edition)         ")
-    dikhao("  100% C-Free Self-Hosted Modular Architecture                   ")
-    dikhao("==================================================================")
+    print("==================================================================")
+    print("  NTH Sovereign Modular Compiler v5.0 (Pure NTH Edition)         ")
+    print("  100% C-Free Self-Hosted Modular Architecture                   ")
+    print("==================================================================")
 
 fn print_help():
-    dikhao("Usage: nth [command] [options] [source_file.nth]")
-    dikhao("")
-    dikhao("Primary Commands:")
-    dikhao("  repl, (no args)          Launch zero-disk in-memory interactive REPL")
-    dikhao("  run <file.nth>           Compile and run immediately in-memory")
-    dikhao("  build <file.nth>         Compile source to standalone native binary")
-    dikhao("  check <file.nth>         Run frontend syntax & affine borrow checks")
-    dikhao("  fmt <file.nth>           Auto-format source code with standard indentation")
-    dikhao("  test [dir]               Execute automated multi-file unit tests")
-    dikhao("  clean                    Clean build artifacts and temporary files")
-    dikhao("  pkg <subcmd>             Manage packages (add, remove, pack, vendor)")
-    dikhao("  lsp                      Launch stdio JSON-RPC 2.0 language server")
-    dikhao("  init [name]              Initialize a new NTH project manifest")
-    dikhao("  fuzz [iterations]        Run mutation fuzzer against compiler frontend")
-    dikhao("  doc <file>               Extract markdown documentation from docstrings")
-    dikhao("  bootstrap [dir]          Self-host bootstrap compiler ladder verification")
-    dikhao("  version, -v              Print compiler version banner")
-    dikhao("  help, -h                 Print this help manual")
-    dikhao("")
-    dikhao("Compilation Flags:")
-    dikhao("  -o <path>                Set target output binary path")
-    dikhao("  -run, --run              Execute immediately after compilation")
-    dikhao("  --dump-ir, -ir           Dump intermediate 3AC SSA representation")
-    dikhao("  -O0, -O1, -O2, -O3       Set optimization level (default: -O2)")
-    dikhao("  --gc=<mode>              Set memory runtime: arc, mark_sweep, none")
-    dikhao("  --target=<arch>          Cross-compile target (ptx, spirv, uefi, kernel, riscv, evm, ebpf, apk)")
-    dikhao("  --jit                    Compile and run via executable memory paging")
-    dikhao("  --adaptive-jit           Enable tiered adaptive JIT with backedge profiling")
-    dikhao("  --hot-reload             Enable atomic RAM trampoline hot reloading")
-    dikhao("  --time-travel            Enable reversible snapshot execution")
-    dikhao("  --verify                 Perform formal SMT mathematical verification")
-    dikhao("  --bundle-ram             RFC 8439 ChaCha20 in-RAM encrypted bundling")
-    dikhao("  --emit-py-ext            Generate CPython native extension & ctypes bridge")
-    dikhao("  --emit-node-ext          Generate Node.js N-API native addon bridge")
-    dikhao("  --compact-errors         One-line compiler diagnostic formatting")
-    dikhao("  -shared, --shared        Generate shared dynamic library (.so / .dll)")
-    dikhao("  -pic, --pic              Generate position-independent code")
-    dikhao("  --cfi                    Enable Control-Flow Integrity (CET/Forward-edge)")
-    dikhao("  --sanitize               Enable AddressSanitizer and pointer bounds checks")
+    print("Usage: nth [command] [options] [source_file.nth]")
+    print("")
+    print("Primary Commands:")
+    print("  repl, (no args)          Launch zero-disk in-memory interactive REPL")
+    print("  run <file.nth>           Compile and run immediately in-memory")
+    print("  build <file.nth>         Compile source to standalone native binary")
+    print("  check <file.nth>         Run frontend syntax & affine borrow checks")
+    print("  fmt <file.nth>           Auto-format source code with standard indentation")
+    print("  test [dir]               Execute automated multi-file unit tests")
+    print("  clean                    Clean build artifacts and temporary files")
+    print("  pkg <subcmd>             Manage packages (install, add, remove, list, publish, verify)")
+    print("  lsp, --lsp, -lsp         Launch stdio JSON-RPC 2.0 language server")
+    print("  init [name]              Initialize a new NTH project manifest")
+    print("  fuzz [iterations]        Run mutation fuzzer against compiler frontend")
+    print("  doc <file>               Extract markdown documentation from docstrings")
+    print("  bootstrap [dir]          Self-host bootstrap compiler ladder verification")
+    print("  version, -v              Print compiler version banner")
+    print("  help, -h                 Print this help manual")
+    print("")
+    print("Compilation Flags:")
+    print("  -o <path>                Set target output binary path")
+    print("  -run, --run              Execute immediately after compilation")
+    print("  --dump-ir, -ir           Dump intermediate 3AC SSA representation")
+    print("  -O0, -O1, -O2, -O3       Set optimization level (default: -O2)")
+    print("  --gc=<mode>              Set memory runtime: arc, mark_sweep, none")
+    print("  --target=<arch>          Cross-compile target (linux, pe32, macho, arm64)")
+    print("  --jit                    Compile and run via executable memory paging")
+    print("  --adaptive-jit           Enable tiered adaptive JIT with backedge profiling")
+    print("  --hot-reload             Enable atomic RAM trampoline hot reloading")
+    print("  --time-travel            Enable reversible snapshot execution")
+    print("  --verify                 Perform formal SMT mathematical verification")
+    print("  --bundle-ram             RFC 8439 ChaCha20 in-RAM encrypted bundling")
+    print("  --emit-py-ext            Generate CPython native extension & ctypes bridge")
+    print("  --emit-node-ext          Generate Node.js N-API native addon bridge")
+    print("  --compact-errors         One-line compiler diagnostic formatting")
+    print("  -shared, --shared        Generate shared dynamic library (.so / .dll)")
+    print("  -pic, --pic              Generate position-independent code")
+    print("  --cfi                    Enable Control-Flow Integrity (CET/Forward-edge)")
+    print("  --sanitize               Enable AddressSanitizer and pointer bounds checks")
 
 fn parse_cli_args(args: array): CliConfig:
+    global g_arg_strict_check, g_arg_json_diag, g_arg_emit_bin
     cfg = cli_config_default()
     n = len(args)
-    agar n == 0:
+    if n == 0:
         cfg.command = "repl"
-        give cfg
+        return cfg
 
     idx = 0
     // Check primary command if first arg doesn't start with '-'
     first = args[0]
-    agar len(first) > 0 and first[0] != 45: // '-' is 45
-        agar first == "repl":
+    if len(first) > 0 and first[0] != 45: // '-' is 45
+        if first == "repl":
             cfg.command = "repl"
             idx = 1
         elif first == "help":
             cfg.command = "help"
-            give cfg
+            return cfg
         elif first == "version":
             cfg.command = "version"
-            give cfg
+            return cfg
         elif first == "check":
             cfg.command = "check"
+            idx = 1
+        elif first == "verify":
+            cfg.command = "verify"
+            cfg.verify_smt = 1
             idx = 1
         elif first == "run":
             cfg.command = "run"
@@ -124,6 +156,14 @@ fn parse_cli_args(args: array): CliConfig:
         elif first == "pkg":
             cfg.command = "pkg"
             idx = 1
+        elif first == "install":
+            cfg.command = "pkg"
+            cfg.input_file = "install"
+            idx = 1
+        elif first == "publish":
+            cfg.command = "pkg"
+            cfg.input_file = "publish"
+            idx = 1
         elif first == "init":
             cfg.command = "init"
             idx = 1
@@ -137,33 +177,46 @@ fn parse_cli_args(args: array): CliConfig:
             cfg.command = "bootstrap"
             idx = 1
 
-    jabtak idx < n:
+    while idx < n:
         arg = args[idx]
-        agar arg == "-h" or arg == "--help":
+        if arg == "-h" or arg == "--help":
             cfg.command = "help"
-            give cfg
+            return cfg
         elif arg == "-v" or arg == "--version":
             cfg.command = "version"
-            give cfg
+            return cfg
         elif arg == "-o":
             idx = idx + 1
-            agar idx < n:
+            if idx < n:
                 cfg.output_file = args[idx]
         elif arg == "-run" or arg == "--run":
             cfg.run_immediate = 1
         elif arg == "--dump-ir" or arg == "-ir":
             cfg.dump_ir = 1
+        elif arg == "-g" or arg == "--debug":
+            cfg.target = "dwarf"
+        elif arg == "--verbose" or arg == "-V":
+            cfg.compact_errors = 2
         elif arg == "--jit" or arg == "-jit":
             cfg.jit_mode = 1
-        elif arg == "--adaptive-jit" or arg == "-adaptive-jit" or arg == "--anukuli-jit":
+        elif arg == "--adaptive-jit" or arg == "-adaptive-jit":
             cfg.adaptive_jit = 1
-        elif arg == "--hot-reload" or arg == "-hot-reload" or arg == "--taza-karo":
+        elif arg == "--hot-reload" or arg == "-hot-reload":
             cfg.hot_reload = 1
-        elif arg == "--time-travel" or arg == "-time-travel" or arg == "--samay-yatra":
+        elif arg == "--time-travel" or arg == "-time-travel":
             cfg.time_travel = 1
-        elif arg == "--verify" or arg == "-verify" or arg == "--satya-praman":
+        elif arg == "--lsp" or arg == "-lsp":
+            cfg.command = "lsp"
+        elif arg == "--verify" or arg == "-verify":
             cfg.verify_smt = 1
-        elif arg == "--bundle-ram" or arg == "-bundle-ram" or arg == "--gupt-bundle":
+        elif arg == "--profile-generate" or arg == "-fprofile-generate":
+            cfg.profile_generate = 1
+        elif arg == "--profile-use" or arg == "-fprofile-use":
+            cfg.profile_use = 1
+        elif len(arg) > 14 and arg[0:14] == "--profile-use=":
+            cfg.profile_use = 1
+            cfg.profile_path = arg[14:len(arg)]
+        elif arg == "--bundle-ram" or arg == "-bundle-ram":
             cfg.bundle_ram = 1
         elif arg == "--emit-py-ext" or arg == "-emit-py-ext" or arg == "--python-ext":
             cfg.emit_py_ext = 1
@@ -181,6 +234,22 @@ fn parse_cli_args(args: array): CliConfig:
             cfg.cfi_enabled = 1
         elif arg == "--sanitize" or arg == "-asan":
             cfg.sanitize_enabled = 1
+        elif arg == "--strict-unsafe" or arg == "--safe":
+            cfg.strict_unsafe = 1
+        elif arg == "--borrow-check" or arg == "--affine-check":
+            cfg.borrow_check_only = 1
+        elif arg == "--wrapping" or arg == "--no-overflow-checks":
+            cfg.checked_overflow = 0
+        elif arg == "--checked-overflow" or arg == "--overflow-checks":
+            cfg.checked_overflow = 1
+        elif arg == "--sandbox" or arg == "--strict-caps":
+            cfg.strict_sandbox = 1
+        elif arg == "--strict" or arg == "-strict":
+            g_arg_strict_check = 1
+        elif arg == "--json" or arg == "-json":
+            g_arg_json_diag = 1
+        elif arg == "--emit-bin" or arg == "-emit-bin":
+            g_arg_emit_bin = 1
         elif arg == "-O0":
             cfg.opt_level = 0
         elif arg == "-O1":
@@ -189,17 +258,25 @@ fn parse_cli_args(args: array): CliConfig:
             cfg.opt_level = 2
         elif arg == "-O3":
             cfg.opt_level = 3
+        elif arg == "-t" or arg == "-target" or arg == "--target":
+            idx = idx + 1
+            if idx < n:
+                cfg.target = args[idx]
         elif len(arg) > 9 and arg[0:9] == "--target=":
             cfg.target = arg[9:len(arg)]
         elif len(arg) > 5 and arg[0:5] == "--gc=":
             cfg.gc_mode = arg[5:len(arg)]
-        elif len(arg) > 0 and arg[0] != 45: // Positional file argument
-            agar cfg.input_file == "":
+        elif len(arg) > 0 and arg[0] != 45: // Positional file argument or subcommand after flags
+            if cfg.command == "build" and cfg.input_file == "" and (arg == "check" or arg == "verify"):
+                cfg.command = arg
+                if arg == "verify":
+                    cfg.verify_smt = 1
+            elif cfg.input_file == "":
                 cfg.input_file = arg
-            warna:
+            else:
                 cfg.extra_args.append(arg)
-        warna:
+        else:
             cfg.extra_args.append(arg)
         idx = idx + 1
 
-    give cfg
+    return cfg

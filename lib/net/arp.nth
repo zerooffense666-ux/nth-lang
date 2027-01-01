@@ -1,0 +1,175 @@
+// =============================================================================
+// NTH SOVEREIGN SYSTEMS LIBRARY: LAYER-2 ARP SENTINEL (lib/net/arp.nth)
+// Pure-NTH ARP Request/Reply Crafting, Resolution & Anti-Poisoning Sentinel
+// 100% Sovereign Implementation | Zero C / Zero External Network Daemons
+// =============================================================================
+
+import "lib/net/raw_packets.nth"
+
+// ARP Constants (RFC 826)
+global ARP_HTYPE_ETHERNET = 1
+global ARP_PTYPE_IPV4 = 2048    // 0x0800
+global ARP_HLEN_ETHERNET = 6
+global ARP_PLEN_IPV4 = 4
+
+// ARP Opcodes
+global ARP_OP_REQUEST = 1
+global ARP_OP_REPLY = 2
+
+struct ArpPacket:
+    htype: int
+    ptype: int
+    opcode: int
+    src_mac: array
+    src_ip: array
+    target_mac: array
+    target_ip: array
+
+struct ArpCacheEntry:
+    ip: array
+    mac: array
+    timestamp: int
+
+struct ArpSentinel:
+    entries: array
+    spoof_detected_count: int
+
+// -----------------------------------------------------------------------------
+// ARP Packet Crafters (Request & Reply)
+// -----------------------------------------------------------------------------
+fn arp_packet_craft(opcode: int, src_mac: array, src_ip: array, target_mac: array, target_ip: array): array:
+    global ARP_HTYPE_ETHERNET, ARP_PTYPE_IPV4, ARP_HLEN_ETHERNET, ARP_PLEN_IPV4
+    pkt = []
+
+    // 1. Hardware Type (2 bytes: 0x0001 = Ethernet)
+    pkt.append(0)
+    pkt.append(ARP_HTYPE_ETHERNET)
+
+    // 2. Protocol Type (2 bytes: 0x0800 = IPv4)
+    pkt.append(8)
+    pkt.append(0)
+
+    // 3. Hardware Length (1 byte: 6)
+    pkt.append(ARP_HLEN_ETHERNET)
+
+    // 4. Protocol Length (1 byte: 4)
+    pkt.append(ARP_PLEN_IPV4)
+
+    // 5. Opcode (2 bytes: 1=Request, 2=Reply)
+    pkt.append((opcode >> 8) & 255)
+    pkt.append(opcode & 255)
+
+    // 6. Sender Hardware Address (6 bytes)
+    i = 0
+    while i < 6 and i < len(src_mac):
+        pkt.append(src_mac[i])
+        i = i + 1
+
+    // 7. Sender Protocol Address (4 bytes)
+    i = 0
+    while i < 4 and i < len(src_ip):
+        pkt.append(src_ip[i])
+        i = i + 1
+
+    // 8. Target Hardware Address (6 bytes)
+    i = 0
+    while i < 6 and i < len(target_mac):
+        pkt.append(target_mac[i])
+        i = i + 1
+    // Pad to 6 bytes if empty (as in ARP Request)
+    while len(pkt) < 24:
+        pkt.append(0)
+
+    // 9. Target Protocol Address (4 bytes)
+    i = 0
+    while i < 4 and i < len(target_ip):
+        pkt.append(target_ip[i])
+        i = i + 1
+
+    return pkt
+
+fn arp_request_craft(src_mac: array, src_ip: array, target_ip: array): array:
+    global ARP_OP_REQUEST
+    empty_mac = [0, 0, 0, 0, 0, 0]
+    return arp_packet_craft(ARP_OP_REQUEST, src_mac, src_ip, empty_mac, target_ip)
+
+fn arp_reply_craft(src_mac: array, src_ip: array, target_mac: array, target_ip: array): array:
+    global ARP_OP_REPLY
+    return arp_packet_craft(ARP_OP_REPLY, src_mac, src_ip, target_mac, target_ip)
+
+// -----------------------------------------------------------------------------
+// ARP Packet Dissector
+// -----------------------------------------------------------------------------
+fn arp_packet_dissect(bytes_arr: array): ArpPacket:
+    empty = []
+    if len(bytes_arr) < 28:
+        return ArpPacket(0, 0, 0, empty, empty, empty, empty)
+
+    htype = (bytes_arr[0] << 8) | bytes_arr[1]
+    ptype = (bytes_arr[2] << 8) | bytes_arr[3]
+    opcode = (bytes_arr[6] << 8) | bytes_arr[7]
+
+    src_mac = [bytes_arr[8], bytes_arr[9], bytes_arr[10], bytes_arr[11], bytes_arr[12], bytes_arr[13]]
+    src_ip = [bytes_arr[14], bytes_arr[15], bytes_arr[16], bytes_arr[17]]
+    target_mac = [bytes_arr[18], bytes_arr[19], bytes_arr[20], bytes_arr[21], bytes_arr[22], bytes_arr[23]]
+    target_ip = [bytes_arr[24], bytes_arr[25], bytes_arr[26], bytes_arr[27]]
+
+    return ArpPacket(htype, ptype, opcode, src_mac, src_ip, target_mac, target_ip)
+
+// -----------------------------------------------------------------------------
+// IP & MAC Comparison Helpers
+// -----------------------------------------------------------------------------
+fn net_ip_equals(ip1: array, ip2: array): int:
+    if len(ip1) != 4 or len(ip2) != 4:
+        return 0
+    if ip1[0] == ip2[0] and ip1[1] == ip2[1] and ip1[2] == ip2[2] and ip1[3] == ip2[3]:
+        return 1
+    return 0
+
+fn net_mac_equals(m1: array, m2: array): int:
+    if len(m1) != 6 or len(m2) != 6:
+        return 0
+    i = 0
+    while i < 6:
+        if m1[i] != m2[i]:
+            return 0
+        i = i + 1
+    return 1
+
+// -----------------------------------------------------------------------------
+// ARP Cache & Anti-Poisoning Sentinel
+// -----------------------------------------------------------------------------
+fn arp_sentinel_new(): ArpSentinel:
+    entries = []
+    return ArpSentinel(entries, 0)
+
+fn arp_sentinel_update(s: ArpSentinel, ip: array, mac: array, ts: int): int:
+    i = 0
+    n = len(s.entries)
+    while i < n:
+        entry = s.entries[i]
+        if net_ip_equals(entry.ip, ip) == 1:
+            // IP already known! Check if MAC changed (Poisoning Detection!)
+            if net_mac_equals(entry.mac, mac) == 0:
+                s.spoof_detected_count = s.spoof_detected_count + 1
+                return -1 // SPOOF DETECTED!
+            else:
+                entry.timestamp = ts
+                return 1 // Valid refresh
+        i = i + 1
+
+    // New IP mapping
+    new_entry = ArpCacheEntry(ip, mac, ts)
+    s.entries.append(new_entry)
+    return 0 // Added fresh entry
+
+fn arp_sentinel_lookup(s: ArpSentinel, ip: array): array:
+    empty = []
+    i = 0
+    n = len(s.entries)
+    while i < n:
+        entry = s.entries[i]
+        if net_ip_equals(entry.ip, ip) == 1:
+            return entry.mac
+        i = i + 1
+    return empty

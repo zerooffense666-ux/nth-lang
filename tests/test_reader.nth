@@ -1,0 +1,46 @@
+struct Reader:
+    buf: int
+    cap: int
+    state: array // [head, tail, eof]
+
+fn reader_new(): Reader:
+    buf = raw.alloc(65536)
+    st = [0, 0, 0]
+    return Reader(buf, 65536, st)
+
+fn reader_read_byte(r: Reader): int:
+    head = r.state[0]
+    tail = r.state[1]
+    if head >= tail:
+        n = syscall(0, 0, r.buf, r.cap)
+        if n <= 0:
+            r.state[2] = 1
+            return -1
+        r.state[0] = 0
+        r.state[1] = n
+    b = peek(r.buf + r.state[0])
+    r.state[0] = r.state[0] + 1
+    return b
+
+fn reader_read_line(r: Reader): str:
+    res = ""
+    while 1 == 1:
+        b = reader_read_byte(r)
+        if b == -1:
+            return res
+        if b == 10:
+            return res
+        if b != 13:
+            res = res + chr(b)
+    return res
+
+fn main(): int:
+    r = reader_new()
+    line1 = reader_read_line(r)
+    print("Line 1: '", line1, "'")
+    line2 = reader_read_line(r)
+    print("Line 2: '", line2, "'")
+    raw.free(r.buf)
+    return 0
+
+main()

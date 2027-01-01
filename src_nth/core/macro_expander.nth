@@ -10,52 +10,155 @@ struct Macro:
     args: array
     body: array
 
-// For simplicity, we use a global array to store macros defined in the program.
-// In a full implementation, this should be part of a proper compilation context.
-var macro_registry: array = []
+global macro_registry = []
 
 fn register_macro(m: Macro):
+    global macro_registry
     macro_registry.append(m)
 
 fn find_macro(name: str): Macro:
-    // Genuine lookup logic
-    jabtak m in macro_registry:
-        agar m.name == name:
-            give m
-    // Return empty macro if not found
-    give Macro("", [], [])
+    global macro_registry
+    idx = 0
+    count = len(macro_registry)
+    while idx < count:
+        m = macro_registry[idx]
+        if m.name == name:
+            return m
+        idx = idx + 1
+    return Macro("", [], [])
+
+fn ast_node_get_name(n: AstNode): str:
+    return n.name
+
+fn ast_node_get_kind(n: AstNode): int:
+    return n.kind
+
+fn ast_node_get_children(n: AstNode): array:
+    return n.children
+
+fn ast_node_get_args(n: AstNode): array:
+    return n.args
+
+fn macro_substitute_args(node: AstNode, param_names: array, arg_nodes: array): AstNode:
+    global AST_EXPR_IDENT
+    if ast_node_get_kind(node) == AST_EXPR_IDENT:
+        node_name = ast_node_get_name(node)
+        pi = 0
+        p_cnt = len(param_names)
+        while pi < p_cnt and pi < len(arg_nodes):
+            if node_name == param_names[pi]:
+                return arg_nodes[pi]
+            pi = pi + 1
+        return node
+
+    c_i = 0
+    c_cnt = len(node.children)
+    while c_i < c_cnt:
+        node.children[c_i] = macro_substitute_args(node.children[c_i], param_names, arg_nodes)
+        c_i = c_i + 1
+
+    l_i = 0
+    l_cnt = len(node.left_node)
+    while l_i < l_cnt:
+        node.left_node[l_i] = macro_substitute_args(node.left_node[l_i], param_names, arg_nodes)
+        l_i = l_i + 1
+
+    r_i = 0
+    r_cnt = len(node.right_node)
+    while r_i < r_cnt:
+        node.right_node[r_i] = macro_substitute_args(node.right_node[r_i], param_names, arg_nodes)
+        r_i = r_i + 1
+
+    return node
 
 fn macro_expand_node(node: AstNode): AstNode:
-    // Recursively expand nodes
-    // If node is a call, check if it's a macro
-    agar node.kind == AST_EXPR_CALL:
-        m = find_macro(node.name)
-        agar m.name != "":
-            // Genuine expansion logic:
-            // Replace call node with macro body
-            // This is simplified and assumes the macro body is a single statement or expression.
-            // A more complex implementation would handle argument substitution.
-            give m.body[0] // Return expanded body
+    global AST_EXPR_CALL, AST_STMT_EXPR
+    node_kind = ast_node_get_kind(node)
+    node_name = ast_node_get_name(node)
+    if node_kind == AST_EXPR_CALL:
+        m = find_macro(node_name)
+        if m.name != "":
+            body = m.body
+            if len(body) > 0:
+                first_body = body[0]
+                expanded = first_body
+                if ast_node_get_kind(first_body) == AST_STMT_EXPR and len(first_body.children) > 0:
+                    expanded = first_body.children[0]
+                if len(m.args) > 0 and len(node.args) > 0:
+                    expanded = macro_substitute_args(expanded, m.args, node.args)
+                return macro_expand_node(expanded)
+            return node
 
-    // Traverse children
-    jabtak i in node.children:
-        node.children[i] = macro_expand_node(node.children[i])
-    
-    // Also traverse branches if they are nodes (simplified)
-    give node
+    idx = 0
+    count = len(node.children)
+    while idx < count:
+        node.children[idx] = macro_expand_node(node.children[idx])
+        idx = idx + 1
+
+    l_idx = 0
+    l_count = len(node.left_node)
+    while l_idx < l_count:
+        node.left_node[l_idx] = macro_expand_node(node.left_node[l_idx])
+        l_idx = l_idx + 1
+
+    r_idx = 0
+    r_count = len(node.right_node)
+    while r_idx < r_count:
+        node.right_node[r_idx] = macro_expand_node(node.right_node[r_idx])
+        r_idx = r_idx + 1
+
+    cnd_idx = 0
+    cnd_count = len(node.cond_node)
+    while cnd_idx < cnd_count:
+        node.cond_node[cnd_idx] = macro_expand_node(node.cond_node[cnd_idx])
+        cnd_idx = cnd_idx + 1
+
+    th_idx = 0
+    th_count = len(node.then_branch)
+    while th_idx < th_count:
+        node.then_branch[th_idx] = macro_expand_node(node.then_branch[th_idx])
+        th_idx = th_idx + 1
+
+    el_idx = 0
+    el_count = len(node.else_branch)
+    while el_idx < el_count:
+        node.else_branch[el_idx] = macro_expand_node(node.else_branch[el_idx])
+        el_idx = el_idx + 1
+
+    return node
 
 fn macro_expand(prog: AstProgram): AstProgram:
-    // 1. Clear registry
+    global macro_registry, AST_DECL_MACRO, AST_DECL_FUNC
     macro_registry = []
-    
-    // 2. Find and register macros
-    jabtak decl in prog.decls:
-        agar decl.kind == AST_DECL_MACRO:
-            m = Macro(decl.name, decl.args, decl.children)
+
+    d_idx = 0
+    d_count = len(prog.decls)
+    while d_idx < d_count:
+        decl = prog.decls[d_idx]
+        decl_kind = ast_node_get_kind(decl)
+        if decl_kind == AST_DECL_MACRO:
+            decl_name = ast_node_get_name(decl)
+            decl_args = ast_node_get_args(decl)
+            decl_children = ast_node_get_children(decl)
+            m = Macro(decl_name, decl_args, decl_children)
             register_macro(m)
-            
-    // 3. Expand statements
-    jabtak i in prog.stmts:
-        prog.stmts[i] = macro_expand_node(prog.stmts[i])
-        
-    give prog
+        d_idx = d_idx + 1
+
+    d_idx = 0
+    while d_idx < d_count:
+        decl = prog.decls[d_idx]
+        if ast_node_get_kind(decl) == AST_DECL_FUNC:
+            ci = 0
+            c_cnt = len(decl.children)
+            while ci < c_cnt:
+                decl.children[ci] = macro_expand_node(decl.children[ci])
+                ci = ci + 1
+        d_idx = d_idx + 1
+
+    s_idx = 0
+    s_count = len(prog.stmts)
+    while s_idx < s_count:
+        prog.stmts[s_idx] = macro_expand_node(prog.stmts[s_idx])
+        s_idx = s_idx + 1
+
+    return prog

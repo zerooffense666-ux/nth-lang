@@ -9,31 +9,31 @@ struct Option:
     str_val: str
 
 fn some(v: int): Option:
-    give Option(1, v, "")
+    return Option(1, v, "")
 
 fn some_str(s: str): Option:
-    give Option(1, 0, s)
+    return Option(1, 0, s)
 
 fn none(): Option:
-    give Option(0, 0, "")
+    return Option(0, 0, "")
 
 fn is_some(opt: Option): int:
-    give opt.has_value
+    return opt.has_value
 
 fn is_none(opt: Option): int:
-    agar opt.has_value == 1:
-        give 0
-    give 1
+    if opt.has_value == 1:
+        return 0
+    return 1
 
 fn unwrap_or(opt: Option, fallback: int): int:
-    agar opt.has_value == 1:
-        give opt.val
-    give fallback
+    if opt.has_value == 1:
+        return opt.val
+    return fallback
 
 fn unwrap_or_str(opt: Option, fallback: str): str:
-    agar opt.has_value == 1:
-        give opt.str_val
-    give fallback
+    if opt.has_value == 1:
+        return opt.str_val
+    return fallback
 
 // =============================================================================
 // RESULT[T, E] PATTERN
@@ -46,20 +46,20 @@ struct Result:
     err_msg: str
 
 fn ok(v: int): Result:
-    give Result(1, v, 0, "")
+    return Result(1, v, 0, "")
 
 fn err(code: int, msg: str): Result:
-    give Result(0, 0, code, msg)
+    return Result(0, 0, code, msg)
 
 fn is_ok(res: Result): int:
-    give res.is_ok
+    return res.is_ok
 
 fn is_err(res: Result): int:
-    agar res.is_ok == 1:
-        give 0
-    give 1
+    if res.is_ok == 1:
+        return 0
+    return 1
 
 fn result_unwrap_or(res: Result, fallback: int): int:
-    agar res.is_ok == 1:
-        give res.val
-    give fallback
+    if res.is_ok == 1:
+        return res.val
+    return fallback

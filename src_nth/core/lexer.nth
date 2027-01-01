@@ -5,8 +5,18 @@
 
 import "src_nth/core/token.nth"
 
+global g_lexer_errors = 0
+
+fn lexer_reset_errors():
+    global g_lexer_errors
+    g_lexer_errors = 0
+
+fn lexer_get_errors(): int:
+    global g_lexer_errors
+    return g_lexer_errors
+
 struct Lexer:
-    src: str
+    src: int
     src_len: int
     pos: int
     line: int
@@ -15,81 +25,121 @@ struct Lexer:
     pending: array
     pending_idx: int
 
-fn lexer_new(src_text: str, base_directory: str): Lexer:
+fn lexer_str_len(s: int): int:
+    if s == 0:
+        return 0
+    l = 0
+    while (peek(s + l) & 255) != 0:
+        l = l + 1
+    return l
+
+fn lexer_slice(s: int, start: int, end_idx: int): str:
+    if s == 0:
+        return ""
+    slen = lexer_str_len(s)
+    if start < 0:
+        start = 0
+    if start >= slen:
+        return ""
+    if end_idx > slen:
+        end_idx = slen
+    if end_idx <= start:
+        return ""
+    sublen = end_idx - start
+    buf = raw.alloc(sublen + 1)
+    idx = 0
+    while idx < sublen:
+        poke(buf + idx, peek(s + start + idx) & 255)
+        idx = idx + 1
+    poke(buf + sublen, 0)
+    return buf
+
+fn lexer_new(src_text: int, base_directory: str): Lexer:
     p = []
-    give Lexer(src_text, len(src_text), 0, 1, 1, base_directory, p, 0)
+    return Lexer(src_text, lexer_str_len(src_text), 0, 1, 1, base_directory, p, 0)
 
 fn lexer_peek(lex: Lexer, offset: int): int:
     idx = lex.pos + offset
-    agar idx >= lex.src_len:
-        give 0
-    give lex.src[idx]
+    if idx < 0 or idx >= lex.src_len:
+        return 0
+    return peek(lex.src + idx) & 255
 
 fn lexer_advance(lex: Lexer): int:
     ch = lexer_peek(lex, 0)
     lex.pos = lex.pos + 1
-    agar ch == 10:
+    if ch == 10:
         lex.line = lex.line + 1
         lex.col = 1
-    warna:
+    else:
         lex.col = lex.col + 1
-    give ch
+    return ch
 
 fn lexer_match(lex: Lexer, expected: int): int:
-    agar lexer_peek(lex, 0) == expected:
+    if lexer_peek(lex, 0) == expected:
         lexer_advance(lex)
-        give 1
-    give 0
+        return 1
+    return 0
 
 fn lexer_is_alpha(ch: int): int:
-    agar (ch >= 97 and ch <= 122) or (ch >= 65 and ch <= 90) or ch == 95 or ch >= 128:
-        give 1
-    give 0
+    if (ch >= 97 and ch <= 122) or (ch >= 65 and ch <= 90) or ch == 95 or ch >= 128:
+        return 1
+    return 0
 
 fn lexer_is_digit(ch: int): int:
-    agar ch >= 48 and ch <= 57:
-        give 1
-    give 0
+    if ch >= 48 and ch <= 57:
+        return 1
+    return 0
 
 fn lexer_is_hex_digit(ch: int): int:
-    agar lexer_is_digit(ch) == 1 or (ch >= 97 and ch <= 102) or (ch >= 65 and ch <= 70):
-        give 1
-    give 0
+    if lexer_is_digit(ch) == 1 or (ch >= 97 and ch <= 102) or (ch >= 65 and ch <= 70):
+        return 1
+    return 0
 
 fn lexer_hex_val(ch: int): int:
-    agar ch >= 48 and ch <= 57:
-        give ch - 48
-    agar ch >= 97 and ch <= 102:
-        give ch - 97 + 10
-    agar ch >= 65 and ch <= 70:
-        give ch - 65 + 10
-    give 0
+    if ch >= 48 and ch <= 57:
+        return ch - 48
+    if ch >= 97 and ch <= 102:
+        return ch - 97 + 10
+    if ch >= 65 and ch <= 70:
+        return ch - 65 + 10
+    return 0
 
 fn lexer_skip_whitespace_and_comments(lex: Lexer):
-    jabtak lex.pos < lex.src_len:
+    while lex.pos < lex.src_len:
         ch = lexer_peek(lex, 0)
-        agar ch == 32 or ch == 9 or ch == 13:
+        if ch == 32 or ch == 9 or ch == 13:
             lexer_advance(lex)
         elif ch == 47 and lexer_peek(lex, 1) == 47: // // comment
             lexer_advance(lex)
             lexer_advance(lex)
-            jabtak lex.pos < lex.src_len and lexer_peek(lex, 0) != 10:
+            while lex.pos < lex.src_len and lexer_peek(lex, 0) != 10:
                 lexer_advance(lex)
-        elif ch == 35: // # comment
+        elif ch == 47 and lexer_peek(lex, 1) == 42: // /* block comment */
             lexer_advance(lex)
-            jabtak lex.pos < lex.src_len and lexer_peek(lex, 0) != 10:
+            lexer_advance(lex)
+            while lex.pos < lex.src_len:
+                if lexer_peek(lex, 0) == 42 and lexer_peek(lex, 1) == 47:
+                    lexer_advance(lex)
+                    lexer_advance(lex)
+                    break
+                lexer_advance(lex)
+        elif ch == 35: // # comment (unless #[attr])
+            if lexer_peek(lex, 1) == 91:
+                break
+            lexer_advance(lex)
+            while lex.pos < lex.src_len and lexer_peek(lex, 0) != 10:
                 lexer_advance(lex)
         elif ch == 47 and lexer_peek(lex, 1) == 42: // /* comment */
             lexer_advance(lex)
             lexer_advance(lex)
-            jabtak lex.pos < lex.src_len:
-                agar lexer_peek(lex, 0) == 42 and lexer_peek(lex, 1) == 47:
+            while lex.pos < lex.src_len:
+                if lexer_peek(lex, 0) == 42 and lexer_peek(lex, 1) == 47:
                     lexer_advance(lex)
                     lexer_advance(lex)
-                    ruk
+                    break
                 lexer_advance(lex)
-        warna:
-            ruk
+        else:
+            break
 
 fn lexer_scan_number(lex: Lexer): Token:
     global TOK_FLOAT, TOK_NUMBER
@@ -100,54 +150,70 @@ fn lexer_scan_number(lex: Lexer): Token:
     is_flt = 0
 
     // Check Hex / Binary / Octal
-    agar lexer_peek(lex, 0) == 48: // '0'
+    if lexer_peek(lex, 0) == 48: // '0'
         c1 = lexer_peek(lex, 1)
-        agar c1 == 120 or c1 == 88: // 'x' or 'X'
+        if c1 == 120 or c1 == 88: // 'x' or 'X'
             lexer_advance(lex)
             lexer_advance(lex)
-            jabtak lexer_is_hex_digit(lexer_peek(lex, 0)) == 1 or lexer_peek(lex, 0) == 95:
+            while lexer_is_hex_digit(lexer_peek(lex, 0)) == 1 or lexer_peek(lex, 0) == 95:
                 ch = lexer_advance(lex)
-                agar ch != 95:
+                if ch != 95:
                     val = (val * 16) + lexer_hex_val(ch)
-            txt = lex.src[start_pos:lex.pos]
-            give token_new_num(TOK_NUMBER, txt, val, start_line, start_col)
+            txt = lexer_slice(lex.src, start_pos, lex.pos)
+            return token_new_num(TOK_NUMBER, txt, val, start_line, start_col)
         elif c1 == 98 or c1 == 66: // 'b' or 'B'
             lexer_advance(lex)
             lexer_advance(lex)
-            jabtak lexer_peek(lex, 0) == 48 or lexer_peek(lex, 0) == 49 or lexer_peek(lex, 0) == 95:
+            while lexer_peek(lex, 0) == 48 or lexer_peek(lex, 0) == 49 or lexer_peek(lex, 0) == 95:
                 ch = lexer_advance(lex)
-                agar ch != 95:
+                if ch != 95:
                     val = (val * 2) + (ch - 48)
-            txt = lex.src[start_pos:lex.pos]
-            give token_new_num(TOK_NUMBER, txt, val, start_line, start_col)
+            txt = lexer_slice(lex.src, start_pos, lex.pos)
+            return token_new_num(TOK_NUMBER, txt, val, start_line, start_col)
         elif c1 == 111 or c1 == 79: // 'o' or 'O'
             lexer_advance(lex)
             lexer_advance(lex)
-            jabtak (lexer_peek(lex, 0) >= 48 and lexer_peek(lex, 0) <= 55) or lexer_peek(lex, 0) == 95:
+            while (lexer_peek(lex, 0) >= 48 and lexer_peek(lex, 0) <= 55) or lexer_peek(lex, 0) == 95:
                 ch = lexer_advance(lex)
-                agar ch != 95:
+                if ch != 95:
                     val = (val * 8) + (ch - 48)
-            txt = lex.src[start_pos:lex.pos]
-            give token_new_num(TOK_NUMBER, txt, val, start_line, start_col)
+            txt = lexer_slice(lex.src, start_pos, lex.pos)
+            return token_new_num(TOK_NUMBER, txt, val, start_line, start_col)
 
     // Standard Decimal or Float
-    jabtak lexer_is_digit(lexer_peek(lex, 0)) == 1 or lexer_peek(lex, 0) == 95:
+    while lexer_is_digit(lexer_peek(lex, 0)) == 1 or lexer_peek(lex, 0) == 95:
         ch = lexer_advance(lex)
-        agar ch != 95:
+        if ch != 95:
             val = (val * 10) + (ch - 48)
 
-    agar lexer_peek(lex, 0) == 46 and lexer_is_digit(lexer_peek(lex, 1)) == 1: // '.'
+    if lexer_peek(lex, 0) == 46 and lexer_is_digit(lexer_peek(lex, 1)) == 1: // '.'
         is_flt = 1
         lexer_advance(lex)
-        jabtak lexer_is_digit(lexer_peek(lex, 0)) == 1 or lexer_peek(lex, 0) == 95:
+        while lexer_is_digit(lexer_peek(lex, 0)) == 1 or lexer_peek(lex, 0) == 95:
             lexer_advance(lex)
 
-    txt = lex.src[start_pos:lex.pos]
-    agar is_flt == 1:
+    // Scientific notation exponent: e or E
+    c_exp = lexer_peek(lex, 0)
+    if c_exp == 101 or c_exp == 69: // 'e' or 'E'
+        c_exp1 = lexer_peek(lex, 1)
+        if lexer_is_digit(c_exp1) == 1:
+            is_flt = 1
+            lexer_advance(lex)
+            while lexer_is_digit(lexer_peek(lex, 0)) == 1 or lexer_peek(lex, 0) == 95:
+                lexer_advance(lex)
+        elif (c_exp1 == 43 or c_exp1 == 45) and lexer_is_digit(lexer_peek(lex, 2)) == 1: // '+' or '-'
+            is_flt = 1
+            lexer_advance(lex)
+            lexer_advance(lex)
+            while lexer_is_digit(lexer_peek(lex, 0)) == 1 or lexer_peek(lex, 0) == 95:
+                lexer_advance(lex)
+
+    txt = lexer_slice(lex.src, start_pos, lex.pos)
+    if is_flt == 1:
         tok = token_new(TOK_FLOAT, txt, start_line, start_col)
         tok.num_val = val
-        give tok
-    give token_new_num(TOK_NUMBER, txt, val, start_line, start_col)
+        return tok
+    return token_new_num(TOK_NUMBER, txt, val, start_line, start_col)
 
 fn lexer_scan_string(lex: Lexer, quote: int): Token:
     global TOK_STRING
@@ -156,20 +222,30 @@ fn lexer_scan_string(lex: Lexer, quote: int): Token:
     lexer_advance(lex) // consume opening quote
     out_str = ""
 
-    jabtak lex.pos < lex.src_len:
+    closed = 0
+    while lex.pos < lex.src_len:
         ch = lexer_peek(lex, 0)
-        agar ch == quote:
+        if ch == quote:
             lexer_advance(lex)
-            ruk
+            closed = 1
+            break
         elif ch == 92: // '\' escape
             lexer_advance(lex)
             esc = lexer_advance(lex)
-            agar esc == 110: // 'n'
+            if esc == 110: // 'n'
                 out_str = out_str + chr(10)
             elif esc == 116: // 't'
                 out_str = out_str + chr(9)
             elif esc == 114: // 'r'
                 out_str = out_str + chr(13)
+            elif esc == 97: // 'a' (bell)
+                out_str = out_str + chr(7)
+            elif esc == 98: // 'b' (backspace)
+                out_str = out_str + chr(8)
+            elif esc == 102: // 'f' (form feed)
+                out_str = out_str + chr(12)
+            elif esc == 118: // 'v' (vertical tab)
+                out_str = out_str + chr(11)
             elif esc == 92: // '\\'
                 out_str = out_str + chr(92)
             elif esc == 34: // '\"'
@@ -183,13 +259,46 @@ fn lexer_scan_string(lex: Lexer, quote: int): Token:
                 h2 = lexer_advance(lex)
                 hval = (lexer_hex_val(h1) * 16) + lexer_hex_val(h2)
                 out_str = out_str + chr(hval)
-            warna:
+            else:
                 out_str = out_str + chr(esc)
-        warna:
+        else:
             lexer_advance(lex)
             out_str = out_str + chr(ch)
 
-    give token_new(TOK_STRING, out_str, start_line, start_col)
+    if closed == 0:
+        print("[Syntax Error] Unterminated string literal starting at line ", start_line, ", col ", start_col)
+        exit(1)
+
+    return token_new(TOK_STRING, out_str, start_line, start_col)
+
+fn lexer_scan_raw_string(lex: Lexer): Token:
+    global TOK_STRING
+    start_line = lex.line
+    start_col = lex.col
+    lexer_advance(lex) // consume 'r' or 'R'
+    quote = lexer_advance(lex) // consume opening quote (' or ")
+    out_str = ""
+
+    closed = 0
+    while lex.pos < lex.src_len:
+        ch = lexer_peek(lex, 0)
+        if ch == 92 and lexer_peek(lex, 1) == quote: // escaped quote in raw string
+            lexer_advance(lex)
+            lexer_advance(lex)
+            out_str = out_str + chr(92) + chr(quote)
+        elif ch == quote:
+            lexer_advance(lex)
+            closed = 1
+            break
+        else:
+            lexer_advance(lex)
+            out_str = out_str + chr(ch)
+
+    if closed == 0:
+        print("[Syntax Error] Unterminated raw string literal starting at line ", start_line, ", col ", start_col)
+        exit(1)
+
+    return token_new(TOK_STRING, out_str, start_line, start_col)
 
 fn lexer_scan_fstring(lex: Lexer): Token:
     global TOK_LPAREN, TOK_RPAREN, TOK_PLUS, TOK_STRING, TOK_IDENT, TOK_COMMA, TOK_EOF
@@ -204,12 +313,14 @@ fn lexer_scan_fstring(lex: Lexer): Token:
 
     piece_count = 0
     lit_buf = ""
+    closed = 0
 
-    jabtak lex.pos < lex.src_len:
+    while lex.pos < lex.src_len:
         ch = lexer_peek(lex, 0)
-        agar ch == q:
+        if ch == q:
             lexer_advance(lex)
-            ruk
+            closed = 1
+            break
         elif ch == 123 and lexer_peek(lex, 1) == 123: // {{ escaped brace
             lexer_advance(lex)
             lexer_advance(lex)
@@ -219,8 +330,8 @@ fn lexer_scan_fstring(lex: Lexer): Token:
             lexer_advance(lex)
             lit_buf = lit_buf + "}"
         elif ch == 123: // { expression start
-            agar len(lit_buf) > 0:
-                agar piece_count > 0:
+            if lexer_str_len(lit_buf) > 0:
+                if piece_count > 0:
                     toks.append(token_new(TOK_PLUS, "+", f_line, f_col))
                 toks.append(token_new(TOK_STRING, lit_buf, f_line, f_col))
                 piece_count = piece_count + 1
@@ -231,19 +342,19 @@ fn lexer_scan_fstring(lex: Lexer): Token:
             ebuf = ""
             bdepth = 1
             in_q = 0
-            jabtak lex.pos < lex.src_len and bdepth > 0:
+            while lex.pos < lex.src_len and bdepth > 0:
                 ech = lexer_peek(lex, 0)
-                agar in_q != 0:
+                if in_q != 0:
                     ebuf = ebuf + chr(ech)
                     lexer_advance(lex)
-                    agar ech == 92 and lex.pos < lex.src_len:
+                    if ech == 92 and lex.pos < lex.src_len:
                         ech2 = lexer_peek(lex, 0)
                         ebuf = ebuf + chr(ech2)
                         lexer_advance(lex)
                     elif ech == in_q:
                         in_q = 0
-                warna:
-                    agar ech == 34 or ech == 39:
+                else:
+                    if ech == 34 or ech == 39:
                         in_q = ech
                         ebuf = ebuf + chr(ech)
                         lexer_advance(lex)
@@ -253,12 +364,12 @@ fn lexer_scan_fstring(lex: Lexer): Token:
                         lexer_advance(lex)
                     elif ech == 125:
                         bdepth = bdepth - 1
-                        agar bdepth == 0:
+                        if bdepth == 0:
                             lexer_advance(lex) // consume '}'
-                            ruk
+                            break
                         ebuf = ebuf + chr(ech)
                         lexer_advance(lex)
-                    warna:
+                    else:
                         ebuf = ebuf + chr(ech)
                         lexer_advance(lex)
 
@@ -268,50 +379,50 @@ fn lexer_scan_fstring(lex: Lexer): Token:
             qd = 0
             iq = 0
             k = 0
-            elen = len(ebuf)
-            jabtak k < elen:
-                c = ebuf[k]
-                agar iq != 0:
-                    agar c == 92 and k + 1 < elen:
+            elen = lexer_str_len(ebuf)
+            while k < elen:
+                c = ebuf[k] & 255
+                if iq != 0:
+                    if c == 92 and k + 1 < elen:
                         k = k + 2
-                        chhodo
-                    agar c == iq:
+                        continue
+                    if c == iq:
                         iq = 0
                     k = k + 1
-                    chhodo
-                agar c == 34 or c == 39:
+                    continue
+                if c == 34 or c == 39:
                     iq = c
                     k = k + 1
-                    chhodo
-                agar c == 40 or c == 91 or c == 123:
+                    continue
+                if c == 40 or c == 91 or c == 123:
                     pd = pd + 1
                 elif c == 41 or c == 93 or c == 125:
-                    agar pd > 0:
+                    if pd > 0:
                         pd = pd - 1
                 elif pd == 0:
-                    agar c == 63:
+                    if c == 63:
                         qd = qd + 1
                     elif c == 58:
-                        agar qd > 0:
+                        if qd > 0:
                             qd = qd - 1
-                        warna:
+                        else:
                             colon_pos = k
-                            ruk
+                            break
                 k = k + 1
 
-            agar piece_count > 0:
+            if piece_count > 0:
                 toks.append(token_new(TOK_PLUS, "+", f_line, f_col))
 
-            agar colon_pos >= 0:
-                expr_part = ebuf[0:colon_pos]
-                spec_part = ebuf[colon_pos + 1:elen]
+            if colon_pos >= 0:
+                expr_part = lexer_slice(ebuf, 0, colon_pos)
+                spec_part = lexer_slice(ebuf, colon_pos + 1, elen)
                 toks.append(token_new(TOK_IDENT, "__fmt", f_line, f_col))
                 toks.append(token_new(TOK_LPAREN, "(", f_line, f_col))
                 sub_toks = tokenize_source(expr_part, lex.base_dir)
                 si = 0
-                jabtak si < len(sub_toks):
+                while si < len(sub_toks):
                     st = sub_toks[si]
-                    agar st.type != TOK_EOF:
+                    if st.type != TOK_EOF:
                         st.line = f_line
                         st.col = f_col
                         toks.append(st)
@@ -319,14 +430,14 @@ fn lexer_scan_fstring(lex: Lexer): Token:
                 toks.append(token_new(TOK_COMMA, ",", f_line, f_col))
                 toks.append(token_new(TOK_STRING, spec_part, f_line, f_col))
                 toks.append(token_new(TOK_RPAREN, ")", f_line, f_col))
-            warna:
+            else:
                 toks.append(token_new(TOK_IDENT, "str", f_line, f_col))
                 toks.append(token_new(TOK_LPAREN, "(", f_line, f_col))
                 sub_toks = tokenize_source(ebuf, lex.base_dir)
                 si = 0
-                jabtak si < len(sub_toks):
+                while si < len(sub_toks):
                     st = sub_toks[si]
-                    agar st.type != TOK_EOF:
+                    if st.type != TOK_EOF:
                         st.line = f_line
                         st.col = f_col
                         toks.append(st)
@@ -338,7 +449,7 @@ fn lexer_scan_fstring(lex: Lexer): Token:
         elif ch == 92: // '\' escape inside literal piece
             lexer_advance(lex)
             esc = lexer_advance(lex)
-            agar esc == 110:
+            if esc == 110:
                 lit_buf = lit_buf + chr(10)
             elif esc == 116:
                 lit_buf = lit_buf + chr(9)
@@ -365,14 +476,18 @@ fn lexer_scan_fstring(lex: Lexer): Token:
                 h2 = lexer_advance(lex)
                 hval = (lexer_hex_val(h1) * 16) + lexer_hex_val(h2)
                 lit_buf = lit_buf + chr(hval)
-            warna:
+            else:
                 lit_buf = lit_buf + chr(esc)
-        warna:
+        else:
             lexer_advance(lex)
             lit_buf = lit_buf + chr(ch)
 
-    agar len(lit_buf) > 0 or piece_count == 0:
-        agar piece_count > 0:
+    if closed == 0:
+        print("[Syntax Error] Unterminated f-string literal starting at line ", f_line, ", col ", f_col)
+        exit(1)
+
+    if lexer_str_len(lit_buf) > 0 or piece_count == 0:
+        if piece_count > 0:
             toks.append(token_new(TOK_PLUS, "+", f_line, f_col))
         toks.append(token_new(TOK_STRING, lit_buf, f_line, f_col))
 
@@ -380,185 +495,216 @@ fn lexer_scan_fstring(lex: Lexer): Token:
 
     // Queue tokens
     ti = 0
-    jabtak ti < len(toks):
+    while ti < len(toks):
         lex.pending.append(toks[ti])
         ti = ti + 1
 
     tok = lex.pending[lex.pending_idx]
     lex.pending_idx = lex.pending_idx + 1
-    give tok
+    return tok
 
 fn lexer_scan_ident(lex: Lexer): Token:
     start_line = lex.line
     start_col = lex.col
     start_pos = lex.pos
 
-    jabtak lexer_is_alpha(lexer_peek(lex, 0)) == 1 or lexer_is_digit(lexer_peek(lex, 0)) == 1:
+    while lexer_is_alpha(lexer_peek(lex, 0)) == 1 or lexer_is_digit(lexer_peek(lex, 0)) == 1:
         lexer_advance(lex)
 
-    word = lex.src[start_pos:lex.pos]
+    word = lexer_slice(lex.src, start_pos, lex.pos)
     tt = lookup_keyword(word)
-    give token_new(tt, word, start_line, start_col)
+    return token_new(tt, word, start_line, start_col)
 
 fn lexer_next_token(lex: Lexer): Token:
-    agar lex.pending_idx < len(lex.pending):
+    if lex.pending_idx < len(lex.pending):
         tok = lex.pending[lex.pending_idx]
         lex.pending_idx = lex.pending_idx + 1
-        give tok
+        return tok
 
     global TOK_EOF, TOK_NEWLINE, TOK_PLUSPLUS, TOK_PLUSEQ, TOK_PLUS, TOK_MINUSMINUS, TOK_MINUSEQ, TOK_ARROW, TOK_MINUS, TOK_STAREQ, TOK_STAR, TOK_SLASHEQ, TOK_SLASH, TOK_PERCENTEQ, TOK_PERCENT, TOK_EQEQ, TOK_EQ, TOK_NEQ, TOK_BANG, TOK_LSHIFTEQ, TOK_LSHIFT, TOK_LTE, TOK_LT, TOK_URSHIFT, TOK_RSHIFTEQ, TOK_RSHIFT, TOK_GTE, TOK_GT, TOK_AMPAMP, TOK_AMPEQ, TOK_AMP, TOK_PIPEPIPE, TOK_PIPEEQ, TOK_PIPE, TOK_CARETEQ, TOK_CARET, TOK_TILDE, TOK_QUESTION, TOK_COLON, TOK_COMMA, TOK_ELLIPSIS, TOK_DOT, TOK_LPAREN, TOK_RPAREN, TOK_LBRACKET, TOK_RBRACKET, TOK_LBRACE, TOK_RBRACE, TOK_IDENT
 
     lexer_skip_whitespace_and_comments(lex)
 
-    agar lex.pos >= lex.src_len:
-        give token_new(TOK_EOF, "", lex.line, lex.col)
+    if lex.pos >= lex.src_len:
+        return token_new(TOK_EOF, "", lex.line, lex.col)
 
     start_line = lex.line
     start_col = lex.col
     ch = lexer_peek(lex, 0)
 
     // f-strings: f"..." or f'...' or F"..." or F'...'
-    agar (ch == 102 or ch == 70) and (lexer_peek(lex, 1) == 34 or lexer_peek(lex, 1) == 39):
-        give lexer_scan_fstring(lex)
+    if (ch == 102 or ch == 70) and (lexer_peek(lex, 1) == 34 or lexer_peek(lex, 1) == 39):
+        return lexer_scan_fstring(lex)
+
+    // Raw strings: r"..." or r'...' or R"..." or R'...'
+    if (ch == 114 or ch == 82) and (lexer_peek(lex, 1) == 34 or lexer_peek(lex, 1) == 39):
+        return lexer_scan_raw_string(lex)
 
     // Newlines
-    agar ch == 10:
+    if ch == 10:
         lexer_advance(lex)
-        give token_new(TOK_NEWLINE, "\n", start_line, start_col)
+        return token_new(TOK_NEWLINE, "\n", start_line, start_col)
+
+    // Semicolons treated as statement terminators / newlines
+    if ch == 59: // ';'
+        lexer_advance(lex)
+        return token_new(TOK_NEWLINE, ";", start_line, start_col)
 
     // Strings
-    agar ch == 34: // '"'
-        give lexer_scan_string(lex, 34)
-    agar ch == 39: // '\''
-        give lexer_scan_string(lex, 39)
+    if ch == 34: // '"'
+        return lexer_scan_string(lex, 34)
+    if ch == 39: // '\''
+        return lexer_scan_string(lex, 39)
 
     // Numbers
-    agar lexer_is_digit(ch) == 1:
-        give lexer_scan_number(lex)
+    if lexer_is_digit(ch) == 1:
+        return lexer_scan_number(lex)
 
     // Identifiers & Keywords
-    agar lexer_is_alpha(ch) == 1:
-        give lexer_scan_ident(lex)
+    if lexer_is_alpha(ch) == 1:
+        return lexer_scan_ident(lex)
 
     // Multi-character & Single-character symbols
     lexer_advance(lex)
 
-    agar ch == 43: // '+'
-        agar lexer_match(lex, 43): // '++'
-            give token_new(TOK_PLUSPLUS, "++", start_line, start_col)
-        agar lexer_match(lex, 61): // '+='
-            give token_new(TOK_PLUSEQ, "+=", start_line, start_col)
-        give token_new(TOK_PLUS, "+", start_line, start_col)
+    if ch == 43: // '+'
+        if lexer_match(lex, 43): // '++'
+            return token_new(TOK_PLUSPLUS, "++", start_line, start_col)
+        if lexer_match(lex, 61): // '+='
+            return token_new(TOK_PLUSEQ, "+=", start_line, start_col)
+        return token_new(TOK_PLUS, "+", start_line, start_col)
 
-    agar ch == 45: // '-'
-        agar lexer_match(lex, 45): // '--'
-            give token_new(TOK_MINUSMINUS, "--", start_line, start_col)
-        agar lexer_match(lex, 61): // '-='
-            give token_new(TOK_MINUSEQ, "-=", start_line, start_col)
-        agar lexer_match(lex, 62): // '->'
-            give token_new(TOK_ARROW, "->", start_line, start_col)
-        give token_new(TOK_MINUS, "-", start_line, start_col)
+    if ch == 45: // '-'
+        if lexer_match(lex, 45): // '--'
+            return token_new(TOK_MINUSMINUS, "--", start_line, start_col)
+        if lexer_match(lex, 61): // '-='
+            return token_new(TOK_MINUSEQ, "-=", start_line, start_col)
+        if lexer_match(lex, 62): // '->'
+            return token_new(TOK_ARROW, "->", start_line, start_col)
+        return token_new(TOK_MINUS, "-", start_line, start_col)
 
-    agar ch == 42: // '*'
-        agar lexer_match(lex, 61): // '*='
-            give token_new(TOK_STAREQ, "*=", start_line, start_col)
-        give token_new(TOK_STAR, "*", start_line, start_col)
+    if ch == 42: // '*'
+        if lexer_match(lex, 61): // '*='
+            return token_new(TOK_STAREQ, "*=", start_line, start_col)
+        return token_new(TOK_STAR, "*", start_line, start_col)
 
-    agar ch == 47: // '/'
-        agar lexer_match(lex, 61): // '/='
-            give token_new(TOK_SLASHEQ, "/=", start_line, start_col)
-        give token_new(TOK_SLASH, "/", start_line, start_col)
+    if ch == 47: // '/'
+        if lexer_match(lex, 61): // '/='
+            return token_new(TOK_SLASHEQ, "/=", start_line, start_col)
+        return token_new(TOK_SLASH, "/", start_line, start_col)
 
-    agar ch == 37: // '%'
-        agar lexer_match(lex, 61): // '%='
-            give token_new(TOK_PERCENTEQ, "%=", start_line, start_col)
-        give token_new(TOK_PERCENT, "%", start_line, start_col)
+    if ch == 37: // '%'
+        if lexer_match(lex, 61): // '%='
+            return token_new(TOK_PERCENTEQ, "%=", start_line, start_col)
+        return token_new(TOK_PERCENT, "%", start_line, start_col)
 
-    agar ch == 61: // '='
-        agar lexer_match(lex, 61): // '=='
-            give token_new(TOK_EQEQ, "==", start_line, start_col)
-        give token_new(TOK_EQ, "=", start_line, start_col)
+    if ch == 61: // '='
+        if lexer_match(lex, 61): // '=='
+            return token_new(TOK_EQEQ, "==", start_line, start_col)
+        if lexer_match(lex, 62): // '=>'
+            return token_new(TOK_ARROW, "=>", start_line, start_col)
+        return token_new(TOK_EQ, "=", start_line, start_col)
 
-    agar ch == 33: // '!'
-        agar lexer_match(lex, 61): // '!='
-            give token_new(TOK_NEQ, "!=", start_line, start_col)
-        give token_new(TOK_BANG, "!", start_line, start_col)
+    if ch == 33: // '!'
+        if lexer_match(lex, 61): // '!='
+            return token_new(TOK_NEQ, "!=", start_line, start_col)
+        return token_new(TOK_BANG, "!", start_line, start_col)
 
-    agar ch == 60: // '<'
-        agar lexer_match(lex, 60): // '<<'
-            agar lexer_match(lex, 61): // '<<='
-                give token_new(TOK_LSHIFTEQ, "<<=", start_line, start_col)
-            give token_new(TOK_LSHIFT, "<<", start_line, start_col)
-        agar lexer_match(lex, 61): // '<='
-            give token_new(TOK_LTE, "<=", start_line, start_col)
-        give token_new(TOK_LT, "<", start_line, start_col)
+    if ch == 60: // '<'
+        if lexer_match(lex, 60): // '<<'
+            if lexer_match(lex, 61): // '<<='
+                return token_new(TOK_LSHIFTEQ, "<<=", start_line, start_col)
+            return token_new(TOK_LSHIFT, "<<", start_line, start_col)
+        if lexer_match(lex, 61): // '<='
+            return token_new(TOK_LTE, "<=", start_line, start_col)
+        return token_new(TOK_LT, "<", start_line, start_col)
 
-    agar ch == 62: // '>'
-        agar lexer_match(lex, 62): // '>>'
-            agar lexer_match(lex, 62): // '>>>'
-                give token_new(TOK_URSHIFT, ">>>", start_line, start_col)
-            agar lexer_match(lex, 61): // '>>='
-                give token_new(TOK_RSHIFTEQ, ">>=", start_line, start_col)
-            give token_new(TOK_RSHIFT, ">>", start_line, start_col)
-        agar lexer_match(lex, 61): // '>='
-            give token_new(TOK_GTE, ">=", start_line, start_col)
-        give token_new(TOK_GT, ">", start_line, start_col)
+    if ch == 62: // '>'
+        if lexer_match(lex, 62): // '>>'
+            if lexer_match(lex, 62): // '>>>'
+                return token_new(TOK_URSHIFT, ">>>", start_line, start_col)
+            if lexer_match(lex, 61): // '>>='
+                return token_new(TOK_RSHIFTEQ, ">>=", start_line, start_col)
+            return token_new(TOK_RSHIFT, ">>", start_line, start_col)
+        if lexer_match(lex, 61): // '>='
+            return token_new(TOK_GTE, ">=", start_line, start_col)
+        return token_new(TOK_GT, ">", start_line, start_col)
 
-    agar ch == 38: // '&'
-        agar lexer_match(lex, 38): // '&&'
-            give token_new(TOK_AMPAMP, "&&", start_line, start_col)
-        agar lexer_match(lex, 61): // '&='
-            give token_new(TOK_AMPEQ, "&=", start_line, start_col)
-        give token_new(TOK_AMP, "&", start_line, start_col)
+    if ch == 38: // '&'
+        if lexer_match(lex, 38): // '&&'
+            return token_new(TOK_AMPAMP, "&&", start_line, start_col)
+        if lexer_match(lex, 61): // '&='
+            return token_new(TOK_AMPEQ, "&=", start_line, start_col)
+        return token_new(TOK_AMP, "&", start_line, start_col)
 
-    agar ch == 124: // '|'
-        agar lexer_match(lex, 124): // '||'
-            give token_new(TOK_PIPEPIPE, "||", start_line, start_col)
-        agar lexer_match(lex, 61): // '|='
-            give token_new(TOK_PIPEEQ, "|=", start_line, start_col)
-        give token_new(TOK_PIPE, "|", start_line, start_col)
+    if ch == 124: // '|'
+        if lexer_match(lex, 124): // '||'
+            return token_new(TOK_PIPEPIPE, "||", start_line, start_col)
+        if lexer_match(lex, 61): // '|='
+            return token_new(TOK_PIPEEQ, "|=", start_line, start_col)
+        return token_new(TOK_PIPE, "|", start_line, start_col)
 
-    agar ch == 94: // '^'
-        agar lexer_match(lex, 61): // '^='
-            give token_new(TOK_CARETEQ, "^=", start_line, start_col)
-        give token_new(TOK_CARET, "^", start_line, start_col)
+    if ch == 94: // '^'
+        if lexer_match(lex, 61): // '^='
+            return token_new(TOK_CARETEQ, "^=", start_line, start_col)
+        return token_new(TOK_CARET, "^", start_line, start_col)
 
-    agar ch == 126: // '~'
-        give token_new(TOK_TILDE, "~", start_line, start_col)
-    agar ch == 63: // '?'
-        give token_new(TOK_QUESTION, "?", start_line, start_col)
-    agar ch == 58: // ':'
-        give token_new(TOK_COLON, ":", start_line, start_col)
-    agar ch == 44: // ','
-        give token_new(TOK_COMMA, ",", start_line, start_col)
-    agar ch == 46: // '.'
-        agar lexer_peek(lex, 0) == 46 and lexer_peek(lex, 1) == 46:
+    if ch == 126: // '~'
+        return token_new(TOK_TILDE, "~", start_line, start_col)
+    if ch == 63: // '?'
+        return token_new(TOK_QUESTION, "?", start_line, start_col)
+    if ch == 58: // ':'
+        return token_new(TOK_COLON, ":", start_line, start_col)
+    if ch == 44: // ','
+        return token_new(TOK_COMMA, ",", start_line, start_col)
+    if ch == 46: // '.'
+        if lexer_peek(lex, 0) == 46 and lexer_peek(lex, 1) == 46:
             lexer_advance(lex)
             lexer_advance(lex)
-            give token_new(TOK_ELLIPSIS, "...", start_line, start_col)
-        give token_new(TOK_DOT, ".", start_line, start_col)
-    agar ch == 40: // '('
-        give token_new(TOK_LPAREN, "(", start_line, start_col)
-    agar ch == 41: // ')'
-        give token_new(TOK_RPAREN, ")", start_line, start_col)
-    agar ch == 91: // '['
-        give token_new(TOK_LBRACKET, "[", start_line, start_col)
-    agar ch == 93: // ']'
-        give token_new(TOK_RBRACKET, "]", start_line, start_col)
-    agar ch == 123: // '{'
-        give token_new(TOK_LBRACE, "{", start_line, start_col)
-    agar ch == 125: // '}'
-        give token_new(TOK_RBRACE, "}", start_line, start_col)
+            return token_new(TOK_ELLIPSIS, "...", start_line, start_col)
+        return token_new(TOK_DOT, ".", start_line, start_col)
+    if ch == 40: // '('
+        return token_new(TOK_LPAREN, "(", start_line, start_col)
+    if ch == 41: // ')'
+        return token_new(TOK_RPAREN, ")", start_line, start_col)
+    if ch == 91: // '['
+        return token_new(TOK_LBRACKET, "[", start_line, start_col)
+    if ch == 93: // ']'
+        return token_new(TOK_RBRACKET, "]", start_line, start_col)
+    if ch == 123: // '{'
+        return token_new(TOK_LBRACE, "{", start_line, start_col)
+    if ch == 125: // '}'
+        return token_new(TOK_RBRACE, "}", start_line, start_col)
 
-    give token_new(TOK_IDENT, chr(ch), start_line, start_col)
+    if ch == 64: // '@' attribute: @c_abi, @naked, @interrupt, @interrupt_err, @packed
+        aname = ""
+        while lex.pos < lex.src_len and (lexer_is_alpha(lexer_peek(lex, 0)) == 1 or lexer_is_digit(lexer_peek(lex, 0)) == 1):
+            aname = aname + chr(lexer_advance(lex))
+        return token_new(TOK_IDENT, "__attr_" + aname, start_line, start_col)
 
-fn tokenize_source(src_text: str, base_directory: str): array:
+    if ch == 35 and lexer_peek(lex, 0) == 91: // '#[' attribute: #[packed], #[c_abi], etc.
+        lexer_advance(lex)
+        aname = ""
+        while lex.pos < lex.src_len and lexer_peek(lex, 0) != 93 and lexer_peek(lex, 0) != 10:
+            ach = lexer_advance(lex)
+            if ach != 32 and ach != 9:
+                aname = aname + chr(ach)
+        if lex.pos < lex.src_len and lexer_peek(lex, 0) == 93:
+            lexer_advance(lex)
+        return token_new(TOK_IDENT, "__attr_" + aname, start_line, start_col)
+
+    if ch < 32 or ch >= 127 or ch == 36 or ch == 59 or ch == 92 or ch == 96:
+        print("[Syntax Error] Unexpected character code ", ch, " at line ", start_line, ", col ", start_col)
+        g_lexer_errors = g_lexer_errors + 1
+    return token_new(TOK_IDENT, chr(ch), start_line, start_col)
+
+fn tokenize_source(src_text: int, base_directory: str): array:
     global TOK_EOF
     lex = lexer_new(src_text, base_directory)
     toks = []
     tok = lexer_next_token(lex)
-    jabtak tok.type != TOK_EOF:
+    while tok.type != TOK_EOF:
         toks.append(tok)
         tok = lexer_next_token(lex)
     toks.append(tok)
-    give toks
+    return toks

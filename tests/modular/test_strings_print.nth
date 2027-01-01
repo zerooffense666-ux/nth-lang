@@ -1,0 +1,5 @@
+msg = "Pure-NTH Modular Compiler M6"
+print(msg)
+print("Output count: ")
+print(42)
+return 0

@@ -74,15 +74,15 @@
       "patterns": [
         {
           "name": "constant.language.boolean.true.nth",
-          "match": "\\b(true|sahi)\\b"
+          "match": "\\b(true)\\b"
         },
         {
           "name": "constant.language.boolean.false.nth",
-          "match": "\\b(false|galat)\\b"
+          "match": "\\b(false)\\b"
         },
         {
           "name": "constant.language.null.nth",
-          "match": "\\b(null|none|khalil)\\b"
+          "match": "\\b(null|none|nil)\\b"
         },
         {
           "name": "constant.numeric.hex.nth",
@@ -106,15 +106,15 @@
       "patterns": [
         {
           "name": "keyword.control.conditional.nth",
-          "match": "\\b(agar|warna_agar|warna|if|else|elif|match|case)\\b"
+          "match": "\\b(if|else|elif|match|case|default)\\b"
         },
         {
           "name": "keyword.control.loop.nth",
-          "match": "\\b(jabtak|har|ke_liye|while|for|in|repeat)\\b"
+          "match": "\\b(while|for|in|repeat|do)\\b"
         },
         {
           "name": "keyword.control.flow.nth",
-          "match": "\\b(chhoro|agla|break|continue|pass)\\b"
+          "match": "\\b(break|stop|continue|skip|pass)\\b"
         },
         {
           "name": "keyword.control.return.nth",
@@ -126,7 +126,7 @@
       "patterns": [
         {
           "name": "keyword.declaration.function.nth",
-          "match": "\\b(banao|def|fn|func|function)\\b"
+          "match": "\\b(def|fn|mk|func|function)\\b"
         },
         {
           "name": "keyword.declaration.type.nth",
@@ -134,7 +134,7 @@
         },
         {
           "name": "keyword.other.for.nth",
-          "match": "\\b(for|as|is|extends|implements)\\b"
+          "match": "\\b(for|as|is|extends|implements|import|extern|global|unsafe|mut|defer|comptime)\\b"
         }
       ]
     },
@@ -170,7 +170,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.nth",
-          "match": "\\b(dikhao|print|println|input|len|length|range|assert|panic|exit|alloc|free|open|read|write|close|copy|clone)\\b"
+          "match": "\\b(print|println|input|ask|len|length|range|assert|panic|exit|alloc|free|open|read|write|close|copy|clone)\\b"
         },
         {
           "name": "support.class.builtin.nth",
@@ -182,7 +182,7 @@
       "patterns": [
         {
           "name": "keyword.operator.logical.nth",
-          "match": "\\b(and|or|not|aur|ya|nahi)\\b"
+          "match": "\\b(and|or|not)\\b"
         },
         {
           "name": "keyword.operator.comparison.nth",

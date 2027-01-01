@@ -6,7 +6,7 @@ Workspace: /home/zero/Documents/NTH/NTH-binary
 
 Systematically tests:
 1. Deeply nested expressions (exact crash boundary identification)
-2. Hindi/English mixed keyword programs (syntax & execution correctness)
+2. Unified English keyword programs (syntax & execution correctness)
 3. Complex f-strings with escaped quotes & format specifiers
 4. Multi-file recursive, circular, and diamond imports
 5. Modular core pipeline (src_nth/core) execution & memory safety
@@ -54,7 +54,7 @@ for depth in [10, 20, 30, 40, 45, 46, 47, 50, 100]:
     expr = "0"
     for i in range(1, depth + 1):
         expr = f"({i} + {expr})"
-    code = f"v = {expr}\nassert(v == {sum(range(1, depth + 1))}, 'match')\ndikhao('OK')\n"
+    code = f"v = {expr}\nassert(v == {sum(range(1, depth + 1))}, 'match')\nprint('OK')\n"
     tmp_src = f"/tmp/adversarial_nest_{depth}.nth"
     tmp_bin = f"/tmp/adversarial_nest_{depth}.bin"
     with open(tmp_src, "w") as f:
@@ -76,7 +76,7 @@ for depth in [10, 20, 30, 40, 45, 46, 47, 50, 100]:
             record("Deep Nesting", f"Depth_{depth}", False, f"Exited with error rc={rc}")
 
 # Unbalanced nested parens
-unbalanced_code = "v = (((((1 + 2 * 3))))\ndikhao(v)\n"
+unbalanced_code = "v = (((((1 + 2 * 3))))\nprint(v)\n"
 tmp_unbal = "/tmp/adversarial_unbalanced.nth"
 with open(tmp_unbal, "w") as f:
     f.write(unbalanced_code)
@@ -87,22 +87,22 @@ else:
     record("Deep Nesting Error Handling", "Unbalanced_Parens", False, f"Failed or crashed: rc={rc}")
 
 # -------------------------------------------------------------------------
-# Test 2: Hindi/English Mixed Keyword Programs
+# Test 2: Unified English Keyword Programs
 # -------------------------------------------------------------------------
-print("\n--- Test Suite 2: Hindi/English Mixed Keywords ---")
+print("\n--- Test Suite 2: Unified English Keywords ---")
 test_mixed_path = os.path.join(PROJECT_ROOT, "tests/adversarial/test_mixed_hindi_english.nth")
 rc, stdout, stderr, dur = run_cmd([NTH_BIN, test_mixed_path, "-run"], timeout=5)
 if rc == 0 and "[PASS]" in stdout:
-    record("Bilingual Keywords", "Basic_Mixed_Control_Flow", True, "Successfully compiled and executed arithmetic/loops/branches")
+    record("English Keywords", "Basic_Control_Flow_And_Identifiers", True, "Successfully compiled and executed arithmetic/loops/branches and unreserved bad/do")
 else:
-    record("Bilingual Keywords", "Basic_Mixed_Control_Flow", False, f"Failed: rc={rc}, err={stderr}")
+    record("English Keywords", "Basic_Control_Flow_And_Identifiers", False, f"Failed: rc={rc}, err={stderr}")
 
 test_adv_path = os.path.join(PROJECT_ROOT, "tests/adversarial/test_mixed_advanced.nth")
 rc, stdout, stderr, dur = run_cmd([NTH_BIN, test_adv_path, "-run"], timeout=5)
 if rc == 0 and "[PASS]" in stdout:
-    record("Bilingual Keywords", "Advanced_Struct_Enum_Match_Defer_TryCatch", True, "dhancha, soochi, milao, stithi, baad_me, koshish executed perfectly")
+    record("English Keywords", "Advanced_Struct_Enum_Match_Defer_TryCatch", True, "struct, enum, match, case, defer, try/catch executed perfectly")
 else:
-    record("Bilingual Keywords", "Advanced_Struct_Enum_Match_Defer_TryCatch", False, f"Failed: rc={rc}, err={stderr}")
+    record("English Keywords", "Advanced_Struct_Enum_Match_Defer_TryCatch", False, f"Failed: rc={rc}, err={stderr}")
 
 # -------------------------------------------------------------------------
 # Test 3: Complex f-strings with Escapes & Format Specifiers

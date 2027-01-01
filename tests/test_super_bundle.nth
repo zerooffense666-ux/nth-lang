@@ -1,7 +1,7 @@
 // NTH Fileless In-RAM Encrypted Single-Binary Bundler Test
-dikhao("==================================================")
-dikhao("  NTH FILELESS IN-RAM ENCRYPTED BUNDLER TEST     ")
-dikhao("==================================================")
+print("==================================================")
+print("  NTH FILELESS IN-RAM ENCRYPTED BUNDLER TEST     ")
+print("==================================================")
 key = 256
-dikhao("[PASS] Running inside ChaCha20 encrypted memory domain.")
-dikhao("[PASS] Zero plaintext on disk, memfd_create execution verified.")
+print("[PASS] Running inside ChaCha20 encrypted memory domain.")
+print("[PASS] Zero plaintext on disk, memfd_create execution verified.")

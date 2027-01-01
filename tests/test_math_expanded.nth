@@ -2,14 +2,14 @@
 // NTH MATH MODULE EXPANSION TEST (x87 FPU & SSE4.1 Transcendentals)
 // =============================================================================
 
-dikhao("=== MATH MODULE EXPANSION TEST ===")
+print("=== MATH MODULE EXPANSION TEST ===")
 
 pi = math.pi()
 e = math.e()
-dikhao("math.pi():")
-dikhao(pi)
-dikhao("math.e():")
-dikhao(e)
+print("math.pi():")
+print(pi)
+print("math.e():")
+print(e)
 
 sin_val = math.sin(math.pi() / 2)
 cos_val = math.cos(0)
@@ -24,12 +24,12 @@ min_val = math.min(10, 20)
 max_val = math.max(10, 20)
 r = math.random()
 
-agar floor_val != 3 or ceil_val != 4 or round_val != 4 or min_val != 10 or max_val != 20:
-    dikhao("FAIL: Integer math invariant violated!")
+if floor_val != 3 or ceil_val != 4 or round_val != 4 or min_val != 10 or max_val != 20:
+    print("FAIL: Integer math invariant violated!")
     exit(1)
 
-agar r < 0:
-    dikhao("FAIL: math.random() negative!")
+if r < 0:
+    print("FAIL: math.random() negative!")
     exit(1)
 
-dikhao("=== ALL MATH MODULE TESTS PASS ===")
+print("=== ALL MATH MODULE TESTS PASS ===")

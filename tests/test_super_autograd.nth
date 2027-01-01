@@ -1,14 +1,14 @@
 // =============================================================================
 // NTH SUPER TEST: REVERSE-MODE AUTO-GRAD TENSOR ENGINE (tests/test_super_autograd.nth)
-// Tests: Computational Graph, Chain Rule Gradient Accumulation, Bilingual Parity
+// Tests: Computational Graph, Chain Rule Gradient Accumulation, SGD Optimization
 // =============================================================================
 
 import "lib/autograd.nth"
 
 fn test_autograd():
-    dikhao("==================================================================")
-    dikhao("  NTH SOVEREIGN AI & REVERSE-MODE AUTO-GRAD TENSOR ENGINE TEST    ")
-    dikhao("==================================================================")
+    print("==================================================================")
+    print("  NTH SOVEREIGN AI & REVERSE-MODE AUTO-GRAD TENSOR ENGINE TEST    ")
+    print("==================================================================")
 
     // 1. Analytical Gradient Test:
     // f(x, y) = (x * y) + y^2
@@ -25,11 +25,11 @@ fn test_autograd():
     loss = val_add(g, xy, y2)
 
     f_val = g.nodes[loss].data
-    dikhao("[Autograd] Forward Loss value f(3.0, 2.0) = ", f_val, " (Expected: 10000)")
-    agar f_val == 10000:
-        dikhao("  -> PASS: Forward evaluation matched analytical value (10.0)")
-    warna:
-        dikhao("  -> FAIL: Forward calculation mismatch")
+    print("[Autograd] Forward Loss value f(3.0, 2.0) = ", f_val, " (Expected: 10000)")
+    if f_val == 10000:
+        print("  -> PASS: Forward evaluation matched analytical value (10.0)")
+    else:
+        print("  -> FAIL: Forward calculation mismatch")
         exit(1)
 
     // Run Reverse-Mode Automatic Differentiation
@@ -37,44 +37,44 @@ fn test_autograd():
 
     grad_x = g.nodes[x].grad
     grad_y = g.nodes[y].grad
-    dikhao("[Autograd] Computed Gradient df/dx = ", grad_x, " (Expected: 2000)")
-    dikhao("[Autograd] Computed Gradient df/dy = ", grad_y, " (Expected: 7000)")
+    print("[Autograd] Computed Gradient df/dx = ", grad_x, " (Expected: 2000)")
+    print("[Autograd] Computed Gradient df/dy = ", grad_y, " (Expected: 7000)")
 
-    agar grad_x == 2000 and grad_y == 7000:
-        dikhao("  -> PASS: Reverse-mode Backpropagation gradients mathematically exact!")
-    warna:
-        dikhao("  -> FAIL: Gradient propagation incorrect")
+    if grad_x == 2000 and grad_y == 7000:
+        print("  -> PASS: Reverse-mode Backpropagation gradients mathematically exact!")
+    else:
+        print("  -> FAIL: Gradient propagation incorrect")
         exit(1)
 
-    // 2. Hindi Bilingual Parity Test
-    g_hi = graph_banao()
-    w = val_banao(g_hi, 0)       // Initial weight = 0.0
-    target = val_banao(g_hi, 5000) // Target value = 5.0
+    // 2. SGD Gradient Descent Loss Test
+    g_opt = graph_new()
+    w = val_new(g_opt, 0)       // Initial weight = 0.0
+    target = val_new(g_opt, 5000) // Target value = 5.0
 
     // Loss = (w - target)^2
-    diff = val_ghatao(g_hi, w, target)
-    l_hi = val_varg(g_hi, diff)
-    swatah_dhal_chalao(g_hi, l_hi)
+    diff = val_sub(g_opt, w, target)
+    l_opt = val_pow2(g_opt, diff)
+    val_backward(g_opt, l_opt)
 
-    init_grad = g_hi.nodes[w].grad
-    dikhao("[Hindi Autograd] Prarambhik Loss dL/dw = ", init_grad, " (Expected: -10000)")
-    agar init_grad == -10000:
-        dikhao("  -> PASS: Hindi Autograd keywords and chain-rule verified!")
-    warna:
-        dikhao("  -> FAIL: Hindi Autograd computation error")
+    init_grad = g_opt.nodes[w].grad
+    print("[Autograd] Initial Loss dL/dw = ", init_grad, " (Expected: -10000)")
+    if init_grad == -10000:
+        print("  -> PASS: Autograd SGD chain-rule verified!")
+    else:
+        print("  -> FAIL: Autograd computation error")
         exit(1)
 
     // 3. Optimization Step: SGD step towards target 5.0
     lr = 200 // learning rate = 0.2
-    wajan_badlo(g_hi, w, lr)
-    new_w = g_hi.nodes[w].data
-    dikhao("[Optimizer] Weight updated via SGD: w = ", new_w, " (Stepped from 0 towards 5000)")
-    agar new_w > 0:
-        dikhao("  -> PASS: Gradient descent step correctly minimized loss!")
-    warna:
-        dikhao("  -> FAIL: Optimizer step failed")
+    val_step_sgd(g_opt, w, lr)
+    new_w = g_opt.nodes[w].data
+    print("[Optimizer] Weight updated via SGD: w = ", new_w, " (Stepped from 0 towards 5000)")
+    if new_w > 0:
+        print("  -> PASS: Gradient descent step correctly minimized loss!")
+    else:
+        print("  -> FAIL: Optimizer step failed")
         exit(1)
 
-    dikhao("\n[SUCCESS] NTH Sovereign AI & Reverse-Mode Auto-Grad Engine Verified (Zero External Deps)!")
+    print("\n[SUCCESS] NTH Sovereign AI & Reverse-Mode Auto-Grad Engine Verified (Zero External Deps)!")
 
 test_autograd()

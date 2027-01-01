@@ -16,11 +16,11 @@ fn test_levenshtein():
     // Case insensitivity
     assert(nth_levenshtein("HELLO", "hello") == 0)
     // Typo suggestion
-    sugg1 = nth_suggest_candidate("banoa", [])
-    assert(sugg1 == "banao")
-    sugg2 = nth_suggest_candidate("japtak", [])
-    assert(sugg2 == "jabtak")
-    dikhao("[PASS] 1. Levenshtein distance & typo suggestions verified")
+    sugg1 = nth_suggest_candidate("whlie", [])
+    assert(sugg1 == "while")
+    sugg2 = nth_suggest_candidate("retrn", [])
+    assert(sugg2 == "return")
+    print("[PASS] 1. Levenshtein distance & typo suggestions verified")
 
 fn test_cli_parsing():
     // Default
@@ -49,7 +49,7 @@ fn test_cli_parsing():
     assert(cfg3.hot_reload == 1)
     assert(cfg3.time_travel == 1)
 
-    dikhao("[PASS] 2. 15-Command CLI matrix & 25+ flags parsed accurately")
+    print("[PASS] 2. 15-Command CLI matrix & 25+ flags parsed accurately")
 
 fn test_repl_classifiers():
     // Multiline starts
@@ -65,24 +65,24 @@ fn test_repl_classifiers():
     assert(repl_is_assignment("x <= 42") == 0)
     assert(repl_is_assignment("x >= 42") == 0)
 
-    dikhao("[PASS] 3. REPL multi-line block & assignment classifiers verified")
+    print("[PASS] 3. REPL multi-line block & assignment classifiers verified")
 
 fn test_diagnostic_formatting():
     // Verify compact and visual modes format without throwing
     print_diagnostic("test.nth", 12, 5, "Syntax error", "    fn main(", 4, "fn", 1)
     print_diagnostic("test.nth", 12, 5, "Syntax error", "    fn main(", 4, "fn", 0)
-    dikhao("[PASS] 4. ANSI Rust-grade visual & compact diagnostics verified")
+    print("[PASS] 4. ANSI Rust-grade visual & compact diagnostics verified")
 
 fn main():
-    dikhao("==================================================================")
-    dikhao("  MILESTONE 2 VERIFICATION SUITE: CLI, DIAGNOSTICS & REPL         ")
-    dikhao("==================================================================")
+    print("==================================================================")
+    print("  MILESTONE 2 VERIFICATION SUITE: CLI, DIAGNOSTICS & REPL         ")
+    print("==================================================================")
     test_levenshtein()
     test_cli_parsing()
     test_repl_classifiers()
     test_diagnostic_formatting()
-    dikhao("==================================================================")
-    dikhao("  ALL MILESTONE 2 TESTS 100% VERIFIED! [PASS]                     ")
-    dikhao("==================================================================")
+    print("==================================================================")
+    print("  ALL MILESTONE 2 TESTS 100% VERIFIED! [PASS]                     ")
+    print("==================================================================")
 
 main()

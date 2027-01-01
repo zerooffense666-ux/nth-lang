@@ -1,4 +1,0 @@
-x = 100
-y = 250
-dikhao("Testing Stage-2 Variable Storage and Compilation!")
-dikhao("Math and stack frames compiled natively!")

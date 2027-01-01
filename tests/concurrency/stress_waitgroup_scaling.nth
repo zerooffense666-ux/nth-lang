@@ -1,0 +1,100 @@
+// =============================================================================
+// STRESS TEST: stress_waitgroup_scaling.nth
+// FEATURE: R5 - WaitGroup Scaling & Cyclic Re-use under 16-Thread Contention
+// =============================================================================
+
+import "lib/channel.nth"
+
+struct WGScaleTaskConfig:
+    waitgroup: WaitGroup
+    shared_counter: int
+    worker_id: int
+    iterations: int
+
+fn wg_scale_worker(cfg):
+    wg = cfg.waitgroup
+    c_ptr = cfg.shared_counter
+    iters = cfg.iterations
+    
+    i = 0
+    while i < iters:
+        atomic.fetch_add(c_ptr, 1)
+        i = i + 1
+        
+    wg_done(wg)
+
+// -----------------------------------------------------------------------------
+// Cycle 1: 16 Concurrent Worker Threads x 2,000 Iterations = 32,000 Updates
+// -----------------------------------------------------------------------------
+print("Testing Cycle 1: 16 concurrent workers...")
+
+counter_mem = raw.alloc(8)
+poke64(counter_mem, 0)
+
+wg = wg_make()
+NUM_WORKERS_1 = 16
+ITERS_1 = 2000
+
+wg_add(wg, NUM_WORKERS_1)
+
+i = 1
+while i <= NUM_WORKERS_1:
+    cfg = WGScaleTaskConfig(wg, counter_mem, i, ITERS_1)
+    spawn(wg_scale_worker, cfg)
+    i = i + 1
+
+wg_wait(wg)
+
+c1_val = atomic.load(counter_mem)
+print("  Cycle 1 Counter: ", c1_val)
+assert(c1_val == 32000, "Cycle 1 must reach exactly 32,000 updates")
+
+// -----------------------------------------------------------------------------
+// Cycle 2: Reuse same WaitGroup for 8 Workers x 5,000 Iterations = +40,000 Updates
+// -----------------------------------------------------------------------------
+print("Testing Cycle 2: Reusing WaitGroup with 8 workers x 5,000 iterations...")
+
+NUM_WORKERS_2 = 8
+ITERS_2 = 5000
+
+wg_add(wg, NUM_WORKERS_2)
+
+i = 1
+while i <= NUM_WORKERS_2:
+    cfg = WGScaleTaskConfig(wg, counter_mem, i, ITERS_2)
+    spawn(wg_scale_worker, cfg)
+    i = i + 1
+
+wg_wait(wg)
+
+c2_val = atomic.load(counter_mem)
+print("  Cycle 2 Counter: ", c2_val)
+assert(c2_val == 72000, "Cycle 2 must reach exactly 72,000 cumulative updates")
+
+// -----------------------------------------------------------------------------
+// Cycle 3: Chunked wg_add (+5 then +5) with 10 Workers x 1,000 Iterations = +10,000 Updates
+// -----------------------------------------------------------------------------
+print("Testing Cycle 3: Chunked wg_add (+5, +5) with 10 workers...")
+
+wg_add(wg, 5)
+wg_add(wg, 5)
+
+NUM_WORKERS_3 = 10
+ITERS_3 = 1000
+
+i = 1
+while i <= NUM_WORKERS_3:
+    cfg = WGScaleTaskConfig(wg, counter_mem, i, ITERS_3)
+    spawn(wg_scale_worker, cfg)
+    i = i + 1
+
+wg_wait(wg)
+
+c3_val = atomic.load(counter_mem)
+print("  Cycle 3 Counter: ", c3_val)
+assert(c3_val == 82000, "Cycle 3 must reach exactly 82,000 cumulative updates")
+
+wg_free(wg)
+raw.free(counter_mem)
+
+print("[PASS] stress_waitgroup_scaling verified successfully")

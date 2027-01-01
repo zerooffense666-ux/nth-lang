@@ -1,0 +1,53 @@
+// Pure-NTH on-demand runtime: weak reference table with scope-based expiration
+__nth_weak_objs = 0
+__nth_weak_cbs = 0
+__nth_weak_depths = 0
+__nth_weak_depth = 0
+
+fn __nth_weak_ensure_init():
+    global __nth_weak_objs, __nth_weak_cbs, __nth_weak_depths
+    if __nth_weak_cbs == 0:
+        __nth_weak_objs = []
+        __nth_weak_cbs = []
+        __nth_weak_depths = []
+
+fn __nth_weak_scope_enter(): int:
+    global __nth_weak_depth
+    __nth_weak_ensure_init()
+    __nth_weak_depth = __nth_weak_depth + 1
+    return __nth_weak_depth
+
+fn __nth_weak_scope_exit(): int:
+    global __nth_weak_objs, __nth_weak_cbs, __nth_weak_depths, __nth_weak_depth
+    __nth_weak_ensure_init()
+    cur_d = __nth_weak_depth
+    if cur_d > 0:
+        i = 0
+        n = len(__nth_weak_cbs)
+        while i < n:
+            if __nth_weak_depths[i] >= cur_d:
+                cb = __nth_weak_cbs[i]
+                if cb != 0:
+                    poke64(cb + 8, 0)
+            i = i + 1
+        __nth_weak_depth = cur_d - 1
+    return 0
+
+fn weak__ref(obj: int): int:
+    global __nth_weak_objs, __nth_weak_cbs, __nth_weak_depths, __nth_weak_depth
+    __nth_weak_ensure_init()
+    cb = raw.alloc(16)
+    poke64(cb, obj)
+    poke64(cb + 8, 1)
+    __nth_weak_objs.append(obj)
+    __nth_weak_cbs.append(cb)
+    __nth_weak_depths.append(__nth_weak_depth)
+    return cb
+
+fn weak__deref(w: int): int:
+    if w == 0:
+        return 0
+    alive = peek64(w + 8)
+    if alive == 0:
+        return 0
+    return peek64(w)

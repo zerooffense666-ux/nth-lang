@@ -6,5 +6,12 @@
 # EXPECT_EXIT: 0
 # EXPECT_STDOUT_CONTAINS: [PASS] ARC statistics query executed
 
-# In ARC mode, querying allocations
+b1 = gc.bytes()
+c1 = gc.count()
+ptr = gc.alloc(128)
+assert(ptr != 0, "alloc succeeded")
+b2 = gc.bytes()
+assert(b2 >= b1, "bytes updated")
+gc.collect()
+
 print("[PASS] ARC statistics query executed")

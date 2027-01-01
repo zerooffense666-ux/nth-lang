@@ -1,0 +1,140 @@
+// =============================================================================
+// NTH SOVEREIGN SYSTEMS LIBRARY: KERNEL TUN/TAP DRIVER (lib/net/tun.nth)
+// Pure-NTH Kernel Virtual Network Interface Driver (/dev/net/tun)
+// 100% Sovereign Implementation | Zero C / Zero External Network Daemons
+// =============================================================================
+
+// Linux TUN/TAP Flags & IOCTLs
+global IFF_TUN = 1           // 0x0001 - TUN device (Layer 3 IP packets)
+global IFF_TAP = 2           // 0x0002 - TAP device (Layer 2 Ethernet frames)
+global IFF_NO_PI = 4096      // 0x1000 - No Packet Information header (raw IP/Eth)
+
+// IOCTL command for setting interface: TUNSETIFF = _IOW('T', 202, int) = 0x400454CA
+// In 32-bit/64-bit Linux: 0x400454CA
+global TUNSETIFF = 1074025674
+
+struct TunDevice:
+    fd: int
+    name: str
+    is_tap: int
+    is_active: int
+
+// -----------------------------------------------------------------------------
+// Open and Configure Virtual Interface via /dev/net/tun & ioctl
+// -----------------------------------------------------------------------------
+fn tun_open(name: str, is_tap: int): TunDevice:
+    global IFF_TUN, IFF_TAP, IFF_NO_PI, TUNSETIFF
+    dev_path = "/dev/net/tun"
+
+    // Convert path to mmap null-terminated string
+    path_len = len(dev_path)
+    path_buf = syscall(9, 0, 64, 3, 34, -1, 0)
+    if path_buf <= 0:
+        return TunDevice(-1, name, is_tap, 0)
+
+    i = 0
+    while i < path_len:
+        poke(path_buf + i, dev_path[i])
+        i = i + 1
+    poke(path_buf + path_len, 0)
+
+    // Linux syscall 2 = sys_open(path, O_RDWR = 2)
+    fd = syscall(2, path_buf, 2, 0, 0, 0)
+    syscall(11, path_buf, 64, 0, 0, 0) // munmap
+
+    if fd < 0:
+        return TunDevice(-1, name, is_tap, 0)
+
+    // Prepare struct ifreq (40 bytes):
+    // 0..15: ifr_name (16 bytes)
+    // 16..17: ifr_flags (2 bytes, 16-bit)
+    ifr_buf = syscall(9, 0, 64, 3, 34, -1, 0)
+    if ifr_buf <= 0:
+        syscall(3, fd, 0, 0, 0, 0) // close
+        return TunDevice(-1, name, is_tap, 0)
+
+    // Clear 40 bytes
+    k = 0
+    while k < 40:
+        poke(ifr_buf + k, 0)
+        k = k + 1
+
+    // Write name (up to 15 chars)
+    name_len = len(name)
+    ni = 0
+    while ni < 15 and ni < name_len:
+        poke(ifr_buf + ni, name[ni])
+        ni = ni + 1
+
+    // Flags: (is_tap ? IFF_TAP : IFF_TUN) | IFF_NO_PI
+    flags = IFF_TUN | IFF_NO_PI
+    if is_tap == 1:
+        flags = IFF_TAP | IFF_NO_PI
+
+    poke(ifr_buf + 16, flags & 255)
+    poke(ifr_buf + 17, (flags >> 8) & 255)
+
+    // Linux syscall 16 = sys_ioctl(fd, TUNSETIFF, ifr_buf)
+    res = syscall(16, fd, TUNSETIFF, ifr_buf, 0, 0)
+    syscall(11, ifr_buf, 64, 0, 0, 0) // munmap
+
+    if res < 0:
+        syscall(3, fd, 0, 0, 0, 0)
+        return TunDevice(-1, name, is_tap, 0)
+
+    return TunDevice(fd, name, is_tap, 1)
+
+// -----------------------------------------------------------------------------
+// Write Packet to Virtual Interface (Packet Transmission into Kernel)
+// -----------------------------------------------------------------------------
+fn tun_write(dev: TunDevice, packet: array): int:
+    if dev.is_active == 0 or dev.fd < 0:
+        return -1
+
+    n = len(packet)
+    buf = syscall(9, 0, n + 16, 3, 34, -1, 0)
+    if buf <= 0:
+        return -2
+
+    i = 0
+    while i < n:
+        poke(buf + i, packet[i])
+        i = i + 1
+
+    // Linux syscall 1 = sys_write(dev.fd, buf, n)
+    sent = syscall(1, dev.fd, buf, n, 0, 0)
+    syscall(11, buf, n + 16, 0, 0, 0)
+    return sent
+
+// -----------------------------------------------------------------------------
+// Read Packet from Virtual Interface (Packet Reception from Kernel)
+// -----------------------------------------------------------------------------
+fn tun_read(dev: TunDevice, max_len: int): array:
+    pkt = []
+    if dev.is_active == 0 or dev.fd < 0:
+        return pkt
+
+    buf = syscall(9, 0, max_len + 16, 3, 34, -1, 0)
+    if buf <= 0:
+        return pkt
+
+    // Linux syscall 0 = sys_read(dev.fd, buf, max_len)
+    recvd = syscall(0, dev.fd, buf, max_len, 0, 0)
+    if recvd > 0:
+        i = 0
+        while i < recvd:
+            pkt.append(peek(buf + i) & 255)
+            i = i + 1
+
+    syscall(11, buf, max_len + 16, 0, 0, 0)
+    return pkt
+
+// -----------------------------------------------------------------------------
+// Close and Destroy Virtual Interface
+// -----------------------------------------------------------------------------
+fn tun_close(dev: TunDevice): int:
+    if dev.is_active == 1 and dev.fd >= 0:
+        syscall(3, dev.fd, 0, 0, 0, 0)
+        dev.is_active = 0
+        return 1
+    return 0

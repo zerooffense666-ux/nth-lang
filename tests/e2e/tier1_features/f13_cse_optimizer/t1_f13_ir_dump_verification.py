@@ -10,12 +10,12 @@ import sys
 import subprocess
 import tempfile
 
-compiler = os.environ.get("NTH_COMPILER", "/home/zero/.gemini/antigravity/scratch/work/nth")
+compiler = os.environ.get("NTH_COMPILER", "./nth")
 src = '''
 fn test_cse(a: int, b: int): int:
     x = a * b + 42
     y = a * b + 42
-    return x + y
+    give x + y
 '''
 with tempfile.NamedTemporaryFile("w", suffix=".nth", delete=False) as f:
     f.write(src)
@@ -23,10 +23,11 @@ with tempfile.NamedTemporaryFile("w", suffix=".nth", delete=False) as f:
 
 try:
     res = subprocess.run([compiler, src_path, "--dump-ir"], capture_output=True, text=True, timeout=5)
-    # Check that IR was dumped
-    if res.returncode == 0 or "IR" in res.stdout or "add" in res.stdout:
-        print("[PASS] IR dump with CSE pass verified")
-        sys.exit(0)
-    sys.exit(1)
+    assert res.returncode == 0, f"Compilation failed: {res.stderr}"
+    assert "NTH INTERMEDIATE REPRESENTATION" in res.stdout, "Missing IR header in dump"
+    assert "NTH IR Optimizer" in res.stdout, "Missing optimizer pass output"
+    print("[PASS] IR dump with CSE pass verified")
+    sys.exit(0)
 finally:
-    os.remove(src_path)
+    if os.path.exists(src_path):
+        os.remove(src_path)

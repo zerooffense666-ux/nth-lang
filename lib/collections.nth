@@ -11,44 +11,44 @@ struct Vector:
 
 fn vec_new(): Vector:
     d = []
-    give Vector(d)
+    return Vector(d)
 
 fn vec_push(v: Vector, val: int): int:
     it = v.items
     it.append(val)
-    give len(it)
+    return len(it)
 
 fn vec_pop(v: Vector): int:
     it = v.items
-    agar len(it) == 0:
-        give -1
+    if len(it) == 0:
+        return -1
     last_idx = len(it) - 1
     val = it[last_idx]
     
     new_items = []
     i = 0
-    jabtak i < last_idx:
+    while i < last_idx:
         new_items.append(it[i])
         i = i + 1
     v.items = new_items
-    give val
+    return val
 
 fn vec_get(v: Vector, idx: int): int:
     it = v.items
-    agar idx < 0 or idx >= len(it):
-        give -1
-    give it[idx]
+    if idx < 0 or idx >= len(it):
+        return -1
+    return it[idx]
 
 fn vec_set(v: Vector, idx: int, val: int): int:
     it = v.items
-    agar idx < 0 or idx >= len(it):
-        give 0
+    if idx < 0 or idx >= len(it):
+        return 0
     it[idx] = val
-    give 1
+    return 1
 
 fn vec_len(v: Vector): int:
     it = v.items
-    give len(it)
+    return len(it)
 
 // =============================================================================
 // 2. FIFO QUEUE
@@ -58,35 +58,35 @@ struct Queue:
 
 fn queue_new(): Queue:
     d = []
-    give Queue(d)
+    return Queue(d)
 
 fn queue_enqueue(q: Queue, val: int): int:
     it = q.items
     it.append(val)
-    give len(it)
+    return len(it)
 
 fn queue_dequeue(q: Queue): int:
     it = q.items
-    agar len(it) == 0:
-        give -1
+    if len(it) == 0:
+        return -1
     val = it[0]
     new_items = []
     i = 1
-    jabtak i < len(it):
+    while i < len(it):
         new_items.append(it[i])
         i = i + 1
     q.items = new_items
-    give val
+    return val
 
 fn queue_peek(q: Queue): int:
     it = q.items
-    agar len(it) == 0:
-        give -1
-    give it[0]
+    if len(it) == 0:
+        return -1
+    return it[0]
 
 fn queue_len(q: Queue): int:
     it = q.items
-    give len(it)
+    return len(it)
 
 // =============================================================================
 // 3. LIFO STACK
@@ -96,39 +96,39 @@ struct Stack:
 
 fn stack_new(): Stack:
     d = []
-    give Stack(d)
+    return Stack(d)
 
 fn stack_push(s: Stack, val: int): int:
     it = s.items
     it.append(val)
-    give len(it)
+    return len(it)
 
 fn stack_pop(s: Stack): int:
     it = s.items
-    agar len(it) == 0:
-        give -1
+    if len(it) == 0:
+        return -1
     last_idx = len(it) - 1
     val = it[last_idx]
     
     new_items = []
     i = 0
-    jabtak i < last_idx:
+    while i < last_idx:
         new_items.append(it[i])
         i = i + 1
     s.items = new_items
-    give val
+    return val
 
 fn stack_peek(s: Stack): int:
     it = s.items
-    agar len(it) == 0:
-        give -1
-    give it[len(it) - 1]
+    if len(it) == 0:
+        return -1
+    return it[len(it) - 1]
 
 fn stack_is_empty(s: Stack): int:
     it = s.items
-    agar len(it) == 0:
-        give 1
-    give 0
+    if len(it) == 0:
+        return 1
+    return 0
 
 // =============================================================================
 // 4. HASH MAP (Key-Value Store)
@@ -142,40 +142,40 @@ struct HashMap:
 
 fn map_new(): HashMap:
     d = []
-    give HashMap(d)
+    return HashMap(d)
 
 fn map_put(m: HashMap, key: str, val: int): int:
     ent = m.entries
     i = 0
-    jabtak i < len(ent):
+    while i < len(ent):
         entry = ent[i]
-        agar entry.key == key:
+        if entry.key == key:
             entry.val = val
-            give 1
+            return 1
         i = i + 1
     ent.append(MapEntry(key, val))
-    give 1
+    return 1
 
 fn map_get(m: HashMap, key: str, default_val: int): int:
     ent = m.entries
     i = 0
-    jabtak i < len(ent):
+    while i < len(ent):
         entry = ent[i]
-        agar entry.key == key:
-            give entry.val
+        if entry.key == key:
+            return entry.val
         i = i + 1
-    give default_val
+    return default_val
 
 fn map_contains(m: HashMap, key: str): int:
     ent = m.entries
     i = 0
-    jabtak i < len(ent):
+    while i < len(ent):
         entry = ent[i]
-        agar entry.key == key:
-            give 1
+        if entry.key == key:
+            return 1
         i = i + 1
-    give 0
+    return 0
 
 fn map_len(m: HashMap): int:
     ent = m.entries
-    give len(ent)
+    return len(ent)

@@ -1,0 +1,296 @@
+# =============================================================================
+# TEST: test_challenger_stress.nth
+# FEATURE: Milestone M3 Adversarial Empirical Challenge Suite
+# MILESTONE: M3
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [CHALLENGER_PASS] All FFI stress tests passed
+# =============================================================================
+
+extern "tests/ffi/challenger_oracle.so":
+    fn c_naked_align_0() -> i64
+    fn c_naked_align_7_gp(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64) -> i64
+    fn c_naked_align_8_gp(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, a8: i64) -> i64
+    fn c_naked_align_9_gp(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, a8: i64, a9: i64) -> i64
+    fn c_naked_align_10_gp(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, a8: i64, a9: i64, a10: i64) -> i64
+    fn c_sum16_gp(a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, a8: i64, a9: i64, a10: i64, a11: i64, a12: i64, a13: i64, a14: i64, a15: i64, a16: i64) -> i64
+    fn c_sum9_fp_exact(f1: f64, f2: f64, f3: f64, f4: f64, f5: f64, f6: f64, f7: f64, f8: f64, f9: f64) -> f64
+    fn c_sum11_fp_exact(f1: f64, f2: f64, f3: f64, f4: f64, f5: f64, f6: f64, f7: f64, f8: f64, f9: f64, f10: f64, f11: f64) -> f64
+    fn c_sum16_fp_exact(f1: f64, f2: f64, f3: f64, f4: f64, f5: f64, f6: f64, f7: f64, f8: f64, f9: f64, f10: f64, f11: f64, f12: f64, f13: f64, f14: f64, f15: f64, f16: f64) -> f64
+    fn c_mixed_7gp_9fp(i1: i64, f1: f64, i2: i64, f2: f64, i3: i64, f3: f64, i4: i64, f4: f64, i5: i64, f5: f64, i6: i64, f6: f64, i7: i64, f7: f64, f8: f64, f9: f64) -> i64
+    fn c_mixed_7gp_10fp_odd(i1: i64, f1: f64, i2: i64, f2: f64, i3: i64, f3: f64, i4: i64, f4: f64, i5: i64, f5: f64, i6: i64, f6: f64, i7: i64, f7: f64, f8: f64, f9: f64, f10: f64) -> i64
+    fn c_mixed_8gp_9fp_odd(i1: i64, f1: f64, i2: i64, f2: f64, i3: i64, f3: f64, i4: i64, f4: f64, i5: i64, f5: f64, i6: i64, f6: f64, i7: i64, f7: f64, i8: i64, f8: f64, f9: f64) -> i64
+    fn c_stress_sse_store(count: i64) -> i64
+    fn c_echo_i64(x: i64) -> i64
+    fn c_echo_i32(x: i32) -> i32
+    fn c_get_i64_max() -> i64
+    fn c_get_i64_min() -> i64
+    fn c_get_i32_max() -> i32
+    fn c_get_i32_min() -> i32
+    fn c_add_i64_exact(a: i64, b: i64) -> i64
+    fn c_echo_f64(x: f64) -> f64
+    fn c_echo_f32(x: f32) -> f32
+    fn c_is_nan_f64(x: f64) -> i32
+    fn c_is_inf_f64(x: f64) -> i32
+    fn c_is_nan_f32(x: f32) -> i32
+    fn c_is_inf_f32(x: f32) -> i32
+    fn c_get_nan_f64() -> f64
+    fn c_get_pos_inf_f64() -> f64
+    fn c_get_neg_inf_f64() -> f64
+    fn c_get_denorm_f64() -> f64
+    fn c_get_nan_f32() -> f32
+    fn c_get_pos_inf_f32() -> f32
+    fn c_get_neg_inf_f32() -> f32
+    fn c_echo_str(s: str) -> str
+    fn c_get_null_str() -> str
+    fn c_is_null_ptr(p: ptr) -> i64
+    fn c_fill_pattern(buf: ptr, len: i64, seed: i64) -> void
+    fn c_verify_pattern(buf: ptr, len: i64, seed: i64) -> i64
+    fn c_variadic_sum_ints(count: i32, ...) -> i64
+    fn c_variadic_sum_doubles(count: i32, ...) -> f64
+
+print("[CHALLENGER] Starting FFI Empirical Stress Verification...")
+
+# -----------------------------------------------------------------------------
+# 1. 16-BYTE STACK ALIGNMENT & GP OVERFLOW (NAKED ASM ORACLES)
+# -----------------------------------------------------------------------------
+res_a0 = c_naked_align_0()
+if res_a0 != 100:
+    raise "c_naked_align_0 failed: stack misaligned"
+
+# 7 GP args: 1 stack arg (odd overflow)
+res_a7 = c_naked_align_7_gp(1, 2, 3, 4, 5, 6, 7)
+if res_a7 != 100:
+    raise "c_naked_align_7_gp failed"
+
+# 8 GP args: 2 stack args (even overflow)
+res_a8 = c_naked_align_8_gp(10, 20, 30, 40, 50, 60, 70, 80)
+if res_a8 != 100:
+    raise "c_naked_align_8_gp failed"
+
+# 9 GP args: 3 stack args (odd overflow)
+res_a9 = c_naked_align_9_gp(1, 2, 3, 4, 5, 6, 7, 8, 9)
+if res_a9 != 100:
+    raise "c_naked_align_9_gp failed"
+
+# 10 GP args: 4 stack args (even overflow)
+res_a10 = c_naked_align_10_gp(100, 200, 300, 400, 500, 600, 700, 800, 900, 1000)
+if res_a10 != 100:
+    raise "c_naked_align_10_gp failed"
+
+# 16 GP args: 10 stack args
+res_s16 = c_sum16_gp(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
+# sum(1..16) = 136
+if res_s16 != 136:
+    raise "c_sum16_gp value mismatch"
+
+# -----------------------------------------------------------------------------
+# 2. HARDWARE SSE 16-BYTE ALIGNMENT STRESS
+# -----------------------------------------------------------------------------
+# Runs 5000 iterations of _mm_store_ps (movaps). Faults if stack misaligned.
+sse_res = c_stress_sse_store(5000)
+if sse_res != 12:
+    raise "c_stress_sse_store failed"
+
+# -----------------------------------------------------------------------------
+# 3. FLOATING POINT OVERFLOW & ALIGNMENT
+# -----------------------------------------------------------------------------
+# 9 FP args: 8 in XMM0..XMM7, 1 on stack (odd overflow)
+f9_sum = c_sum9_fp_exact(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0)
+if f9_sum != 45.0:
+    raise "c_sum9_fp_exact failed"
+
+# 11 FP args: 8 in XMM, 3 on stack (odd overflow)
+f11_sum = c_sum11_fp_exact(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 3.0, 4.0)
+if f11_sum != 17.0:
+    raise "c_sum11_fp_exact failed"
+
+# 16 FP args: 8 in XMM, 8 on stack (even overflow)
+f16_sum = c_sum16_fp_exact(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0)
+if f16_sum != 136.0:
+    raise "c_sum16_fp_exact failed"
+
+# -----------------------------------------------------------------------------
+# 4. MIXED GP & FP OVERFLOW
+# -----------------------------------------------------------------------------
+# 7 GP (1 stack) + 9 FP (1 stack) = 2 stack args
+# GP: 1+2+3+4+5+6+7 = 28
+# FP: 1+2+3+4+5+6+7+8+9 = 45.0
+# Total: 73
+m_2stack = c_mixed_7gp_9fp(1, 1.0, 2, 2.0, 3, 3.0, 4, 4.0, 5, 5.0, 6, 6.0, 7, 7.0, 8.0, 9.0)
+if m_2stack != 73:
+    raise "c_mixed_7gp_9fp failed"
+
+# 7 GP (1 stack) + 10 FP (2 stack) = 3 stack args (odd total stack)
+# GP: 28, FP: 45 + 10 = 55, Total: 83
+m_3stack_a = c_mixed_7gp_10fp_odd(1, 1.0, 2, 2.0, 3, 3.0, 4, 4.0, 5, 5.0, 6, 6.0, 7, 7.0, 8.0, 9.0, 10.0)
+if m_3stack_a != 83:
+    raise "c_mixed_7gp_10fp_odd failed"
+
+# 8 GP (2 stack) + 9 FP (1 stack) = 3 stack args (odd total stack)
+# GP: 28 + 8 = 36, FP: 45, Total: 81
+m_3stack_b = c_mixed_8gp_9fp_odd(1, 1.0, 2, 2.0, 3, 3.0, 4, 4.0, 5, 5.0, 6, 6.0, 7, 7.0, 8, 8.0, 9.0)
+if m_3stack_b != 81:
+    raise "c_mixed_8gp_9fp_odd failed"
+
+# -----------------------------------------------------------------------------
+# 5. EXTREME NUMBERS (INT64 LIMITS, NAN, INF, DENORM)
+# -----------------------------------------------------------------------------
+max_i64 = 9223372036854775807
+min_i64 = -9223372036854775808
+
+if c_echo_i64(max_i64) != max_i64:
+    raise "c_echo_i64 INT64_MAX failed"
+if c_echo_i64(min_i64) != min_i64:
+    raise "c_echo_i64 INT64_MIN failed"
+if c_get_i64_max() != max_i64:
+    raise "c_get_i64_max failed"
+if c_get_i64_min() != min_i64:
+    raise "c_get_i64_min failed"
+
+max_i32 = 2147483647
+min_i32 = -2147483648
+if c_echo_i32(max_i32) != max_i32:
+    raise "c_echo_i32 INT32_MAX failed"
+if c_echo_i32(min_i32) != min_i32:
+    raise "c_echo_i32 INT32_MIN failed"
+if c_get_i32_max() != max_i32:
+    raise "c_get_i32_max failed"
+if c_get_i32_min() != min_i32:
+    raise "c_get_i32_min failed"
+
+# Floating point Inf & NaN
+pos_inf = 1.0 / 0.0
+neg_inf = -1.0 / 0.0
+nan_val = 0.0 / 0.0
+
+if c_is_inf_f64(pos_inf) != 1:
+    raise "c_is_inf_f64 +Inf failed"
+if c_is_inf_f64(neg_inf) != -1:
+    raise "c_is_inf_f64 -Inf failed"
+if c_is_nan_f64(nan_val) != 1:
+    raise "c_is_nan_f64 NaN failed"
+
+# C returning Inf & NaN to NTH
+c_inf = c_get_pos_inf_f64()
+if c_is_inf_f64(c_inf) != 1:
+    raise "c_get_pos_inf_f64 roundtrip failed"
+
+c_ninf = c_get_neg_inf_f64()
+if c_is_inf_f64(c_ninf) != -1:
+    raise "c_get_neg_inf_f64 roundtrip failed"
+
+c_nan = c_get_nan_f64()
+if c_is_nan_f64(c_nan) != 1:
+    raise "c_get_nan_f64 roundtrip failed"
+
+# Single-precision f32 Inf & NaN
+if c_is_inf_f32(pos_inf) != 1:
+    raise "c_is_inf_f32 +Inf failed"
+if c_is_inf_f32(neg_inf) != -1:
+    raise "c_is_inf_f32 -Inf failed"
+if c_is_nan_f32(nan_val) != 1:
+    raise "c_is_nan_f32 NaN failed"
+
+c_f32_inf = c_get_pos_inf_f32()
+if c_is_inf_f32(c_f32_inf) != 1:
+    raise "c_get_pos_inf_f32 roundtrip failed"
+
+c_f32_nan = c_get_nan_f32()
+if c_is_nan_f32(c_f32_nan) != 1:
+    raise "c_get_nan_f32 roundtrip failed"
+
+# Denormalized / Subnormal number
+denorm = c_get_denorm_f64()
+echo_denorm = c_echo_f64(denorm)
+if echo_denorm <= 0.0:
+    raise "denormalized float lost positivity"
+
+# -----------------------------------------------------------------------------
+# 6. STRINGS AND POINTERS
+# -----------------------------------------------------------------------------
+if c_echo_str("adversarial test string") != "adversarial test string":
+    raise "c_echo_str roundtrip mismatch"
+
+null_str = c_get_null_str()
+if null_str != "":
+    raise "c_get_null_str must convert to empty string"
+
+# Raw pointer memory pattern fill & verify
+buf_size = 4096
+raw_buf = raw.alloc(buf_size)
+c_fill_pattern(raw_buf, buf_size, 42)
+pat_ok = c_verify_pattern(raw_buf, buf_size, 42)
+if pat_ok != 1:
+    raise "c_verify_pattern failed"
+
+# Mutate one byte from NTH and verify C detects corruption
+poke8(raw_buf, 100, 255)
+pat_corrupt = c_verify_pattern(raw_buf, buf_size, 42)
+if pat_corrupt != 0:
+    raise "c_verify_pattern did not detect corrupted byte"
+raw.free(raw_buf)
+
+# -----------------------------------------------------------------------------
+# 7. VARIADIC FUNCTIONS (AL SSE REGISTER COUNT VERIFICATION)
+# -----------------------------------------------------------------------------
+v_sum_i = c_variadic_sum_ints(4, 10, 20, 30, 40)
+if v_sum_i != 100:
+    raise "c_variadic_sum_ints failed"
+
+v_sum_d = c_variadic_sum_doubles(3, 1.5, 2.5, 3.5)
+if v_sum_d != 7.5:
+    raise "c_variadic_sum_doubles failed"
+
+# -----------------------------------------------------------------------------
+# 8. DYNAMIC REFLECTION API (ffi.*) ON ORACLE TARGETS
+# -----------------------------------------------------------------------------
+dyn_h = ffi.open("tests/ffi/challenger_oracle.so")
+if dyn_h == 0:
+    raise "ffi.open failed to load challenger_oracle.so"
+
+# ffi.call on naked align 8 gp
+dyn_fn_a8 = ffi.sym(dyn_h, "c_naked_align_8_gp")
+if dyn_fn_a8 == 0:
+    raise "ffi.sym c_naked_align_8_gp failed"
+dyn_res_a8 = ffi.call(dyn_fn_a8, 10, 20, 30, 40, 50, 60, 70, 80)
+if dyn_res_a8 != 100:
+    raise "ffi.call c_naked_align_8_gp failed"
+
+# ffi.call on 16 GP sum
+dyn_fn_s16 = ffi.sym(dyn_h, "c_sum16_gp")
+if dyn_fn_s16 == 0:
+    raise "ffi.sym c_sum16_gp failed"
+dyn_res_s16 = ffi.call(dyn_fn_s16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
+if dyn_res_s16 != 136:
+    raise "ffi.call c_sum16_gp failed"
+
+# ffi.callf on float sum
+dyn_fn_f9 = ffi.sym(dyn_h, "c_sum9_fp_exact")
+if dyn_fn_f9 == 0:
+    raise "ffi.sym c_sum9_fp_exact failed"
+dyn_res_f9 = ffi.callf(dyn_fn_f9, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0)
+if dyn_res_f9 != 45.0:
+    raise "ffi.callf c_sum9_fp_exact failed"
+
+# ffi.call32 on i32 echo
+dyn_fn_i32 = ffi.sym(dyn_h, "c_echo_i32")
+if dyn_fn_i32 == 0:
+    raise "ffi.sym c_echo_i32 failed"
+dyn_res_i32 = ffi.call32(dyn_fn_i32, -42)
+if dyn_res_i32 != -42:
+    raise "ffi.call32 sign-extension failed"
+
+# ffi.calls on string echo
+dyn_fn_str = ffi.sym(dyn_h, "c_echo_str")
+if dyn_fn_str == 0:
+    raise "ffi.sym c_echo_str failed"
+dyn_res_str = ffi.calls(dyn_fn_str, "Dynamic FFI String Echo")
+if dyn_res_str != "Dynamic FFI String Echo":
+    raise "ffi.calls mismatch"
+
+# Clean up handle
+close_rc = ffi.close(dyn_h)
+if close_rc != 0:
+    raise "ffi.close returned non-zero"
+
+print("[CHALLENGER_PASS] All FFI stress tests passed")

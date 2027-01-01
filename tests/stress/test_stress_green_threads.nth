@@ -1,0 +1,71 @@
+// =============================================================================
+// REAL-WORLD STRESS TEST: Pure-NTH M:N Green-Thread Work-Stealing Scheduler
+// Spawns 5,000+ cooperative fibers with multiple yields & active work-stealing
+// =============================================================================
+import "lib/green_threads.nth"
+
+print("=== NTH REAL-WORLD STRESS TEST: Pure-NTH Green-Thread Scheduler ===")
+
+// 1. Initialize 4-worker cooperative work-stealing scheduler
+sched = green_scheduler_new(4)
+assert(sched.worker_count == 4, "4 Workers initialized")
+print("[PASS] Step 1: 4-Worker Work-Stealing Scheduler Created")
+
+// 2. High-Concurrency Stress Test: Spawn 5,000 cooperative fibers
+TOTAL_FIBERS = 5000
+STEPS_PER_FIBER = 4
+
+print("[Step 2] Spawning ", TOTAL_FIBERS, " green threads (fibers)...")
+i = 0
+while i < TOTAL_FIBERS:
+    task_type = i % 3
+    initial_val = i + 10
+    green_spawn(sched, task_type, initial_val, STEPS_PER_FIBER)
+    i = i + 1
+
+assert(sched.total_spawned == TOTAL_FIBERS, "All 5,000 fibers spawned")
+print("[PASS] Step 2: 5,000 Fibers Successfully Spawned in Scheduler Queue")
+
+// 3. Asymmetric Workload Injection to induce active Work-Stealing
+// Push 500 heavy fibers exclusively into worker 0
+print("[Step 3] Inducing active cross-worker work-stealing...")
+j = 0
+while j < 500:
+    extra_fid = sched.total_spawned
+    extra_f = GreenFiber(extra_fid, 0, FIBER_READY, 0, j * 5, j * 5, 3, 0)
+    sched.fibers.append(extra_f)
+    w0 = sched.workers[0]
+    wq_push(w0, extra_fid)
+    sched.total_spawned = sched.total_spawned + 1
+    j = j + 1
+
+print("Total fibers before run: ", sched.total_spawned)
+
+// 4. Run Work-Stealing Event Loop
+print("[Step 4] Executing cooperative multi-worker event loop...")
+completed = green_scheduler_run(sched)
+
+print("==================================================================")
+print("  GREEN THREADS WORK-STEALING SCHEDULER EXECUTION RESULTS         ")
+print("==================================================================")
+print("  Total Fibers Spawned:     ", sched.total_spawned)
+print("  Total Fibers Completed:   ", sched.total_completed)
+print("  Total Cooperative Yields: ", sched.total_yields)
+print("  Total Work-Steals:        ", sched.total_steals)
+print("==================================================================")
+
+assert(sched.total_completed == sched.total_spawned, "All fibers completed successfully")
+assert(sched.total_yields >= 20000, "Sufficient cooperative micro-switches executed")
+assert(sched.total_steals > 0, "Work-stealing was actively invoked across worker queues")
+
+// 5. Verify computational deterministic result of fiber #0
+// Fiber 0: task_id=0, initial=10, 4 steps:
+// Step 4: 10 + 4*11 + 3 = 57
+// Step 3: 57 + 3*11 + 3 = 93
+// Step 2: 93 + 2*11 + 3 = 118
+// Step 1: 118 + 1*11 + 3 = 132
+res0 = green_fiber_result(sched, 0)
+assert(res0 == 132, "Fiber 0 mathematical computation exact match")
+print("[PASS] Step 5: Deterministic Computation Verification Exact (Fiber 0 = ", res0, ")")
+
+print("[SUCCESS] All M:N Green-Thread Work-Stealing Scheduler Tests Passed 100%!")

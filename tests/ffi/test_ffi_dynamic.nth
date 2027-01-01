@@ -1,0 +1,47 @@
+# =============================================================================
+# TEST: test_ffi_dynamic.nth
+# FEATURE: R3 - Host C Shared-Library Dynamic Reflection API (ffi.*)
+# MILESTONE: M3
+# EXPECT_EXIT: 0
+# EXPECT_STDOUT_CONTAINS: [PASS] test_ffi_dynamic verified
+# =============================================================================
+
+# 1. Open Host C Shared Library
+h = ffi.open("tests/ffi/libc_test_lib.so")
+assert(h != 0, "ffi.open failed to load tests/ffi/libc_test_lib.so")
+
+# 2. ffi.call (Integer 64-bit return)
+fn_add = ffi.sym(h, "c_dyn_multiply_add")
+assert(fn_add != 0, "ffi.sym c_dyn_multiply_add")
+res_int = ffi.call(fn_add, 6, 7, 5)
+# 6 * 7 + 5 = 47
+assert(res_int == 47, "ffi.call integer result")
+
+# 3. ffi.callf (Floating-point double return)
+fn_power = ffi.sym(h, "c_dyn_power_sum")
+assert(fn_power != 0, "ffi.sym c_dyn_power_sum")
+res_f = ffi.callf(fn_power, 3.0, 4.0)
+# 3^2 + 4^2 = 25.0
+assert(res_f == 25.0, "ffi.callf float result")
+
+# 4. ffi.calls (String return)
+fn_greet = ffi.sym(h, "c_dyn_concat_greeting")
+assert(fn_greet != 0, "ffi.sym c_dyn_concat_greeting")
+res_str = ffi.calls(fn_greet, "Developer")
+assert(res_str == "Welcome, Developer!", "ffi.calls string result")
+
+# 5. ffi.call32 (32-bit sign-extended integer return)
+fn_clamp = ffi.sym(h, "c_dyn_clamp32")
+assert(fn_clamp != 0, "ffi.sym c_dyn_clamp32")
+res_c1 = ffi.call32(fn_clamp, 150, 10, 100)
+assert(res_c1 == 100, "ffi.call32 clamp max")
+res_c2 = ffi.call32(fn_clamp, -20, 0, 50)
+assert(res_c2 == 0, "ffi.call32 clamp min")
+res_c3 = ffi.call32(fn_clamp, 25, 0, 50)
+assert(res_c3 == 25, "ffi.call32 clamp mid")
+
+# 6. Close library handle
+rc = ffi.close(h)
+assert(rc == 0, "ffi.close")
+
+print("[PASS] test_ffi_dynamic verified")

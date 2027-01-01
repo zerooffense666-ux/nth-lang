@@ -16,16 +16,16 @@ struct ClosureSlab:
 
 fn hot_reload_swap(target_func_ptr: int, replacement_func_ptr: int): int:
     global SYS_MPROTECT_TRAMP, PROT_RWX, PROT_RX
-    agar target_func_ptr == 0 or replacement_func_ptr == 0:
-        give -1
+    if target_func_ptr == 0 or replacement_func_ptr == 0:
+        return -1
 
     // Align to 4KB page boundary
     page_boundary = target_func_ptr / 4096 * 4096
 
     // Unprotect page to RWX
     rc1 = syscall(SYS_MPROTECT_TRAMP, page_boundary, 4096, PROT_RWX, 0, 0, 0)
-    agar rc1 != 0:
-        give -1
+    if rc1 != 0:
+        return -1
 
     // Write 12-byte indirect jump trampoline:
     // movabs $replacement_func_ptr, %rax
@@ -35,7 +35,7 @@ fn hot_reload_swap(target_func_ptr: int, replacement_func_ptr: int): int:
     // Store 64-bit replacement address in little-endian
     addr = replacement_func_ptr
     i = 0
-    jabtak i < 8:
+    while i < 8:
         poke(target_func_ptr + 2 + i, addr & 0xFF)
         addr = addr >> 8
         i = i + 1
@@ -46,18 +46,18 @@ fn hot_reload_swap(target_func_ptr: int, replacement_func_ptr: int): int:
 
     // Restore page to RX
     syscall(SYS_MPROTECT_TRAMP, page_boundary, 4096, PROT_RX, 0, 0, 0)
-    give 0
+    return 0
 
 fn closure_slab_new(): ClosureSlab:
     global SYS_MMAP_TRAMP, PROT_RWX
     // Allocate 64KB RWX page slab for 32-byte closure trampolines
     slab_sz = 65536
     ptr = syscall(SYS_MMAP_TRAMP, 0, slab_sz, PROT_RWX, 0x22, -1, 0)
-    give ClosureSlab(ptr, slab_sz / 32, 0)
+    return ClosureSlab(ptr, slab_sz / 32, 0)
 
 fn closure_slab_alloc_trampoline(slab: ClosureSlab, fn_ptr: int, env_ptr: int): int:
-    agar slab.used >= slab.capacity:
-        give 0
+    if slab.used >= slab.capacity:
+        return 0
 
     slot_addr = slab.base_ptr + (slab.used * 32)
     slab.used = slab.used + 1
@@ -67,7 +67,7 @@ fn closure_slab_alloc_trampoline(slab: ClosureSlab, fn_ptr: int, env_ptr: int): 
     poke(slot_addr + 1, 0xBA)
     e = env_ptr
     i = 0
-    jabtak i < 8:
+    while i < 8:
         poke(slot_addr + 2 + i, e & 0xFF)
         e = e >> 8
         i = i + 1
@@ -77,7 +77,7 @@ fn closure_slab_alloc_trampoline(slab: ClosureSlab, fn_ptr: int, env_ptr: int): 
     poke(slot_addr + 11, 0xB8)
     f = fn_ptr
     j = 0
-    jabtak j < 8:
+    while j < 8:
         poke(slot_addr + 12 + j, f & 0xFF)
         f = f >> 8
         j = j + 1
@@ -86,4 +86,4 @@ fn closure_slab_alloc_trampoline(slab: ClosureSlab, fn_ptr: int, env_ptr: int): 
     poke(slot_addr + 20, 0xFF)
     poke(slot_addr + 21, 0xE0)
 
-    give slot_addr
+    return slot_addr

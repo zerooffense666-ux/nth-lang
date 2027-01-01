@@ -1,0 +1,191 @@
+# Comprehensive Real Host Shared-Library FFI Test
+# Tests extensive libm.so.6 and libc.so.6 dynamic reflection calls
+
+print("=== Starting Real Host Shared-Library FFI Verification ===")
+
+# =========================================================================
+# Part 1: libm.so.6 Advanced Mathematical Functions
+# =========================================================================
+print("[libm.so.6] Testing floating-point mathematical functions...")
+hm = ffi.open("libm.so.6")
+assert(hm != 0, "Failed to open libm.so.6")
+
+# Trigonometric
+fn_cos = ffi.sym(hm, "cos")
+fn_sin = ffi.sym(hm, "sin")
+fn_tan = ffi.sym(hm, "tan")
+assert(fn_cos != 0 and fn_sin != 0 and fn_tan != 0, "Trig symbols resolved")
+
+v_cos0 = ffi.callf(fn_cos, 0.0)
+assert(v_cos0 == 1.0, "cos(0.0) == 1.0")
+v_sin0 = ffi.callf(fn_sin, 0.0)
+assert(v_sin0 == 0.0, "sin(0.0) == 0.0")
+v_tan0 = ffi.callf(fn_tan, 0.0)
+assert(v_tan0 == 0.0, "tan(0.0) == 0.0")
+
+# Powers and Roots
+fn_pow = ffi.sym(hm, "pow")
+fn_sqrt = ffi.sym(hm, "sqrt")
+fn_cbrt = ffi.sym(hm, "cbrt")
+assert(fn_pow != 0 and fn_sqrt != 0 and fn_cbrt != 0, "Power/root symbols resolved")
+
+v_pow = ffi.callf(fn_pow, 2.0, 8.0)
+assert(v_pow == 256.0, "pow(2.0, 8.0) == 256.0")
+v_pow_cube = ffi.callf(fn_pow, 5.0, 3.0)
+assert(v_pow_cube == 125.0, "pow(5.0, 3.0) == 125.0")
+v_sqrt = ffi.callf(fn_sqrt, 625.0)
+assert(v_sqrt == 25.0, "sqrt(625.0) == 25.0")
+v_cbrt = ffi.callf(fn_cbrt, 27.0)
+assert(v_cbrt == 3.0, "cbrt(27.0) == 3.0")
+
+# Geometry and Hypotenuse
+fn_hypot = ffi.sym(hm, "hypot")
+fn_atan2 = ffi.sym(hm, "atan2")
+assert(fn_hypot != 0 and fn_atan2 != 0, "Geometry symbols resolved")
+
+v_hypot = ffi.callf(fn_hypot, 5.0, 12.0)
+assert(v_hypot == 13.0, "hypot(5.0, 12.0) == 13.0")
+v_atan2 = ffi.callf(fn_atan2, 0.0, 1.0)
+assert(v_atan2 == 0.0, "atan2(0.0, 1.0) == 0.0")
+
+# Rounding and Absolute Value
+fn_floor = ffi.sym(hm, "floor")
+fn_ceil = ffi.sym(hm, "ceil")
+fn_fabs = ffi.sym(hm, "fabs")
+fn_trunc = ffi.sym(hm, "trunc")
+assert(fn_floor != 0 and fn_ceil != 0 and fn_fabs != 0 and fn_trunc != 0, "Rounding symbols resolved")
+
+assert(ffi.callf(fn_floor, 3.8) == 3.0, "floor(3.8) == 3.0")
+assert(ffi.callf(fn_floor, -3.2) == -4.0, "floor(-3.2) == -4.0")
+assert(ffi.callf(fn_ceil, 3.1) == 4.0, "ceil(3.1) == 4.0")
+assert(ffi.callf(fn_ceil, -3.9) == -3.0, "ceil(-3.9) == -3.0")
+assert(ffi.callf(fn_fabs, -42.75) == 42.75, "fabs(-42.75) == 42.75")
+assert(ffi.callf(fn_fabs, 42.75) == 42.75, "fabs(42.75) == 42.75")
+assert(ffi.callf(fn_trunc, 3.9) == 3.0, "trunc(3.9) == 3.0")
+assert(ffi.callf(fn_trunc, -3.9) == -3.0, "trunc(-3.9) == -3.0")
+
+# Logarithms and Exponents
+fn_exp = ffi.sym(hm, "exp")
+fn_log2 = ffi.sym(hm, "log2")
+fn_log10 = ffi.sym(hm, "log10")
+assert(fn_exp != 0 and fn_log2 != 0 and fn_log10 != 0, "Exp/Log symbols resolved")
+
+assert(ffi.callf(fn_exp, 0.0) == 1.0, "exp(0.0) == 1.0")
+assert(ffi.callf(fn_log2, 1024.0) == 10.0, "log2(1024.0) == 10.0")
+assert(ffi.callf(fn_log10, 1000.0) == 3.0, "log10(1000.0) == 3.0")
+
+# Modulo
+fn_fmod = ffi.sym(hm, "fmod")
+assert(fn_fmod != 0, "fmod symbol resolved")
+assert(ffi.callf(fn_fmod, 10.5, 3.0) == 1.5, "fmod(10.5, 3.0) == 1.5")
+
+rc_m = ffi.close(hm)
+assert(rc_m == 0, "libm.so.6 closed cleanly")
+print("  -> libm.so.6 math verification passed!")
+
+# =========================================================================
+# Part 2: libc.so.6 Standard Library Functions
+# =========================================================================
+print("[libc.so.6] Testing string, memory, and system calls...")
+hc = ffi.open("libc.so.6")
+assert(hc != 0, "Failed to open libc.so.6")
+
+# String operations
+fn_strlen = ffi.sym(hc, "strlen")
+fn_strcmp = ffi.sym(hc, "strcmp")
+fn_strncmp = ffi.sym(hc, "strncmp")
+assert(fn_strlen != 0 and fn_strcmp != 0 and fn_strncmp != 0, "String symbols resolved")
+
+assert(ffi.call(fn_strlen, "Hello NTH Dynamic Host FFI!") == 27, "strlen standard")
+assert(ffi.call(fn_strlen, "") == 0, "strlen empty")
+
+# strcmp
+assert(ffi.call32(fn_strcmp, "apple", "apple") == 0, "strcmp equal")
+assert(ffi.call32(fn_strcmp, "apple", "banana") < 0, "strcmp less")
+assert(ffi.call32(fn_strcmp, "banana", "apple") > 0, "strcmp greater")
+
+# strncmp
+assert(ffi.call32(fn_strncmp, "prefix_match_1", "prefix_match_2", 12) == 0, "strncmp match prefix")
+assert(ffi.call32(fn_strncmp, "prefix_match_1", "prefix_match_2", 14) < 0, "strncmp differ at end")
+
+# Integer conversions
+fn_atoi = ffi.sym(hc, "atoi")
+fn_atol = ffi.sym(hc, "atol")
+fn_abs = ffi.sym(hc, "abs")
+fn_labs = ffi.sym(hc, "labs")
+assert(fn_atoi != 0 and fn_atol != 0 and fn_abs != 0 and fn_labs != 0, "Int symbols resolved")
+
+assert(ffi.call32(fn_atoi, "1234567") == 1234567, "atoi positive")
+assert(ffi.call32(fn_atoi, "-7654321") == -7654321, "atoi negative")
+assert(ffi.call(fn_atol, "9223372036854775807") == 9223372036854775807, "atol INT64_MAX")
+assert(ffi.call(fn_atol, "-9223372036854775807") == -9223372036854775807, "atol INT64_MIN+1")
+assert(ffi.call32(fn_abs, -999) == 999, "abs(-999)")
+assert(ffi.call(fn_labs, -1234567890123) == 1234567890123, "labs(-1234567890123)")
+
+# Character classification & conversion
+fn_toupper = ffi.sym(hc, "toupper")
+fn_tolower = ffi.sym(hc, "tolower")
+fn_isdigit = ffi.sym(hc, "isdigit")
+fn_isalpha = ffi.sym(hc, "isalpha")
+assert(fn_toupper != 0 and fn_tolower != 0 and fn_isdigit != 0 and fn_isalpha != 0, "Char symbols resolved")
+
+# 'a' is 97, 'A' is 65
+assert(ffi.call32(fn_toupper, 97) == 65, "toupper('a') == 'A'")
+assert(ffi.call32(fn_tolower, 65) == 97, "tolower('A') == 'a'")
+# '5' is 53
+assert(ffi.call32(fn_isdigit, 53) != 0, "isdigit('5') is true")
+assert(ffi.call32(fn_isdigit, 65) == 0, "isdigit('A') is false")
+assert(ffi.call32(fn_isalpha, 65) != 0, "isalpha('A') is true")
+assert(ffi.call32(fn_isalpha, 53) == 0, "isalpha('5') is false")
+
+# Process and System Queries
+fn_getpid = ffi.sym(hc, "getpid")
+fn_getppid = ffi.sym(hc, "getppid")
+fn_getuid = ffi.sym(hc, "getuid")
+assert(fn_getpid != 0 and fn_getppid != 0 and fn_getuid != 0, "Process query symbols resolved")
+
+pid = ffi.call32(fn_getpid)
+ppid = ffi.call32(fn_getppid)
+uid = ffi.call32(fn_getuid)
+assert(pid > 0, "getpid() > 0")
+assert(ppid > 0, "getppid() > 0")
+assert(uid >= 0, "getuid() >= 0")
+
+# Memory buffer operations: memset and memcmp
+buf1 = raw.alloc(64)
+buf2 = raw.alloc(64)
+fn_memset = ffi.sym(hc, "memset")
+fn_memcmp = ffi.sym(hc, "memcmp")
+fn_memcpy = ffi.sym(hc, "memcpy")
+assert(fn_memset != 0 and fn_memcmp != 0 and fn_memcpy != 0, "Memory symbols resolved")
+
+# Fill buf1 with 0xAA (170)
+ffi.call(fn_memset, buf1, 170, 64)
+# Fill buf2 with 0xAA (170)
+ffi.call(fn_memset, buf2, 170, 64)
+assert(ffi.call32(fn_memcmp, buf1, buf2, 64) == 0, "memcmp identical buffers == 0")
+
+# Mutate 1 byte in buf2
+poke8(buf2 + 10, 171)
+assert(ffi.call32(fn_memcmp, buf1, buf2, 64) < 0, "memcmp mutated buffer != 0")
+
+# Copy buf2 into buf1 via memcpy
+ffi.call(fn_memcpy, buf1, buf2, 64)
+assert(ffi.call32(fn_memcmp, buf1, buf2, 64) == 0, "memcmp after memcpy == 0")
+
+# String return via ffi.calls: strchr
+fn_strchr = ffi.sym(hc, "strchr")
+assert(fn_strchr != 0, "strchr symbol resolved")
+# Find 'W' (87) in "Hello World"
+res_s = ffi.calls(fn_strchr, "Hello World", 87)
+assert(res_s == "World", "strchr found 'World'")
+
+# Find char that does not exist -> NULL -> ffi.calls returns ""
+res_null = ffi.calls(fn_strchr, "Hello World", 90) # 'Z'
+assert(res_null == "", "strchr NULL mapped to empty string")
+
+rc_c = ffi.close(hc)
+assert(rc_c == 0, "libc.so.6 closed cleanly")
+print("  -> libc.so.6 verification passed!")
+
+print("=== ALL REAL HOST LIBRARY FFI TESTS PASSED SUCCESSFULLY ===")

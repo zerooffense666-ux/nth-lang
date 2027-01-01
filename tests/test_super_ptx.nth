@@ -1,9 +1,0 @@
-// Direct GPU PTX Kernel Definition
-mk gpu_vector_add(a, b, c, n):
-    give 0
-
-mk main():
-    print("GPU PTX emitter test")
-    give 0
-
-main()

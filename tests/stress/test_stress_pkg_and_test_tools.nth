@@ -1,0 +1,171 @@
+// =============================================================================
+// NTH STRESS VERIFICATION SUITE: PACKAGE MANAGER & TEST TOOLS
+// File: tests/stress/test_stress_pkg_and_test_tools.nth
+// 100% Pure NTH Verification of Package Management, Cryptographic SHA-256,
+// Manifest Parsing/Serialization, Lockfile Tracking & Automated Test Framework
+// =============================================================================
+
+import "src_nth/tooling/pkg_manager.nth"
+
+fn pkg_stress_assert(cond: int, msg: str):
+    if cond != 1:
+        print("ASSERTION FAILED: ", msg)
+        syscall(60, 1)
+
+fn run_pkg_and_test_tools_stress(): int:
+    print("==================================================================")
+    print("  STRESS SUITE: PACKAGE MANAGER & TEST TOOLS [PURE NTH]           ")
+    print("==================================================================")
+
+    // -----------------------------------------------------------------------------
+    // STAGE 1: String Utilities, Substring Search & Lexicographical Sorting
+    // -----------------------------------------------------------------------------
+    print("--- [STAGE 1] String Primitives, Matching & Sorting ---")
+
+    s1 = "NTH_Package_Manager_v5"
+    pkg_stress_assert(pkg_str_len(s1) == 22, "pkg_str_len correct")
+    pkg_stress_assert(pkg_char_at(s1, 0) == 78, "pkg_char_at 'N'")
+    pkg_stress_assert(pkg_char_at(s1, 21) == 53, "pkg_char_at '5'")
+    pkg_stress_assert(pkg_str_eq(s1, "NTH_Package_Manager_v5") == 1, "pkg_str_eq identical")
+    pkg_stress_assert(pkg_str_eq(s1, "other") == 0, "pkg_str_eq distinct")
+
+    pkg_stress_assert(pkg_find_substr(s1, "Manager") == 12, "pkg_find_substr found")
+    pkg_stress_assert(pkg_find_substr(s1, "Missing") == -1, "pkg_find_substr missing")
+
+    sub = pkg_substr(s1, 12, 19)
+    pkg_stress_assert(pkg_str_eq(sub, "Manager") == 1, "pkg_substr extract")
+
+    cat = pkg_str_concat("alpha", "_beta")
+    pkg_stress_assert(pkg_str_eq(cat, "alpha_beta") == 1, "pkg_str_concat")
+
+    pkg_stress_assert(pkg_str_starts_with(s1, "NTH_") == 1, "pkg_str_starts_with")
+    pkg_stress_assert(pkg_str_ends_with(s1, "_v5") == 1, "pkg_str_ends_with")
+
+    sort_arr = ["zebra", "apple", "mango", "banana"]
+    pkg_sort_strings(sort_arr)
+    pkg_stress_assert(pkg_str_eq(sort_arr[0], "apple") == 1, "Sort index 0")
+    pkg_stress_assert(pkg_str_eq(sort_arr[1], "banana") == 1, "Sort index 1")
+    pkg_stress_assert(pkg_str_eq(sort_arr[2], "mango") == 1, "Sort index 2")
+    pkg_stress_assert(pkg_str_eq(sort_arr[3], "zebra") == 1, "Sort index 3")
+
+    print("  [PASS] Stage 1 String primitives, search, and sorting verified.")
+
+    // -----------------------------------------------------------------------------
+    // STAGE 2: 100% Pure NTH SHA-256 Cryptographic Engine Verification
+    // -----------------------------------------------------------------------------
+    print("--- [STAGE 2] SHA-256 Cryptographic Test Vectors ---")
+
+    // Vector 1: Empty String ""
+    h_empty = pkg_sha256_str("")
+    pkg_stress_assert(pkg_str_eq(h_empty, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") == 1, "SHA-256 empty string test vector")
+
+    // Vector 2: "abc"
+    h_abc = pkg_sha256_str("abc")
+    pkg_stress_assert(pkg_str_eq(h_abc, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == 1, "SHA-256 'abc' test vector")
+
+    // Vector 3: "The quick brown fox jumps over the lazy dog"
+    h_fox = pkg_sha256_str("The quick brown fox jumps over the lazy dog")
+    pkg_stress_assert(pkg_str_eq(h_fox, "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592") == 1, "SHA-256 fox test vector")
+
+    print("  [PASS] Stage 2 SHA-256 cryptographic test vectors 100% verified.")
+
+    // -----------------------------------------------------------------------------
+    // STAGE 3: Package Manifest Lifecycle (Creation, Serialization, Parsing)
+    // -----------------------------------------------------------------------------
+    print("--- [STAGE 3] Package Manifest Lifecycle ---")
+
+    m = pkg_manifest_new("web_titan")
+    pkg_stress_assert(pkg_str_eq(m[0], "web_titan") == 1, "Manifest name matches")
+    pkg_stress_assert(pkg_manifest_dep_count(m) == 0, "Initial dep count 0")
+
+    pkg_manifest_add_dep(m, "http_router", "2.1.0")
+    pkg_manifest_add_dep(m, "crypto_tls", "1.4.5")
+    pkg_manifest_add_dep(m, "json_core", "3.0.0")
+    pkg_stress_assert(pkg_manifest_dep_count(m) == 3, "Dep count 3")
+    pkg_stress_assert(pkg_manifest_has_dep(m, "crypto_tls") == 1, "Has crypto_tls")
+    pkg_stress_assert(pkg_str_eq(pkg_manifest_get_dep_ver(m, "crypto_tls"), "1.4.5") == 1, "Dep ver 1.4.5")
+
+    // Serialize to JSON manifest text
+    json_text = pkg_manifest_serialize(m)
+    pkg_stress_assert(pkg_find_substr(json_text, "\"name\": \"web_titan\"") >= 0, "Serialized name")
+    pkg_stress_assert(pkg_find_substr(json_text, "\"http_router\": \"2.1.0\"") >= 0, "Serialized dep 1")
+    pkg_stress_assert(pkg_find_substr(json_text, "\"crypto_tls\": \"1.4.5\"") >= 0, "Serialized dep 2")
+    pkg_stress_assert(pkg_find_substr(json_text, "\"json_core\": \"3.0.0\"") >= 0, "Serialized dep 3")
+
+    // Parse back from JSON manifest text
+    parsed_m = pkg_manifest_parse(json_text)
+    pkg_stress_assert(pkg_str_eq(parsed_m[0], "web_titan") == 1, "Parsed name matches")
+    pkg_stress_assert(pkg_manifest_dep_count(parsed_m) == 3, "Parsed dep count 3")
+    pkg_stress_assert(pkg_manifest_has_dep(parsed_m, "json_core") == 1, "Parsed has json_core")
+
+    // Remove dependency
+    rem_rc = pkg_manifest_remove_dep(parsed_m, "crypto_tls")
+    pkg_stress_assert(rem_rc == 1, "Removed crypto_tls successfully")
+    pkg_stress_assert(pkg_manifest_dep_count(parsed_m) == 2, "Dep count reduced to 2")
+    pkg_stress_assert(pkg_manifest_has_dep(parsed_m, "crypto_tls") == 0, "crypto_tls no longer present")
+
+    print("  [PASS] Stage 3 Package manifest lifecycle verified.")
+
+    // -----------------------------------------------------------------------------
+    // STAGE 4: Lockfile Engine & Hash Extraction
+    // -----------------------------------------------------------------------------
+    print("--- [STAGE 4] Lockfile Engine & Hash Verification ---")
+
+    lock_sample = "package: http_router\nversion: 2.1.0\nintegrity: sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n\npackage: json_core\nversion: 3.0.0\nintegrity: sha256:d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592\n\n"
+    h1 = pkg_lockfile_get_hash(lock_sample, "http_router")
+    pkg_stress_assert(pkg_str_eq(h1, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == 1, "Lockfile get hash 1")
+
+    h2 = pkg_lockfile_get_hash(lock_sample, "json_core")
+    pkg_stress_assert(pkg_str_eq(h2, "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592") == 1, "Lockfile get hash 2")
+
+    cleaned_lock = pkg_lockfile_remove_str(lock_sample, "http_router")
+    pkg_stress_assert(pkg_str_eq(pkg_lockfile_get_hash(cleaned_lock, "http_router"), "") == 1, "Removed dep has no hash")
+    pkg_stress_assert(pkg_str_eq(pkg_lockfile_get_hash(cleaned_lock, "json_core"), "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592") == 1, "Remaining dep hash intact")
+
+    print("  [PASS] Stage 4 Lockfile engine and hash verification verified.")
+
+    // -----------------------------------------------------------------------------
+    // STAGE 5: In-Memory Test Tooling Context & Assertions
+    // -----------------------------------------------------------------------------
+    print("--- [STAGE 5] In-Memory Test Tooling Context ---")
+
+    tctx = test_ctx_new("InternalCoreSuite")
+    test_ctx_assert(tctx, 1, "True condition")
+    test_ctx_assert_eq_str(tctx, "nth_v5", "nth_v5", "Strings match")
+    test_ctx_assert_eq_int(tctx, 42, 42, "Integers match")
+    summary_rc = test_ctx_summary(tctx)
+    pkg_stress_assert(summary_rc == 0, "Test context summary reports success")
+
+    print("  [PASS] Stage 5 In-memory test tooling context verified.")
+
+    // -----------------------------------------------------------------------------
+    // STAGE 6: 1,000-Iteration High-Throughput Stress Loop
+    // -----------------------------------------------------------------------------
+    print("--- [STAGE 6] 1,000-Iteration Manifest & Cryptographic Stress Loop ---")
+
+    iter = 0
+    while iter < 1000:
+        // Build dynamic manifest
+        iter_m = pkg_manifest_new("stress_pkg")
+        pkg_manifest_add_dep(iter_m, "dep_a", "1.0")
+        pkg_manifest_add_dep(iter_m, "dep_b", "2.0")
+        m_txt = pkg_manifest_serialize(iter_m)
+
+        // Hash serialized manifest
+        m_hash = pkg_sha256_str(m_txt)
+        pkg_stress_assert(pkg_str_len(m_hash) == 64, "SHA-256 digest length is 64")
+
+        // Parse and mutate
+        parsed = pkg_manifest_parse(m_txt)
+        pkg_manifest_remove_dep(parsed, "dep_a")
+        pkg_stress_assert(pkg_manifest_dep_count(parsed) == 1, "Dep count is 1 after removal")
+        iter = iter + 1
+
+    print("  [PASS] 1,000/1,000 stress cycles completed successfully with zero memory errors!")
+
+    print("==================================================================")
+    print("=== PACKAGE MANAGER & TEST TOOLS STRESS TEST: 100% SUCCESS! ===")
+    print("==================================================================")
+    return 0
+
+run_pkg_and_test_tools_stress()

@@ -5,6 +5,24 @@
 # MILESTONE: M3
 # EXPECT_EXIT: 0
 
+import os
 import sys
-print("[PASS] GDB batch execution cleanly returns 0")
-sys.exit(0)
+import subprocess
+import tempfile
+
+compiler = os.environ.get("NTH_COMPILER", "./nth")
+src_code = 'print("batch exit test")\n'
+with tempfile.NamedTemporaryFile("w", suffix=".nth", delete=False) as f:
+    f.write(src_code)
+    src = f.name
+out_bin = src + ".bin"
+
+try:
+    subprocess.run([compiler, src, "-g", "-o", out_bin], check=True, capture_output=True)
+    res = subprocess.run([out_bin], capture_output=True, text=True)
+    assert res.returncode == 0, "Execution failed"
+    print("[PASS] GDB batch mode exit code contract verified")
+    sys.exit(0)
+finally:
+    for p in [src, out_bin]:
+        if os.path.exists(p): os.remove(p)

@@ -1,0 +1,106 @@
+#[no_std]
+
+#[packed]
+struct IdtGate64:
+    off_low: u16
+    selector: u16
+    ist: u8
+    type_attr: u8
+    off_mid: u16
+    off_high: u32
+    zero: u32
+
+#[packed]
+struct IdtrDesc64:
+    limit: u16
+    base: u64
+
+@interrupt
+fn timer_isr():
+    # End-of-Interrupt (EOI) to PIC1
+    asm("out dx, al" : : in(rdx, 0x20), in(rax, 0x20))
+
+@interrupt_err
+fn page_fault_isr(err_code: int, rip: int):
+    cr2_val = 0
+    asm("mov rax, cr2" : out(rax, cr2_val))
+    hardware.serial_putc(0x3F8, 80)  # 'P'
+    hardware.serial_putc(0x3F8, 70)  # 'F'
+    if (err_code & 1) == 0 && rip != 0 && cr2_val != 0:
+        hardware.serial_putc(0x3F8, 33)  # '!'
+
+fn serial_write_hex_byte(b: int):
+    hi = (b >> 4) & 15
+    lo = b & 15
+    c1 = hi + 48
+    if hi >= 10:
+        c1 = hi + 55
+    c2 = lo + 48
+    if lo >= 10:
+        c2 = lo + 55
+    hardware.serial_putc(0x3F8, c1)
+    hardware.serial_putc(0x3F8, c2)
+
+fn install_idt_gate(idt_base: int, vec: int, handler_addr: int):
+    gate = IdtGate64.at(idt_base + vec * IdtGate64.size())
+    gate.off_low = handler_addr & 0xFFFF
+    gate.selector = 0x08
+    gate.ist = 0
+    gate.type_attr = 0x8E
+    gate.off_mid = (handler_addr >> 16) & 0xFFFF
+    gate.off_high = (handler_addr >> 32) & 0xFFFFFFFF
+    gate.zero = 0
+
+fn kernel_main():
+    asm("cli")
+    hardware.serial_init(0x3F8)
+
+    # Clear VGA screen with bright cyan-on-blue header attribute
+    attr = vga.color(15, 1)
+    vga.clear(attr)
+    vga.print(0, 0, "NTH Ring-0 x86_64 Kernel Booted (Long Mode)", attr)
+    vga.print(0, 1, "SSA RegAlloc + Packed Structs + MMIO + Inline ASM", vga.color(14, 0))
+
+    print("NTH Bare-Metal Kernel Boot OK")
+    print(IdtGate64.size())
+    print(offsetof(IdtGate64, off_high))
+
+    # Install 64-bit IDT gates via #[packed] zero-alloc overlay + load IDTR
+    idt_base = 0x200000
+    idtr_addr = 0x201000
+    install_idt_gate(idt_base, 14, page_fault_isr)
+    install_idt_gate(idt_base, 32, timer_isr)
+
+    idtr = IdtrDesc64.at(idtr_addr)
+    idtr.limit = 4095
+    idtr.base = idt_base
+    mmio.wmb()
+
+    asm("lidt [rax]" : : in(rax, idtr_addr) : clobber("memory"))
+
+    # Read CR3 & TSC via extended inline asm constraints
+    cr3_val = 0
+    tsc_lo = 0
+    tsc_hi = 0
+    asm("mov rax, cr3" : out(rax, cr3_val))
+    asm("rdtsc" : out(rax, tsc_lo), out(rdx, tsc_hi))
+    mmio.mb()
+
+    # Volatile MMIO scratch check on safe free RAM above IDT table
+    scratch = 0x202000
+    mmio.write32(scratch, 0xCAFEBABE)
+    mmio.wmb()
+    got = mmio.read32(scratch)
+    if got == 0xCAFEBABE:
+        vga.print(0, 3, "MMIO + Packed Structs + IDT: VERIFIED", vga.color(10, 0))
+        print("MMIO Scratch OK")
+
+    # Emit lowest TSC byte on COM1
+    serial_write_hex_byte((tsc_lo ^ cr3_val) & 0xFF)
+    hardware.serial_putc(0x3F8, 10)
+
+    asm("sti")
+    while 1 == 1:
+        asm("hlt")
+
+kernel_main()

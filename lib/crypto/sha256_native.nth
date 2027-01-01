@@ -1,0 +1,332 @@
+// =============================================================================
+// NTH SOVEREIGN CRYPTOGRAPHY: NATIVE SHA-256 ENGINE (lib/crypto/sha256_native.nth)
+// FIPS 180-4 / RFC 6234 Compliant SHA-256 Implementation — Pure NTH
+// HMAC-SHA256 (RFC 2104), Standalone — Zero imports, Zero libc, Zero OpenSSL
+// Every round constant, every bitwise op, every padding byte is RFC-exact.
+// =============================================================================
+
+// FIPS 180-4 §4.2.2 SHA-256 Round Constants K[0..63]
+// First 32 bits of the fractional parts of the cube roots of the first 64 primes
+global SHA256_K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
+    0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
+    0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+    0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
+    0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5,
+    0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+]
+
+// FIPS 180-4 §5.3.3 Initial Hash Values H[0..7]
+// First 32 bits of fractional parts of square roots of first 8 primes
+global SHA256_H0 = 0x6a09e667
+global SHA256_H1 = 0xbb67ae85
+global SHA256_H2 = 0x3c6ef372
+global SHA256_H3 = 0xa54ff53a
+global SHA256_H4 = 0x510e527f
+global SHA256_H5 = 0x9b05688c
+global SHA256_H6 = 0x1f83d9ab
+global SHA256_H7 = 0x5be0cd19
+
+// =============================================================================
+// 1. 32-BIT ARITHMETIC HELPERS (all ops masked to 32 bits)
+// =============================================================================
+
+fn u32(x: int): int:
+    return x & 0xFFFFFFFF
+
+fn u32_add(a: int, b: int): int:
+    return (a + b) & 0xFFFFFFFF
+
+// Right-rotate 32-bit value by n bits
+fn rotr32(x: int, n: int): int:
+    v = x & 0xFFFFFFFF
+    s = n & 31
+    if s == 0:
+        return v
+    right = v >> s
+    left = (v << (32 - s)) & 0xFFFFFFFF
+    return (left | right) & 0xFFFFFFFF
+
+// Right-shift (logical)
+fn shr32(x: int, n: int): int:
+    return (x & 0xFFFFFFFF) >> n
+
+// =============================================================================
+// 2. FIPS 180-4 §4.1.2 SHA-256 LOGICAL FUNCTIONS
+// =============================================================================
+
+// Ch(x,y,z) = (x AND y) XOR (NOT x AND z)
+fn sha256_Ch(x: int, y: int, z: int): int:
+    return u32((x & y) ^ ((~x) & z))
+
+// Maj(x,y,z) = (x AND y) XOR (x AND z) XOR (y AND z)
+fn sha256_Maj(x: int, y: int, z: int): int:
+    return u32((x & y) ^ (x & z) ^ (y & z))
+
+// Σ0(x) = ROTR²(x) XOR ROTR¹³(x) XOR ROTR²²(x)
+fn sha256_Sigma0(x: int): int:
+    return u32(rotr32(x, 2) ^ rotr32(x, 13) ^ rotr32(x, 22))
+
+// Σ1(x) = ROTR⁶(x) XOR ROTR¹¹(x) XOR ROTR²⁵(x)
+fn sha256_Sigma1(x: int): int:
+    return u32(rotr32(x, 6) ^ rotr32(x, 11) ^ rotr32(x, 25))
+
+// σ0(x) = ROTR⁷(x) XOR ROTR¹⁸(x) XOR SHR³(x)
+fn sha256_sigma0(x: int): int:
+    return u32(rotr32(x, 7) ^ rotr32(x, 18) ^ shr32(x, 3))
+
+// σ1(x) = ROTR¹⁷(x) XOR ROTR¹⁹(x) XOR SHR¹⁰(x)
+fn sha256_sigma1(x: int): int:
+    return u32(rotr32(x, 17) ^ rotr32(x, 19) ^ shr32(x, 10))
+
+// =============================================================================
+// 3. FIPS 180-4 §6.2.2 SHA-256 BLOCK COMPRESSION (64-round Merkle–Damgård)
+// Processes exactly one 512-bit (64-byte) block.
+// =============================================================================
+
+fn sha256_compress(h: array, block: array): array:
+    global SHA256_K
+
+    // Message schedule W[0..63]
+    W = []
+    t = 0
+    while t < 64:
+        W.append(0)
+        t = t + 1
+
+    // W[0..15]: pack 4 bytes big-endian per word
+    t = 0
+    while t < 16:
+        b0 = block[t * 4 + 0] & 255
+        b1 = block[t * 4 + 1] & 255
+        b2 = block[t * 4 + 2] & 255
+        b3 = block[t * 4 + 3] & 255
+        W[t] = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+        t = t + 1
+
+    // W[16..63] via message schedule expansion
+    t = 16
+    while t < 64:
+        s0 = sha256_sigma0(W[t - 15])
+        s1 = sha256_sigma1(W[t - 2])
+        W[t] = u32_add(u32_add(u32_add(W[t - 16], s0), W[t - 7]), s1)
+        t = t + 1
+
+    // Initialize working variables from current hash state
+    a = h[0] & 0xFFFFFFFF
+    b = h[1] & 0xFFFFFFFF
+    c = h[2] & 0xFFFFFFFF
+    d = h[3] & 0xFFFFFFFF
+    e = h[4] & 0xFFFFFFFF
+    f = h[5] & 0xFFFFFFFF
+    g = h[6] & 0xFFFFFFFF
+    hh = h[7] & 0xFFFFFFFF
+
+    // 64 rounds of SHA-256 compression
+    t = 0
+    while t < 64:
+        S1 = sha256_Sigma1(e)
+        ch = sha256_Ch(e, f, g)
+        temp1 = u32_add(u32_add(u32_add(u32_add(hh, S1), ch), SHA256_K[t]), W[t])
+        S0 = sha256_Sigma0(a)
+        maj = sha256_Maj(a, b, c)
+        temp2 = u32_add(S0, maj)
+
+        hh = g
+        g = f
+        f = e
+        e = u32_add(d, temp1)
+        d = c
+        c = b
+        b = a
+        a = u32_add(temp1, temp2)
+        t = t + 1
+
+    // Produce new hash state
+    new_h = [
+        u32_add(h[0], a),
+        u32_add(h[1], b),
+        u32_add(h[2], c),
+        u32_add(h[3], d),
+        u32_add(h[4], e),
+        u32_add(h[5], f),
+        u32_add(h[6], g),
+        u32_add(h[7], hh)
+    ]
+    return new_h
+
+// =============================================================================
+// 4. FIPS 180-4 §5.1.1 SHA-256 MESSAGE PADDING
+// Pad message to multiple of 512 bits:
+//   append bit '1' (0x80), then zeros, then 64-bit big-endian bit-length
+// =============================================================================
+
+fn sha256_pad(data: array): array:
+    msg = []
+    n = len(data)
+    i = 0
+    while i < n:
+        msg.append(data[i] & 255)
+        i = i + 1
+
+    // Append 0x80 (the '1' bit in FIPS padding)
+    msg.append(0x80)
+
+    // Append 0x00 bytes until len(msg) ≡ 56 (mod 64)
+    while (len(msg) % 64) != 56:
+        msg.append(0)
+
+    // Append 64-bit big-endian bit-length (n * 8)
+    bit_len = n * 8
+    // Upper 32 bits (for messages ≤ 512 MB, upper 32 bits = 0)
+    msg.append(0)
+    msg.append(0)
+    msg.append(0)
+    msg.append(0)
+    // Lower 32 bits of bit_len
+    msg.append((bit_len >> 24) & 255)
+    msg.append((bit_len >> 16) & 255)
+    msg.append((bit_len >> 8)  & 255)
+    msg.append(bit_len & 255)
+
+    return msg
+
+// =============================================================================
+// 5. ONE-SHOT SHA-256 HASH
+// =============================================================================
+
+fn sha256(data: array): array:
+    global SHA256_H0, SHA256_H1, SHA256_H2, SHA256_H3
+    global SHA256_H4, SHA256_H5, SHA256_H6, SHA256_H7
+
+    padded = sha256_pad(data)
+
+    // Initialize hash state
+    h = [SHA256_H0, SHA256_H1, SHA256_H2, SHA256_H3,
+         SHA256_H4, SHA256_H5, SHA256_H6, SHA256_H7]
+
+    // Process each 64-byte block
+    num_blocks = len(padded) / 64
+    blk = 0
+    while blk < num_blocks:
+        block = []
+        bi = 0
+        while bi < 64:
+            block.append(padded[blk * 64 + bi] & 255)
+            bi = bi + 1
+        h = sha256_compress(h, block)
+        blk = blk + 1
+
+    // Produce 32-byte digest (big-endian words)
+    digest = []
+    wi = 0
+    while wi < 8:
+        word = h[wi] & 0xFFFFFFFF
+        digest.append((word >> 24) & 255)
+        digest.append((word >> 16) & 255)
+        digest.append((word >> 8)  & 255)
+        digest.append(word & 255)
+        wi = wi + 1
+
+    return digest
+
+// =============================================================================
+// 6. SHA-256 OVER STRING (convert string chars to byte array)
+// =============================================================================
+
+fn sha256_str(s: str): array:
+    data = []
+    n = len(s)
+    i = 0
+    while i < n:
+        data.append(s[i] & 255)
+        i = i + 1
+    return sha256(data)
+
+// =============================================================================
+// 7. HEX ENCODING
+// =============================================================================
+
+fn sha256_byte_to_hex(b: int): str:
+    hex_chars = "0123456789abcdef"
+    nibble_hi = (b >> 4) & 15
+    nibble_lo = b & 15
+    return chr(hex_chars[nibble_hi]) + chr(hex_chars[nibble_lo])
+
+fn sha256_to_hex(digest: array): str:
+    result = ""
+    i = 0
+    while i < len(digest):
+        result = result + sha256_byte_to_hex(digest[i] & 255)
+        i = i + 1
+    return result
+
+fn sha256_hex(data: array): str:
+    return sha256_to_hex(sha256(data))
+
+fn sha256_hex_str(s: str): str:
+    return sha256_to_hex(sha256_str(s))
+
+// =============================================================================
+// 8. HMAC-SHA256 (RFC 2104)
+// HMAC(K, m) = SHA256((K' XOR opad) || SHA256((K' XOR ipad) || m))
+// ipad = 0x36 repeated 64 times, opad = 0x5C repeated 64 times
+// =============================================================================
+
+fn hmac_sha256(key: array, data: array): array:
+    // 1. Normalize key to 64 bytes
+    k = []
+    klen = len(key)
+    if klen > 64:
+        // Key longer than block size: hash it
+        hashed_key = sha256(key)
+        i = 0
+        while i < 32:
+            k.append(hashed_key[i] & 255)
+            i = i + 1
+        // Pad to 64 bytes
+        while len(k) < 64:
+            k.append(0)
+    else:
+        i = 0
+        while i < klen:
+            k.append(key[i] & 255)
+            i = i + 1
+        while len(k) < 64:
+            k.append(0)
+
+    // 2. Compute inner hash: SHA256((K XOR ipad) || data)
+    inner_input = []
+    i = 0
+    while i < 64:
+        inner_input.append(k[i] ^ 0x36)
+        i = i + 1
+    i = 0
+    dlen = len(data)
+    while i < dlen:
+        inner_input.append(data[i] & 255)
+        i = i + 1
+    inner_hash = sha256(inner_input)
+
+    // 3. Compute outer hash: SHA256((K XOR opad) || inner_hash)
+    outer_input = []
+    i = 0
+    while i < 64:
+        outer_input.append(k[i] ^ 0x5C)
+        i = i + 1
+    i = 0
+    while i < 32:
+        outer_input.append(inner_hash[i] & 255)
+        i = i + 1
+
+    return sha256(outer_input)

@@ -31,6 +31,10 @@ global AST_STMT_DEFER = 22
 global AST_STMT_COMPTIME = 23
 global AST_STMT_REFINE = 24
 global AST_STMT_EXPR = 25
+global AST_STMT_PRINT = 26
+global AST_MATCH_CASE = 27
+global AST_MATCH_DEFAULT = 28
+global AST_CATCH = 29
 
 global AST_EXPR_LIT_INT = 30
 global AST_EXPR_LIT_FLOAT = 31
@@ -50,6 +54,7 @@ global AST_EXPR_TUPLE = 44
 global AST_EXPR_LAMBDA = 45
 global AST_EXPR_YIELD = 46
 global AST_EXPR_AWAIT = 47
+global AST_STMT_UNSAFE = 48
 
 struct AstNode:
     kind: int
@@ -69,6 +74,8 @@ struct AstNode:
     name: str
     type_name: str
     lifetime: int
+    type_params: array
+    type_args: array
 
 struct AstProgram:
     file_path: str
@@ -76,27 +83,27 @@ struct AstProgram:
     stmts: array
 
 fn ast_node_new(kind: int, line: int, col: int): AstNode:
-    give AstNode(kind, line, col, 0, "", 0, 0, [], [], [], [], [], [], [], "", "", 0)
+    return AstNode(kind, line, col, 0, "", 0, 0, [], [], [], [], [], [], [], "", "", 0, [], [])
 
 fn ast_make_lit_int(val: int, line: int, col: int): AstNode:
     global AST_EXPR_LIT_INT, TYPE_INT
     n = ast_node_new(AST_EXPR_LIT_INT, line, col)
     n.val_int = val
     n.val_type = TYPE_INT
-    give n
+    return n
 
 fn ast_make_lit_str(s: str, line: int, col: int): AstNode:
     global AST_EXPR_LIT_STR, TYPE_STR
     n = ast_node_new(AST_EXPR_LIT_STR, line, col)
     n.val_str = s
     n.val_type = TYPE_STR
-    give n
+    return n
 
 fn ast_make_ident(name: str, line: int, col: int): AstNode:
     global AST_EXPR_IDENT
     n = ast_node_new(AST_EXPR_IDENT, line, col)
     n.name = name
-    give n
+    return n
 
 fn ast_make_binary(op: int, left: AstNode, right: AstNode, line: int, col: int): AstNode:
     global AST_EXPR_BINARY
@@ -104,25 +111,93 @@ fn ast_make_binary(op: int, left: AstNode, right: AstNode, line: int, col: int):
     n.op = op
     n.left_node.append(left)
     n.right_node.append(right)
-    give n
+    return n
 
 fn ast_make_unary(op: int, target: AstNode, line: int, col: int): AstNode:
     global AST_EXPR_UNARY
     n = ast_node_new(AST_EXPR_UNARY, line, col)
     n.op = op
     n.left_node.append(target)
-    give n
+    return n
 
 fn ast_make_call(callee: str, args: array, line: int, col: int): AstNode:
     global AST_EXPR_CALL
     n = ast_node_new(AST_EXPR_CALL, line, col)
     n.name = callee
     n.args = args
-    give n
+    return n
 
 fn ast_make_assign(target: str, expr: AstNode, line: int, col: int): AstNode:
     global AST_STMT_ASSIGN
     n = ast_node_new(AST_STMT_ASSIGN, line, col)
     n.name = target
     n.right_node.append(expr)
-    give n
+    return n
+
+fn ast_get_name(n: AstNode): str:
+    return n.name
+
+fn ast_get_kind(n: AstNode): int:
+    return n.kind
+
+fn ast_get_val_str(n: AstNode): str:
+    return n.val_str
+
+fn ast_get_val_int(n: AstNode): int:
+    return n.val_int
+
+fn ast_get_args(n: AstNode): array:
+    return n.args
+
+fn ast_get_children(n: AstNode): array:
+    return n.children
+
+fn ast_get_type_params(n: AstNode): array:
+    return n.type_params
+
+fn ast_get_type_name(n: AstNode): str:
+    return n.type_name
+
+fn ast_get_type_args(n: AstNode): array:
+    return n.type_args
+
+fn ast_set_name(n: AstNode, name: str):
+    n.name = name
+
+fn ast_set_args(n: AstNode, args: array):
+    n.args = args
+
+fn ast_set_children(n: AstNode, children: array):
+    n.children = children
+
+fn ast_get_line(n: AstNode): int:
+    return n.line
+
+fn ast_get_col(n: AstNode): int:
+    return n.col
+
+fn ast_node_with_name(kind: int, name: str, line: int, col: int): AstNode:
+    n = ast_node_new(kind, line, col)
+    n.name = name
+    return n
+
+fn ast_set_type_name(n: AstNode, tname: str):
+    n.type_name = tname
+
+fn ast_set_type_params(n: AstNode, tp: array):
+    n.type_params = tp
+
+fn ast_set_type_args(n: AstNode, ta: array):
+    n.type_args = ta
+
+fn ast_append_type_param(n: AstNode, tp: str):
+    n.type_params.append(tp)
+
+fn ast_append_type_arg(n: AstNode, ta: str):
+    n.type_args.append(ta)
+
+fn ast_append_child(n: AstNode, c: AstNode):
+    n.children.append(c)
+
+fn ast_append_arg(n: AstNode, a: str):
+    n.args.append(a)

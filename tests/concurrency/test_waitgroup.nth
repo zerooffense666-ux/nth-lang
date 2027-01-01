@@ -1,0 +1,67 @@
+// =============================================================================
+// TEST: test_waitgroup.nth
+// FEATURE: R5 - Multi-Core Worker Join Synchronization via WaitGroup
+// MILESTONE: M5
+// EXPECT_EXIT: 0
+// EXPECT_STDOUT_CONTAINS: [PASS] test_waitgroup verified
+// =============================================================================
+
+import "lib/channel.nth"
+
+struct WGTaskConfig:
+    waitgroup: WaitGroup
+    shared_counter: int
+    worker_id: int
+    iterations: int
+
+fn wg_worker(cfg):
+    wg = cfg.waitgroup
+    c_ptr = cfg.shared_counter
+    iters = cfg.iterations
+    
+    i = 0
+    while i < iters:
+        atomic.fetch_add(c_ptr, 1)
+        i = i + 1
+        
+    wg_done(wg)
+
+NUM_WORKERS = 8
+ITERS_PER_WORKER = 5000
+EXPECTED_TOTAL = 40000
+
+counter_mem = raw.alloc(8)
+poke64(counter_mem, 0)
+
+wg = wg_make()
+wg_add(wg, NUM_WORKERS)
+
+w1 = WGTaskConfig(wg, counter_mem, 1, ITERS_PER_WORKER)
+w2 = WGTaskConfig(wg, counter_mem, 2, ITERS_PER_WORKER)
+w3 = WGTaskConfig(wg, counter_mem, 3, ITERS_PER_WORKER)
+w4 = WGTaskConfig(wg, counter_mem, 4, ITERS_PER_WORKER)
+w5 = WGTaskConfig(wg, counter_mem, 5, ITERS_PER_WORKER)
+w6 = WGTaskConfig(wg, counter_mem, 6, ITERS_PER_WORKER)
+w7 = WGTaskConfig(wg, counter_mem, 7, ITERS_PER_WORKER)
+w8 = WGTaskConfig(wg, counter_mem, 8, ITERS_PER_WORKER)
+
+spawn(wg_worker, w1)
+spawn(wg_worker, w2)
+spawn(wg_worker, w3)
+spawn(wg_worker, w4)
+spawn(wg_worker, w5)
+spawn(wg_worker, w6)
+spawn(wg_worker, w7)
+spawn(wg_worker, w8)
+
+// Wait for all 8 workers to finish
+wg_wait(wg)
+
+final_val = atomic.load(counter_mem)
+print("Final synchronized atomic counter: ", final_val)
+assert(final_val == EXPECTED_TOTAL, "Atomic counter must match exactly 40,000 updates with zero lost updates")
+
+wg_free(wg)
+raw.free(counter_mem)
+
+print("[PASS] test_waitgroup verified")

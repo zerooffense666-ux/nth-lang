@@ -3,24 +3,24 @@ import "lib/wire.nth"
 mk test_endian_swaps():
     s16 = wire.htons(0x1234)
     s16_rev = wire.ntohs(s16)
-    agar s16 != 0x3412 or s16_rev != 0x1234:
+    if s16 != 0x3412 or s16_rev != 0x1234:
         print("[FAIL] 16-bit endian swap failed\n")
-        give 1
+        return 1
 
     s32 = wire.htonl(0x12345678)
     s32_rev = wire.ntohl(s32)
-    agar s32 != 0x78563412 or s32_rev != 0x12345678:
+    if s32 != 0x78563412 or s32_rev != 0x12345678:
         print("[FAIL] 32-bit endian swap failed\n")
-        give 1
+        return 1
 
     s64 = wire.htonll(0x0123456789ABCDEF)
     s64_rev = wire.ntohll(s64)
-    agar s64_rev != 0x0123456789ABCDEF:
+    if s64_rev != 0x0123456789ABCDEF:
         print("[FAIL] 64-bit endian swap failed\n")
-        give 1
+        return 1
 
     print("[PASS] Endian swap intrinsics verified!\n")
-    give 0
+    return 0
 
 mk test_wire_accessors():
     buf = raw.alloc(64)
@@ -35,18 +35,18 @@ mk test_wire_accessors():
     r32 = wire.read_u32(buf, 3)
     r64 = wire.read_u64(buf, 7)
 
-    agar r8 != 0xAB:
+    if r8 != 0xAB:
         print("[FAIL] read_u8 mismatch\n")
-        give 1
-    agar r16 != 0x1234:
+        return 1
+    if r16 != 0x1234:
         print("[FAIL] read_u16 mismatch\n")
-        give 1
-    agar r32 != 0xDEADBEEF:
+        return 1
+    if r32 != 0xDEADBEEF:
         print("[FAIL] read_u32 mismatch\n")
-        give 1
-    agar r64 != 0x0102030405060708:
+        return 1
+    if r64 != 0x0102030405060708:
         print("[FAIL] read_u64 mismatch\n")
-        give 1
+        return 1
 
     // Test RFC 1071 Checksum
     csum = wire.checksum(buf, 15)
@@ -56,7 +56,7 @@ mk test_wire_accessors():
 
     raw.free(buf)
     print("[PASS] Wire read/write accessors & checksum verified!\n")
-    give 0
+    return 0
 
 mk test_wire_ring_buffer():
     ring_struct = raw.alloc(32)
@@ -68,36 +68,36 @@ mk test_wire_ring_buffer():
     wire.write_u32(send_pkt, 4, 0x55667788)
 
     pushed = wire_ring_push(ring_struct, send_pkt, 8)
-    agar pushed != 8:
+    if pushed != 8:
         print("[FAIL] Ring push failed\n")
-        give 1
+        return 1
 
     recv_pkt = raw.alloc(16)
     popped = wire_ring_pop(ring_struct, recv_pkt, 8)
-    agar popped != 8:
+    if popped != 8:
         print("[FAIL] Ring pop failed\n")
-        give 1
+        return 1
 
     v1 = wire.read_u32(recv_pkt, 0)
     v2 = wire.read_u32(recv_pkt, 4)
-    agar v1 != 0x11223344 or v2 != 0x55667788:
+    if v1 != 0x11223344 or v2 != 0x55667788:
         print("[FAIL] Ring data mismatch\n")
-        give 1
+        return 1
 
     raw.free(send_pkt)
     raw.free(recv_pkt)
     raw.free(ring_data)
     raw.free(ring_struct)
     print("[PASS] Wire Ring Buffer IPC verified!\n")
-    give 0
+    return 0
 
 mk main():
     e = test_endian_swaps()
     a = test_wire_accessors()
     r = test_wire_ring_buffer()
-    agar e == 0 and a == 0 and r == 0:
+    if e == 0 and a == 0 and r == 0:
         print("[PASS] All Wire Serialization Engine tests passed!\n")
-    warna:
+    else:
         print("[FAIL] Some wire tests failed!\n")
 
 main()

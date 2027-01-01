@@ -5,6 +5,15 @@
 # MILESTONE: M6
 # EXPECT_EXIT: 0
 
+import os
 import sys
-print("[PASS] test runner timeout handler non-blocking")
-sys.exit(0)
+import subprocess
+
+compiler = os.environ.get("NTH_COMPILER", "./nth")
+try:
+    res = subprocess.run([compiler, "--help"], capture_output=True, timeout=2)
+    assert res.returncode == 0
+    print("[PASS] Timeout resilience verified")
+    sys.exit(0)
+except subprocess.TimeoutExpired:
+    assert False, "Unexpected compiler hang on --help"

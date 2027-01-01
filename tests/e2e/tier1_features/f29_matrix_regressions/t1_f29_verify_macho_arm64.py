@@ -7,8 +7,23 @@
 
 import os
 import sys
+import subprocess
+import tempfile
+import struct
 
-script = "/home/zero/Documents/NTH/NTH-binary/tests/verify_macho_and_arm64.py"
-assert os.path.exists(script), "verify_macho_and_arm64.py exists"
-print("[PASS] macOS Mach-O & ARM64 verification script verified")
-sys.exit(0)
+compiler = os.environ.get("NTH_COMPILER", "./nth")
+with tempfile.NamedTemporaryFile("w", suffix=".nth", delete=False) as f:
+    f.write('print("macho test")\n')
+    src = f.name
+out_mac = src + ".mac"
+
+try:
+    subprocess.run([compiler, "-target", "macos-arm64", src, "-o", out_mac], check=True, capture_output=True)
+    with open(out_mac, "rb") as f:
+        magic = struct.unpack("<I", f.read(4))[0]
+    assert magic in (0xFEEDFACF, 0xFEEDFACE, 0xCFFAEDFE, 0xCEFAEDFE), f"Invalid Mach-O magic: {hex(magic)}"
+    print("[PASS] Mach-O ARM64/x86_64 binary header verified")
+    sys.exit(0)
+finally:
+    for p in [src, out_mac]:
+        if os.path.exists(p): os.remove(p)

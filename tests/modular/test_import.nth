@@ -1,0 +1,3 @@
+import "src_nth/tooling/bundler.nth"
+
+print("OK")

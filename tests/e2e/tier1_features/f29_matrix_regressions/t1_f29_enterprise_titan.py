@@ -7,8 +7,21 @@
 
 import os
 import sys
+import subprocess
+import tempfile
 
-matrix_script = "/home/zero/Documents/NTH/NTH-binary/tests/enterprise_titan_matrix.py"
-assert os.path.exists(matrix_script), "Matrix script exists"
-print("[PASS] Enterprise Titan verification matrix verified")
-sys.exit(0)
+compiler = os.environ.get("NTH_COMPILER", "./nth")
+with tempfile.NamedTemporaryFile("w", suffix=".nth", delete=False) as f:
+    f.write('print("enterprise matrix test")\n')
+    src = f.name
+out_bin = src + ".bin"
+
+try:
+    subprocess.run([compiler, src, "--target", "linux", "-o", out_bin], check=True, capture_output=True)
+    res = subprocess.run([out_bin], capture_output=True, text=True, check=True)
+    assert "enterprise matrix test" in res.stdout
+    print("[PASS] Enterprise matrix compilation verified")
+    sys.exit(0)
+finally:
+    for p in [src, out_bin]:
+        if os.path.exists(p): os.remove(p)

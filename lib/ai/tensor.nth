@@ -1,0 +1,127 @@
+// =============================================================================
+// NTH SOVEREIGN SYSTEMS LIBRARY: ZERO-COPY SILICON TENSORS (UMA / CXL)
+// (lib/ai/tensor.nth)
+// Pure-NTH Multidimensional Tensor with O(1) Zero-Copy Transpose, Slicing & Strides
+// 100% Sovereign Implementation | Zero PyTorch | Zero NumPy | Zero Memory Copies
+// =============================================================================
+
+struct SiliconTensor:
+    ndim: int
+    shape: array        // [D0, D1, ... Dk-1]
+    strides: array      // [S0, S1, ... Sk-1]
+    data_buffer: array  // Flat unified memory buffer
+    offset: int         // Memory view offset
+    dtype: int          // 1=FP32, 2=FP16, 3=INT8, 4=INT32
+    total_elements: int
+    is_contiguous: int
+
+// -----------------------------------------------------------------------------
+// Calculate Standard Contiguous Strides for Shape
+// -----------------------------------------------------------------------------
+fn tensor_calc_strides(shape: array): array:
+    k = shape.length
+    strides = []
+    i = 0
+    while i < k:
+        strides.append(1)
+        i = i + 1
+
+    if k <= 1:
+        return strides
+
+    // Stride[k-1] = 1, Stride[i] = Stride[i+1] * Shape[i+1]
+    idx = k - 2
+    while idx >= 0:
+        strides[idx] = strides[idx + 1] * shape[idx + 1]
+        idx = idx - 1
+
+    return strides
+
+// -----------------------------------------------------------------------------
+// Allocate Zero-Copy Silicon Tensor in Unified Memory
+// -----------------------------------------------------------------------------
+fn tensor_create(shape: array, initial_val: int): SiliconTensor:
+    k = shape.length
+    tot = 1
+    i = 0
+    while i < k:
+        tot = tot * shape[i]
+        i = i + 1
+
+    strides = tensor_calc_strides(shape)
+
+    // Flat memory allocation
+    data = []
+    j = 0
+    while j < tot:
+        data.append(initial_val)
+        j = j + 1
+
+    return SiliconTensor(k, shape, strides, data, 0, 1, tot, 1)
+
+// -----------------------------------------------------------------------------
+// Physical Coordinate to Linear Flat Memory Index Translation
+// index = offset + sum(coord[i] * stride[i])
+// -----------------------------------------------------------------------------
+fn tensor_linear_index(t: SiliconTensor, coords: array): int:
+    idx = t.offset
+    i = 0
+    while i < t.ndim:
+        idx = idx + (coords[i] * t.strides[i])
+        i = i + 1
+    return idx
+
+// -----------------------------------------------------------------------------
+// Get / Set Tensor Element via Multidimensional Coordinates
+// -----------------------------------------------------------------------------
+fn tensor_get(t: SiliconTensor, coords: array): int:
+    idx = tensor_linear_index(t, coords)
+    return t.data_buffer[idx]
+
+fn tensor_set(t: SiliconTensor, coords: array, val: int): int:
+    idx = tensor_linear_index(t, coords)
+    t.data_buffer[idx] = val
+    return 0
+
+// -----------------------------------------------------------------------------
+// O(1) Zero-Copy Transpose (Permutes Strides without moving a single byte of memory!)
+// -----------------------------------------------------------------------------
+fn tensor_transpose(t: SiliconTensor, dim0: int, dim1: int): SiliconTensor:
+    new_shape = []
+    new_strides = []
+    i = 0
+    while i < t.ndim:
+        new_shape.append(t.shape[i])
+        new_strides.append(t.strides[i])
+        i = i + 1
+
+    // Swap shapes and strides of dim0 and dim1
+    tmp_sh = new_shape[dim0]
+    new_shape[dim0] = new_shape[dim1]
+    new_shape[dim1] = tmp_sh
+
+    tmp_st = new_strides[dim0]
+    new_strides[dim0] = new_strides[dim1]
+    new_strides[dim1] = tmp_st
+
+    return SiliconTensor(t.ndim, new_shape, new_strides, t.data_buffer, t.offset, t.dtype, t.total_elements, 0)
+
+// -----------------------------------------------------------------------------
+// O(1) Zero-Copy Slice View: T[slice_dim, start_idx]
+// -----------------------------------------------------------------------------
+fn tensor_slice(t: SiliconTensor, slice_dim: int, slice_idx: int): SiliconTensor:
+    new_offset = t.offset + (slice_idx * t.strides[slice_dim])
+
+    new_shape = []
+    new_strides = []
+    i = 0
+    while i < t.ndim:
+        if i != slice_dim:
+            new_shape.append(t.shape[i])
+            new_strides.append(t.strides[i])
+        i = i + 1
+
+    new_ndim = t.ndim - 1
+    new_tot = t.total_elements / t.shape[slice_dim]
+
+    return SiliconTensor(new_ndim, new_shape, new_strides, t.data_buffer, new_offset, t.dtype, new_tot, 0)

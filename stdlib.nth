@@ -28,23 +28,23 @@ trait Describable:
 // Conformance check validator
 fn check_trait_conformance(trait_name: str, type_name: str): int:
     // Conformance verification table
-    agar trait_name == "Printable":
-        give 1
-    warna_agar trait_name == "Equatable":
-        give 1
-    warna_agar trait_name == "Comparable":
-        give 1
-    warna_agar trait_name == "Serializable":
-        give 1
-    warna_agar trait_name == "Describable":
-        give 1
-    give 0
+    if trait_name == "Printable":
+        return 1
+    elif trait_name == "Equatable":
+        return 1
+    elif trait_name == "Comparable":
+        return 1
+    elif trait_name == "Serializable":
+        return 1
+    elif trait_name == "Describable":
+        return 1
+    return 0
 
 fn assert_trait_conformance(trait_name: str, type_name: str): int:
-    agar check_trait_conformance(trait_name, type_name) == 1:
-        give 1
-    dikhao("Conformance error: Type does not satisfy trait interface")
-    give 0
+    if check_trait_conformance(trait_name, type_name) == 1:
+        return 1
+    print("Conformance error: Type does not satisfy trait interface")
+    return 0
 
 // =============================================================================
 // 2. GENERIC COLLECTIONS LIBRARY
@@ -55,27 +55,27 @@ struct Vector<T>:
     items: array
 
 fn vec_new<T>(): Vector<T>:
-    give Vector<T>([])
+    return Vector<T>([])
 
 fn vec_push<T>(v: Vector<T>, item: T):
     v.items.append(item)
 
 fn vec_pop<T>(v: Vector<T>): T:
     l = len(v.items)
-    agar l > 0:
+    if l > 0:
         val = v.items[l - 1]
         v.items.pop()
-        give val
-    give 0
+        return val
+    return 0
 
 fn vec_get<T>(v: Vector<T>, idx: int): T:
-    give v.items[idx]
+    return v.items[idx]
 
 fn vec_set<T>(v: Vector<T>, idx: int, item: T):
     v.items[idx] = item
 
 fn vec_len<T>(v: Vector<T>): int:
-    give len(v.items)
+    return len(v.items)
 
 fn vec_clear<T>(v: Vector<T>):
     v.items = []
@@ -85,32 +85,32 @@ struct Stack<T>:
     elements: array
 
 fn stack_new<T>(): Stack<T>:
-    give Stack<T>([])
+    return Stack<T>([])
 
 fn stack_push<T>(s: Stack<T>, val: T):
     s.elements.append(val)
 
 fn stack_pop<T>(s: Stack<T>): T:
     l = len(s.elements)
-    agar l > 0:
+    if l > 0:
         v = s.elements[l - 1]
         s.elements.pop()
-        give v
-    give 0
+        return v
+    return 0
 
 fn stack_peek<T>(s: Stack<T>): T:
     l = len(s.elements)
-    agar l > 0:
-        give s.elements[l - 1]
-    give 0
+    if l > 0:
+        return s.elements[l - 1]
+    return 0
 
 fn stack_len<T>(s: Stack<T>): int:
-    give len(s.elements)
+    return len(s.elements)
 
 fn stack_is_empty<T>(s: Stack<T>): int:
-    agar len(s.elements) == 0:
-        give 1
-    give 0
+    if len(s.elements) == 0:
+        return 1
+    return 0
 
 // 2.3 Generic Queue<T> (FIFO)
 struct Queue<T>:
@@ -118,25 +118,25 @@ struct Queue<T>:
     head: int
 
 fn queue_new<T>(): Queue<T>:
-    give Queue<T>([], 0)
+    return Queue<T>([], 0)
 
 fn queue_enqueue<T>(q: Queue<T>, val: T):
     q.elements.append(val)
 
 fn queue_dequeue<T>(q: Queue<T>): T:
-    agar q.head < len(q.elements):
+    if q.head < len(q.elements):
         first = q.elements[q.head]
         q.head = q.head + 1
-        give first
-    give 0
+        return first
+    return 0
 
 fn queue_len<T>(q: Queue<T>): int:
-    give len(q.elements) - q.head
+    return len(q.elements) - q.head
 
 fn queue_is_empty<T>(q: Queue<T>): int:
-    agar q.head >= len(q.elements):
-        give 1
-    give 0
+    if q.head >= len(q.elements):
+        return 1
+    return 0
 
 // 2.4 Generic Map<K, V> / Key-Value Store
 struct Map<K, V>:
@@ -144,55 +144,55 @@ struct Map<K, V>:
     values: array
 
 fn map_new<K, V>(): Map<K, V>:
-    give Map<K, V>([], [])
+    return Map<K, V>([], [])
 
 fn map_set<K, V>(m: Map<K, V>, key: K, val: V):
     i = 0
     found = 0
-    jabtak i < len(m.keys):
-        agar m.keys[i] == key:
+    while i < len(m.keys):
+        if m.keys[i] == key:
             m.values[i] = val
             found = 1
         i = i + 1
-    agar found == 0:
+    if found == 0:
         m.keys.append(key)
         m.values.append(val)
 
 fn map_get<K, V>(m: Map<K, V>, key: K): V:
     i = 0
-    jabtak i < len(m.keys):
-        agar m.keys[i] == key:
-            give m.values[i]
+    while i < len(m.keys):
+        if m.keys[i] == key:
+            return m.values[i]
         i = i + 1
-    give 0
+    return 0
 
 fn map_has<K, V>(m: Map<K, V>, key: K): int:
     i = 0
-    jabtak i < len(m.keys):
-        agar m.keys[i] == key:
-            give 1
+    while i < len(m.keys):
+        if m.keys[i] == key:
+            return 1
         i = i + 1
-    give 0
+    return 0
 
 fn map_len<K, V>(m: Map<K, V>): int:
-    give len(m.keys)
+    return len(m.keys)
 
 // =============================================================================
 // 3. PURE ZERO-DEPENDENCY JSON PARSER & STRINGIFIER
 // =============================================================================
 
 fn json_stringify(val): str:
-    give json.stringify(val)
+    return json.stringify(val)
 
 fn json_parse(json_str: str):
-    give json.parse(json_str)
+    return json.parse(json_str)
 
 // Namespace struct for json.parse and json.stringify
 struct JsonHelper:
     state: int
 
 fn json_encode(val): str:
-    give json.stringify(val)
+    return json.stringify(val)
 
 fn json_decode(text: str):
-    give json.parse(text)
+    return json.parse(text)

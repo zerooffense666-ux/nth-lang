@@ -1,0 +1,78 @@
+name: NTH CI
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+    branches: [ master, main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies, QEMU, and ARM64 emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc python3 nodejs gdb binutils libsqlite3-0 libcurl4 qemu-system-x86 qemu-user-static
+
+      - name: Build host compiler (zero warnings)
+        run: make seed CFLAGS="-O2 -Wall -Wextra -Werror"
+
+      - name: Verify pure-NTH self-hosting bootstrap
+        run: make sovereign
+
+      - name: Verify pure-NTH modular compiler parity, 331 E2E, deterministic fixed-point & fuzz
+        run: |
+          make verify-singularity
+          python3 fuzzer.py --compiler ./nth-modular --iterations 250 --seed 42 --log /tmp/ci_fuzz_mod.log --crash-dir /tmp/ci_fuzz_mod_crashes
+
+      - name: Run full Stage-0 E2E, verifier, SSA, MMIO/ASM, ABI/Soak, live QEMU boot & cross-OS artifacts
+        run: |
+          make verify-all
+          COMPILER=./nth-modular python3 tests/test_cross_os_matrix.py --emit-dir cross_artifacts
+
+      - name: Run Stage-0 compiler fuzzer
+        run: python3 fuzzer.py --compiler ./nth --iterations 250 --seed 42 --log /tmp/ci_fuzz.log --crash-dir /tmp/ci_fuzz_crashes
+
+      - name: Verify SQLite and HTTP production stdlib tests (Stage-0 seed)
+        run: |
+          ./nth tests/test_prod_sqlite.nth -o /tmp/t_sqlite.bin -run
+          ./nth tests/test_prod_http.nth -o /tmp/t_http.bin -run
+
+      - name: Upload Cross-OS artifacts for native Windows & macOS execution jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: cross-os-binaries
+          path: cross_artifacts/
+
+  cross-windows-live:
+    needs: build-and-test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-os-binaries
+          path: cross_artifacts
+      - name: Execute compiled NTH PE32+ executable natively on Windows
+        shell: cmd
+        run: |
+          cross_artifacts\cross_windows.exe
+
+  cross-macos-live:
+    needs: build-and-test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-os-binaries
+          path: cross_artifacts
+      - name: Execute compiled NTH Mach-O binary natively on macOS
+        run: |
+          chmod +x cross_artifacts/cross_macos_arm64 cross_artifacts/cross_macos_x64
+          if [ "$(uname -m)" = "arm64" ]; then
+            ./cross_artifacts/cross_macos_arm64
+          else
+            ./cross_artifacts/cross_macos_x64
+          fi

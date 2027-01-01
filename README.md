@@ -1,137 +1,132 @@
-# NTH Super Programming Language v5.0
-### *Infinity Titan Master Edition — The Sovereign Polyglot Compiler*
+# NTH Programming Language v5.0.0-beta (Public Preview)
+### *Sovereign Native Compiler — Zero-Libc Systems, Ring-0 Bare-Metal & Backend Language*
 
-[![Verification: 100%](https://img.shields.io/badge/Unit%20Tests-72%2F72%20PASS-brightgreen)](tests/)
-[![E2E Verification: 100%](https://img.shields.io/badge/E2E%20Tests-330%2F330%20PASS-brightgreen)](tests/e2e/)
-[![Self-Hosting: Bit-for-Bit](https://img.shields.io/badge/Self--Hosting-Level--3%20Identical-blue)](compiler.nth)
-[![Zero-Libc](https://img.shields.io/badge/Dependencies-Zero%20Libc-orange)](lib/)
-[![Dual-Syntax](https://img.shields.io/badge/Syntax-English%20%2B%20Hinglish-purple)](stdlib.nth)
-
----
-
-## 🌟 What is NTH?
-
-**NTH** is a sovereign, general-purpose systems programming language designed for **extreme performance, zero external dependencies, and universal polyglot code synthesis**. 
-
-NTH compiles directly to native machine code without requiring `libc`, LLVM, GCC, or heavy runtime environments. Written in itself, NTH achieves **Level-3 Fixed-Point Self-Hosting Determinism** (`compiler.nth` compiles itself bit-for-bit into `./nth-sovereign`).
+[![E2E Verification](https://img.shields.io/badge/E2E%20Tests-331%2F331%20PASS-brightgreen)](tests/e2e/)
+[![Self-Hosting](https://img.shields.io/badge/Self--Hosting-Level--3%20Deterministic-blue)](compiler.nth)
+[![Zero-Libc](https://img.shields.io/badge/Default%20Binaries-Zero%20Libc-orange)](lib/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
+[![ABI](https://img.shields.io/badge/ABI-v5.0.0--beta%20Frozen-informational)](docs/ABI_STABILITY.md)
 
 ---
 
-## ⚡ Key Architectural Superpowers
+## What is NTH?
 
-1. **Zero-Libc Direct Linux Kernel Syscalls**:
-   - Emits raw Linux system calls (`syscall(...)`) out of the box for file I/O, networking, memory mapping, and process management. Standalone binaries have **zero dynamic `.so` dependencies**.
-2. **Universal Polyglot Synthesis without External SDKs**:
-   - **NVIDIA PTX 7.0 GPU Assembly** (`--target ptx`) without CUDA SDK.
-   - **Vulkan / OpenCL SPIR-V 1.5 Shaders** (`--target spirv`) without glslang.
-   - **SystemVerilog RTL Netlists** (`--target verilog`) for FPGA/ASIC synthesis.
-   - **WebAssembly 1.0 + HTML Canvas** (`--target wasm`) without Emscripten.
-   - **eBPF 64-bit Kernel Bytecode** (`--target ebpf`).
-   - **EVM Ethereum Bytecode** (`--target evm`).
-   - **Bare-Metal RV32I / RV64GC RISC-V Firmware & ELF** (`--target riscv32/riscv64`).
-   - **Android .apk Container** (`--target apk`) with binary AXML, DEX, and native ARM64 `.so` without Gradle or Android SDK.
-3. **Fileless In-RAM Encrypted Executables (`--bundle-ram`)**:
-   - Compiles encrypted standalone ELF64 bundles using **RFC 8439 ChaCha20**. At runtime, creates volatile RAM descriptors via Linux `sys_memfd_create` (Syscall 319) with **zero plaintext footprint on disk**.
-4. **Sub-Second Compilation Speed**:
-   - 72 comprehensive multi-file test suites compile and execute natively in under **2.0 seconds** (~25 ms per test).
-5. **Native Bilingual Syntax**:
-   - Full 1st-class support for both standard English and Hindi/Hinglish keywords (`banao`/`fn`, `give`/`wapas`, `dikhao`/`print`, `agar`/`warna`, `jabtak`).
+**NTH** is a compiled systems, kernel, and backend programming language featuring direct x86_64 native code generation, zero-libc Linux ELF64 binaries by default, SSA `IR_PHI` + interference graph-coloring register allocation, pre-compile interval/bounds verification (`nth check --verify`), `#[packed]` hardware overlays, volatile `mmio.*`, extended inline ASM constraints, and clean Python-inspired English syntax.
+
+NTH compiles directly to hardened native machine code (`W^X` + `NX-Stack`) without requiring LLVM or GCC at runtime, and achieves **3-stage bit-for-bit self-hosting determinism** ([`compiler.nth`](compiler.nth) -> `./nth-sovereign`) alongside a modular pure-NTH compiler ([`src_nth/main.nth`](src_nth/main.nth) -> `./nth-modular`).
 
 ---
 
-## 📚 Standard Library Highlights (`lib/`)
+## Supported Targets & Status
 
-| Library | Paradigm / Parity | Description |
-| :--- | :--- | :--- |
-| [`lib/tensor.nth`](lib/tensor.nth) | Python / NumPy / PyTorch | Multi-dimensional Tensor data structure with $O(M \cdot K \cdot N)$ GEMM matrix multiplication, transpose, element-wise math, and ReLU. |
-| [`lib/js_eval.nth`](lib/js_eval.nth) | JavaScript / ECMAScript | In-process pure NTH JavaScript lexer, parser, and symbol table evaluator for dynamic JS execution. |
-| [`lib/epoll.nth`](lib/epoll.nth) | Go / Node.js Net Poller | Direct Linux kernel non-blocking asynchronous event poller using `sys_epoll_create`, `sys_epoll_ctl`, and `sys_epoll_wait`. |
-| [`lib/zk_verifier.nth`](lib/zk_verifier.nth) | ZK-SNARKs / Circom | Mathematical Rank-1 Constraint System (R1CS) witness verifier ($\langle A, w \rangle \cdot \langle B, w \rangle = \langle C, w \rangle$). |
-| [`lib/threadpool.nth`](lib/threadpool.nth) | Go / Java Concurrency | Multi-worker concurrent task distribution queue with status tracking and work-stealing drain. |
-| [`lib/tls.nth`](lib/tls.nth) | Cryptography / OpenSSL | Pure RFC 8446 TLS 1.3 cryptographic stack (AES-GCM, HKDF, SHA-256, X25519) with zero OpenSSL dependencies. |
-| [`lib/bigint.nth`](lib/bigint.nth) | Python Unlimited Math | Arbitrary-precision multi-limb integer arithmetic engine with zero 64-bit hardware overflow ($2^{100}, 10^{24}$). |
-| [`lib/channel.nth`](lib/channel.nth) | Go CSP Concurrency | Typed FIFO bounded communication channels with non-blocking overflow protection. |
-| [`lib/option.nth`](lib/option.nth) | Rust / Kotlin Null Safety | Monadic `Option[T]` (`some`, `none`, `unwrap_or`) and `Result[T, E]` (`ok`, `err`) preventing null-pointer exceptions. |
-| [`lib/collections.nth`](lib/collections.nth) | Rust / C++ STL | Generic dynamic `Vector`, FIFO `Queue`, LIFO `Stack`, and FNV-1a `HashMap`. |
-| [`lib/dns.nth`](lib/dns.nth) | C / POSIX Networking | RFC 1035 UDP DNS query serializer and IPv4 resolver via raw kernel sockets without glibc. |
-| [`lib/html.nth`](lib/html.nth) | HTML5 / Web Platform | Full HTML5 DOM tree node builder (`HtmlNode`), standard tags (`div`, `canvas`, `button`), and page serializer. |
-| [`lib/websocket.nth`](lib/websocket.nth) | WebSockets / RFC 6455 | Full-duplex WebSocket client/server handshake derivation and frame encoder/decoder. |
-| [`lib/env.nth`](lib/env.nth) | C / Python Environment | Direct Linux process environment variable parser via `/proc/self/environ`. |
+| Target | Flag | Status | Verification |
+| :--- | :--- | :--- | :--- |
+| **Linux x86_64 ELF64** | `-target linux` (default) | **Production / Primary** | Zero-libc syscalls, W^X & NX-Stack, C `.so` ABI, 331/331 E2E |
+| **Bare-Metal x86_64 Kernel** | `-target kernel` | **Public Preview** | `0` syscalls, Multiboot2 + QEMU ELF32 & BIOS MBR (`tools/qemu_boot.py`), CI live QEMU boot |
+| **WebAssembly 1.0** | `-target wasm` | **Public Preview** | Live Node.js instantiation & execution (`tests/verify_wasm_live.js`) |
+| **Linux ARM64** | `-target arm64` | **Public Preview** | AArch64 ELF64 static check + `qemu-aarch64` CI execution |
+| **Windows PE32+ (x86_64)** | `-target windows` | **Public Preview** | PE32+ / `KERNEL32.dll` IAT + `objdump` + `windows-latest` CI execution |
+| **macOS Mach-O (x64 / ARM64)** | `-target macos`, `-target macos-arm64` | **Public Preview** | Mach-O 64 static validation + `macos-latest` CI execution |
+
+> [!NOTE]
+> `./nth-modular` (`src_nth/`) passes 331/331 E2E tests, all 8 compiler-parity suites, 18/18 modular tests, 12/12 C/D CLI suites, and deterministic 5-generation self-hosting (`Gen2 == Gen3 == Gen4 == Gen5`). Runtime dynamic `ffi.*` (`lib/sqlite.nth`, `lib/http_client.nth`), `arena.*`, and `raw.alloc_exec`/`raw.copy`/`raw.cmp` currently live in the Stage-0 `./nth` seed compiler.
 
 ---
 
-## 🚀 Quick Start
+## Standard Library Highlights (`lib/`)
+
+| Library | Description |
+| :--- | :--- |
+| [`lib/http_server.nth`](lib/http_server.nth) | Zero-dependency Linux syscall HTTP/1.1 server with request/query parsing and JSON/HTML/text response builders. |
+| [`lib/http_client.nth`](lib/http_client.nth) | Production HTTPS/HTTP client via `libcurl.so.4` FFI (TLS 1.3/1.2, CA verification, custom headers, timeouts). |
+| [`lib/sqlite.nth`](lib/sqlite.nth) | Real ACID persistent SQLite3 database driver via `libsqlite3.so.0` FFI (prepared statements, transactions). |
+| [`lib/epoll.nth`](lib/epoll.nth) | Direct Linux kernel `epoll` event poller (`sys_epoll_create1`, `sys_epoll_ctl`, `sys_epoll_wait`). |
+| [`lib/tls.nth`](lib/tls.nth) | Pure-NTH ChaCha20-Poly1305, SHA-256, HKDF, and TLS 1.3 record-layer implementation. |
+| [`lib/tensor.nth`](lib/tensor.nth) | Multi-dimensional Tensor data structure with GEMM matrix multiplication, transpose, and ReLU. |
+| [`lib/threadpool.nth`](lib/threadpool.nth) | Multi-worker concurrent task distribution queue with OS thread (`sys_clone`) support. |
+| [`lib/bigint.nth`](lib/bigint.nth) | Arbitrary-precision multi-limb integer arithmetic engine. |
+| [`lib/channel.nth`](lib/channel.nth) | Typed FIFO bounded communication channels, barriers, and WaitGroups. |
+| [`lib/option.nth`](lib/option.nth) | Monadic `Option[T]` and `Result[T, E]` error handling. |
+| [`lib/collections.nth`](lib/collections.nth) | Generic `Vector`, FIFO `Queue`, LIFO `Stack`, and `HashMap`. |
+| [`lib/dns.nth`](lib/dns.nth) | RFC 1035 UDP DNS query serializer and IPv4 resolver via raw kernel sockets. |
+| [`lib/html.nth`](lib/html.nth) | HTML5 DOM tree builder and serializer. |
+| [`lib/websocket.nth`](lib/websocket.nth) | RFC 6455 WebSocket handshake and frame encoder/decoder. |
+| [`lib/env.nth`](lib/env.nth) | Linux process environment variable parser via `/proc/self/environ`. |
+
+---
+
+## Quick Start
 
 ### 1. Build NTH Compiler
 ```bash
-# Verify 100% C-Free Self-Hosting Sovereign Compiler
+# Build host seed compiler (zero warnings)
+make seed
+
+# Verify 100% C-Free Self-Hosting Sovereign Bootstrap
 make sovereign
 
-# Or rebuild host seed compiler
-gcc -O2 -Wall -Wextra src/native_compiler.c -o nth
+# Build modular pure-NTH compiler (./nth-modular)
+make modular
 ```
 
-### 2. Run All Automated Test Suites
+### 2. Run Verification Suites
 ```bash
-make test       # 72 Multi-File Native Test Suites (100% Pass)
-make e2e        # 330 E2E Verification Tests (100% Pass)
+make verify-all                                   # Stage-0 Seed + Verifier, SSA, Packed/MMIO/ASM, Ring-0, QEMU, ABI/Soak, Cross-OS, + 331 E2E
+make verify-singularity                           # Pure-NTH ./nth-modular: all 8 parity suites, 18 modular, C/D CLI, 331 E2E, Gen2==Gen5, fuzz
+python3 fuzzer.py --compiler ./nth-modular --iterations 250 --seed 42
+./scripts/qemu_boot.sh examples/kernel/ring0_demo.nth --run --no-display
 ```
 
-### 3. Install Globally
+### 3. Install Globally or Package Release
 ```bash
-sudo make install
-# Installs binary to /usr/local/bin/nth and standard library to /usr/local/lib/nth/
+sudo make install                 # Installs to /usr/local/bin by default (supports PREFIX= and DESTDIR=)
+make dist                         # Builds dist/nth-5.0.0-beta-linux-x86_64.tar.gz + .sha256
 ```
 
 ---
 
-## 💻 Code Examples
+## Code Examples
 
-### 1. Matrix Multiplication (GEMM) in Pure NTH
+### 1. Production REST API + SQLite3 in NTH
 ```nth
-import "lib/tensor.nth"
+import "lib/http_server.nth"
+import "lib/sqlite.nth"
 
-// Initialize two 2x2 matrices: [[1, 2], [3, 4]] and [[5, 6], [7, 8]]
-a = tensor_from_array([1, 2, 3, 4], 2, 2)
-b = tensor_from_array([5, 6, 7, 8], 2, 2)
-
-// Compute C = A * B
-c = tensor_matmul(a, b)
-
-dikhao("GEMM C[0,0] = ", tensor_get_2d(c, 0, 0)) // 19
-dikhao("GEMM C[0,1] = ", tensor_get_2d(c, 0, 1)) // 22
-dikhao("GEMM C[1,0] = ", tensor_get_2d(c, 1, 0)) // 43
-dikhao("GEMM C[1,1] = ", tensor_get_2d(c, 1, 1)) // 50
+db = sqlite_open("/tmp/app.db")
+sqlite_exec(db, "CREATE TABLE IF NOT EXISTS hits (id INTEGER PRIMARY KEY, n INTEGER);")
+sqlite_exec(db, "INSERT INTO hits (n) VALUES (1);")
+total = sqlite_query_int(db, "SELECT COUNT(*) FROM hits;")
+print("Total persisted hits: ", total)
+sqlite_close(db)
 ```
 
-### 2. Hinglish Idiomatic Syntax
+### 2. Clean Systems Syntax
 ```nth
-shamil "lib/option.nth"
+import "lib/option.nth"
 
-banao jodo(a: int, b: int): int:
-    agar a < 0:
-        give 0
-    warna:
-        give a + b
+fn add_non_neg(a: int, b: int): int:
+    if a < 0:
+        return 0
+    else:
+        return a + b
 
-natija = jodo(15, 25)
-dikhao("Jod ka natija: ", natija) // 40
+res = add_non_neg(15, 25)
+print("Result: ", res) // 40
 ```
 
 ---
 
-## 🎯 Verification Matrix
+## Documentation & Community
 
-| Verification Target | Scope | Status |
-| :--- | :--- | :---: |
-| **Unit Test Suite** | 72 Automated Test Suites | **100% PASSED** |
-| **End-to-End Stress** | 330 Boundary & Integration Tests | **100% PASSED** |
-| **Sovereign Self-Hosting** | Bit-for-Bit Deterministic Identity | **VERIFIED** |
-| **Security Audit** | W^X & NX-Stack Enforcement | **VERIFIED** |
-| **Simulated Code Audit** | Global Codebase Scan | **0 MOCKS / 0 STUBS** |
+- **Language Specification**: [SPEC.md](SPEC.md)
+- **ABI & Kernel Contract**: [docs/ABI_STABILITY.md](docs/ABI_STABILITY.md)
+- **Quickstart Tutorial**: [TUTORIAL.md](TUTORIAL.md)
+- **Course Textbook**: [COURSE_BOOK.md](COURSE_BOOK.md) (build PDF locally with `python3 tools/build_textbook.py`)
+- **Release History**: [CHANGELOG.md](CHANGELOG.md)
+- **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Code of Conduct**: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- **Security Policy**: [SECURITY.md](SECURITY.md)
 
----
+## License
 
-## 📜 License & Sovereignty
-
-NTH is distributed as **Sovereign Open Software**. Designed and engineered for absolute independence, security, and computational sovereignty.
+Licensed under the [MIT License](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.

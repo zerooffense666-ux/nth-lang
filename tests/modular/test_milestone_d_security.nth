@@ -1,0 +1,61 @@
+// =============================================================================
+// MILESTONE D: SPARK-INSPIRED FORMAL & RUNTIME SECURITY TEST SUITE
+// Tests: Checked Int64 Arithmetic, Capabilities (with [...]), Refinements,
+//        pre/post/invariant Contracts, and Formal SMT Interval Proofs
+// =============================================================================
+
+fn safe_div(a: int, b: int{!= 0}): int:
+    return a / b
+
+fn bounded_inc(x: int{0..100}): int:
+    pre: x >= 0
+    post: result > 0
+    return x + 1
+
+fn self_checked(v: int{self > 0}): int:
+    refine v > 0
+    return v * 2
+
+fn pure_add(a: int, b: int) -> int with [pure]:
+    return a + b
+
+fn raw_helper(sz: int) with [raw]:
+    p = raw.alloc(sz)
+    poke(p, 42)
+    v = peek(p)
+    raw.free(p, sz)
+    return v
+
+fn sum_with_invariant(n: int{>= 0}): int:
+    i = 0
+    s = 0
+    while i < n:
+        invariant: i >= 0
+        s = s + i
+        i = i + 1
+    return s
+
+fn main(): int:
+    // 1. Valid 64-bit boundary arithmetic without overflow
+    max_m1 = 9223372036854775806
+    max_val = max_m1 + 1
+    assert(max_val == 9223372036854775807, "int64 max boundary")
+    assert(max_val - 1 == 9223372036854775806, "int64 sub boundary")
+
+    // 2. Parameter refinements & pre/post contracts
+    assert(safe_div(20, 4) == 5, "safe_div")
+    assert(bounded_inc(0) == 1, "bounded_inc(0)")
+    assert(bounded_inc(99) == 100, "bounded_inc(99)")
+    assert(self_checked(7) == 14, "self_checked(7)")
+
+    // 3. Capability-annotated functions
+    assert(pure_add(11, 31) == 42, "pure_add")
+    assert(raw_helper(64) == 42, "raw_helper")
+
+    // 4. Loop invariant
+    assert(sum_with_invariant(5) == 10, "sum_with_invariant(5)")
+
+    print("[Milestone D] All SPARK-Inspired Overflow, Capability & Contract Tests PASSED!")
+    return 0
+
+main()

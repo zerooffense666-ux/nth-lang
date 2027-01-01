@@ -1,0 +1,151 @@
+// =============================================================================
+// STRESS TEST: stress_mpmc_channel.nth
+// FEATURE: R5 - MPMC Heavy Contention Channel Verification
+// 4 Producers x 4 Consumers with Tiny Ring Buffer (Capacity 4)
+// Total items: 2,000 items
+// =============================================================================
+
+import "lib/channel.nth"
+
+struct ProdConfig:
+    channel: Channel
+    waitgroup: WaitGroup
+    worker_id: int
+    items_count: int
+
+struct ConsConfig:
+    channel: Channel
+    waitgroup: WaitGroup
+    worker_id: int
+    track_buf: int
+    sum_ptr: int
+    count_ptr: int
+    dup_ptr: int
+    total_target: int
+
+fn prod_worker(cfg):
+    ch = cfg.channel
+    wg = cfg.waitgroup
+    pid = cfg.worker_id
+    count = cfg.items_count
+
+    i = 1
+    while i <= count:
+        val = pid * 10000 + i
+        rc = chan_send_blocking(ch, val)
+        assert(rc == 1, "Send must succeed")
+        i = i + 1
+
+    wg_done(wg)
+
+fn cons_worker(cfg):
+    ch = cfg.channel
+    wg = cfg.waitgroup
+    track_buf = cfg.track_buf
+    sum_ptr = cfg.sum_ptr
+    count_ptr = cfg.count_ptr
+    dup_ptr = cfg.dup_ptr
+    total_target = cfg.total_target
+
+    running = 1
+    while running == 1:
+        if atomic.load(count_ptr) >= total_target:
+            running = 0
+        else:
+            val = chan_recv(ch)
+            if val > 0:
+                cas_ok = atomic.cas(track_buf + val * 8, 0, 1)
+                if cas_ok != 1:
+                    atomic.fetch_add(dup_ptr, 1)
+                atomic.fetch_add(sum_ptr, val)
+                atomic.fetch_add(count_ptr, 1)
+            else:
+                hardware.pause()
+
+    wg_done(wg)
+
+// Configurations
+NUM_PROD = 4
+NUM_CONS = 4
+ITEMS_PER_PROD = 500
+TOTAL_ITEMS = NUM_PROD * ITEMS_PER_PROD // 2000
+RING_CAP = 4 // Small ring buffer forces heavy lock contention & full/empty transitions
+
+ch = chan_make(RING_CAP)
+prod_wg = wg_make()
+cons_wg = wg_make()
+
+wg_add(prod_wg, NUM_PROD)
+wg_add(cons_wg, NUM_CONS)
+
+// Allocate shared tracking memory
+// Max index is 4 * 10000 + 500 = 40500
+track_buf = raw.alloc(50000 * 8)
+i = 0
+while i < 50000:
+    poke64(track_buf + i * 8, 0)
+    i = i + 1
+
+sum_ptr = raw.alloc(8)
+poke64(sum_ptr, 0)
+
+count_ptr = raw.alloc(8)
+poke64(count_ptr, 0)
+
+dup_ptr = raw.alloc(8)
+poke64(dup_ptr, 0)
+
+// Spawn Consumers
+c1 = ConsConfig(ch, cons_wg, 1, track_buf, sum_ptr, count_ptr, dup_ptr, TOTAL_ITEMS)
+c2 = ConsConfig(ch, cons_wg, 2, track_buf, sum_ptr, count_ptr, dup_ptr, TOTAL_ITEMS)
+c3 = ConsConfig(ch, cons_wg, 3, track_buf, sum_ptr, count_ptr, dup_ptr, TOTAL_ITEMS)
+c4 = ConsConfig(ch, cons_wg, 4, track_buf, sum_ptr, count_ptr, dup_ptr, TOTAL_ITEMS)
+
+spawn(cons_worker, c1)
+spawn(cons_worker, c2)
+spawn(cons_worker, c3)
+spawn(cons_worker, c4)
+
+// Spawn Producers
+p1 = ProdConfig(ch, prod_wg, 1, ITEMS_PER_PROD)
+p2 = ProdConfig(ch, prod_wg, 2, ITEMS_PER_PROD)
+p3 = ProdConfig(ch, prod_wg, 3, ITEMS_PER_PROD)
+p4 = ProdConfig(ch, prod_wg, 4, ITEMS_PER_PROD)
+
+spawn(prod_worker, p1)
+spawn(prod_worker, p2)
+spawn(prod_worker, p3)
+spawn(prod_worker, p4)
+
+// Join all producers first
+wg_wait(prod_wg)
+
+// Join all consumers
+wg_wait(cons_wg)
+
+// Check results
+final_count = atomic.load(count_ptr)
+final_sum = atomic.load(sum_ptr)
+final_dups = atomic.load(dup_ptr)
+
+print("MPMC Stress Results:")
+print("  Total Items Processed: ", final_count)
+print("  Total Arithmetic Sum: ", final_sum)
+print("  Duplicate Receipts: ", final_dups)
+print("  Final Channel Length: ", chan_len(ch))
+
+assert(final_count == 2000, "All 2000 items must be received")
+assert(final_dups == 0, "Zero duplicate receipts allowed")
+assert(final_sum == 50501000, "Arithmetic sum must match 50501000")
+assert(chan_len(ch) == 0, "Channel must be completely drained")
+
+// Cleanup
+chan_free(ch)
+wg_free(prod_wg)
+wg_free(cons_wg)
+raw.free(track_buf)
+raw.free(sum_ptr)
+raw.free(count_ptr)
+raw.free(dup_ptr)
+
+print("[PASS] stress_mpmc_channel verified successfully")

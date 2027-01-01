@@ -30,8 +30,38 @@ struct StructDef:
     is_packed: int
     is_wire: int
 
+fn nth_str_len(s: int): int:
+    if s == 0:
+        return 0
+    l = 0
+    while (peek(s + l) & 255) != 0:
+        l = l + 1
+    return l
+
+fn nth_str_eq(s1: int, s2: int): int:
+    if s1 == s2:
+        return 1
+    if s1 == 0 or s2 == 0:
+        return 0
+    l1 = nth_str_len(s1)
+    l2 = nth_str_len(s2)
+    if l1 != l2:
+        return 0
+    i = 0
+    while i < l1:
+        if (peek(s1 + i) & 255) != (peek(s2 + i) & 255):
+            return 0
+        i = i + 1
+    return 1
+
+fn chr(ch: int): str:
+    buf = raw.alloc(2)
+    poke(buf, ch & 255)
+    poke(buf + 1, 0)
+    return buf
+
 fn struct_def_new(name: str, is_packed: int, is_wire: int): StructDef:
-    give StructDef(name, [], [], [], 0, is_packed, is_wire)
+    return StructDef(name, [], [], [], 0, is_packed, is_wire)
 
 fn struct_def_add_field(st: StructDef, field_name: str, field_type: int, struct_type: str):
     st.fields.append(field_name)
@@ -41,20 +71,20 @@ fn struct_def_add_field(st: StructDef, field_name: str, field_type: int, struct_
 
 fn struct_get_field_offset(st: StructDef, field_name: str): int:
     i = 0
-    jabtak i < st.field_count:
-        agar st.fields[i] == field_name:
-            give i * 8
+    while i < st.field_count:
+        if nth_str_eq(st.fields[i], field_name) == 1:
+            return i * 8
         i = i + 1
-    give -1
+    return -1
 
 fn struct_get_field_type(st: StructDef, field_name: str): int:
     global TYPE_UNKNOWN
     i = 0
-    jabtak i < st.field_count:
-        agar st.fields[i] == field_name:
-            give st.field_types[i]
+    while i < st.field_count:
+        if nth_str_eq(st.fields[i], field_name) == 1:
+            return st.field_types[i]
         i = i + 1
-    give TYPE_UNKNOWN
+    return TYPE_UNKNOWN
 
 struct EnumMember:
     enum_name: str
@@ -66,7 +96,7 @@ struct TypeRegistry:
     enums: array
 
 fn type_registry_new(): TypeRegistry:
-    give TypeRegistry([], [])
+    return TypeRegistry([], [])
 
 fn type_registry_add_struct(reg: TypeRegistry, s: StructDef):
     reg.structs.append(s)
@@ -74,12 +104,12 @@ fn type_registry_add_struct(reg: TypeRegistry, s: StructDef):
 fn type_registry_find_struct(reg: TypeRegistry, name: str): StructDef:
     count = len(reg.structs)
     i = 0
-    jabtak i < count:
+    while i < count:
         s = reg.structs[i]
-        agar s.name == name:
-            give s
+        if nth_str_eq(s.name, name) == 1:
+            return s
         i = i + 1
-    give StructDef("", [], [], [], 0, 0, 0)
+    return StructDef("", [], [], [], 0, 0, 0)
 
 fn type_registry_add_enum_member(reg: TypeRegistry, enum_name: str, member_name: str, val: int):
     member = EnumMember(enum_name, member_name, val)
@@ -88,39 +118,80 @@ fn type_registry_add_enum_member(reg: TypeRegistry, enum_name: str, member_name:
 fn type_registry_find_enum_val(reg: TypeRegistry, enum_name: str, member_name: str): int:
     count = len(reg.enums)
     i = 0
-    jabtak i < count:
+    while i < count:
         m = reg.enums[i]
-        agar m.enum_name == enum_name and m.member_name == member_name:
-            give m.value
+        if nth_str_eq(m.enum_name, enum_name) == 1 and nth_str_eq(m.member_name, member_name) == 1:
+            return m.value
         i = i + 1
-    give -1
+    return -1
 
 fn type_name(vt: int): str:
     global TYPE_INT, TYPE_FLOAT, TYPE_STR, TYPE_ARRAY, TYPE_DICT, TYPE_STRUCT, TYPE_ENUM, TYPE_RESULT, TYPE_OPTION, TYPE_FUNC, TYPE_TRAIT, TYPE_GENERATOR, TYPE_TASK
-    agar vt == TYPE_INT:
-        give "int"
-    agar vt == TYPE_FLOAT:
-        give "float"
-    agar vt == TYPE_STR:
-        give "str"
-    agar vt == TYPE_ARRAY:
-        give "array"
-    agar vt == TYPE_DICT:
-        give "dict"
-    agar vt == TYPE_STRUCT:
-        give "struct"
-    agar vt == TYPE_ENUM:
-        give "enum"
-    agar vt == TYPE_RESULT:
-        give "Result"
-    agar vt == TYPE_OPTION:
-        give "Option"
-    agar vt == TYPE_FUNC:
-        give "fn"
-    agar vt == TYPE_TRAIT:
-        give "trait"
-    agar vt == TYPE_GENERATOR:
-        give "generator"
-    agar vt == TYPE_TASK:
-        give "task"
-    give "unknown"
+    if vt == TYPE_INT:
+        return "int"
+    if vt == TYPE_FLOAT:
+        return "float"
+    if vt == TYPE_STR:
+        return "str"
+    if vt == TYPE_ARRAY:
+        return "array"
+    if vt == TYPE_DICT:
+        return "dict"
+    if vt == TYPE_STRUCT:
+        return "struct"
+    if vt == TYPE_ENUM:
+        return "enum"
+    if vt == TYPE_RESULT:
+        return "Result"
+    if vt == TYPE_OPTION:
+        return "Option"
+    if vt == TYPE_FUNC:
+        return "fn"
+    if vt == TYPE_TRAIT:
+        return "trait"
+    if vt == TYPE_GENERATOR:
+        return "generator"
+    if vt == TYPE_TASK:
+        return "task"
+    return "unknown"
+
+fn type_width(name: str): int:
+    if nth_str_eq(name, "u8") == 1 or nth_str_eq(name, "i8") == 1 or nth_str_eq(name, "byte") == 1 or nth_str_eq(name, "char") == 1:
+        return 1
+    if nth_str_eq(name, "u16") == 1 or nth_str_eq(name, "i16") == 1 or nth_str_eq(name, "short") == 1:
+        return 2
+    if nth_str_eq(name, "u32") == 1 or nth_str_eq(name, "i32") == 1 or nth_str_eq(name, "f32") == 1:
+        return 4
+    if nth_str_eq(name, "u64") == 1 or nth_str_eq(name, "i64") == 1 or nth_str_eq(name, "usize") == 1 or nth_str_eq(name, "isize") == 1 or nth_str_eq(name, "f64") == 1 or nth_str_eq(name, "float") == 1 or nth_str_eq(name, "int") == 1 or nth_str_eq(name, "ptr") == 1:
+        return 8
+    return 0
+
+fn type_is_unsigned(name: str): int:
+    if nth_str_eq(name, "u8") == 1 or nth_str_eq(name, "u16") == 1 or nth_str_eq(name, "u32") == 1 or nth_str_eq(name, "u64") == 1 or nth_str_eq(name, "byte") == 1 or nth_str_eq(name, "usize") == 1:
+        return 1
+    return 0
+
+fn type_is_float(name: str): int:
+    if nth_str_eq(name, "float") == 1 or nth_str_eq(name, "f64") == 1 or nth_str_eq(name, "f32") == 1:
+        return 1
+    return 0
+
+fn type_id(name: str): int:
+    global TYPE_INT, TYPE_FLOAT, TYPE_STR, TYPE_ARRAY, TYPE_DICT, TYPE_STRUCT, TYPE_ENUM, TYPE_RESULT, TYPE_OPTION, TYPE_FUNC, TYPE_TRAIT, TYPE_GENERATOR, TYPE_TASK, TYPE_UNKNOWN
+    if nth_str_eq(name, "int") == 1 or nth_str_eq(name, "i64") == 1 or nth_str_eq(name, "i32") == 1 or nth_str_eq(name, "i16") == 1 or nth_str_eq(name, "i8") == 1: return TYPE_INT
+    if nth_str_eq(name, "u64") == 1 or nth_str_eq(name, "u32") == 1 or nth_str_eq(name, "u16") == 1 or nth_str_eq(name, "u8") == 1: return TYPE_INT
+    if nth_str_eq(name, "byte") == 1 or nth_str_eq(name, "char") == 1 or nth_str_eq(name, "short") == 1 or nth_str_eq(name, "usize") == 1 or nth_str_eq(name, "isize") == 1 or nth_str_eq(name, "bool") == 1 or nth_str_eq(name, "ptr") == 1 or nth_str_eq(name, "void") == 1: return TYPE_INT
+    if nth_str_eq(name, "float") == 1 or nth_str_eq(name, "f64") == 1 or nth_str_eq(name, "f32") == 1: return TYPE_FLOAT
+    if nth_str_eq(name, "str") == 1 or nth_str_eq(name, "string") == 1: return TYPE_STR
+    if nth_str_eq(name, "array") == 1 or nth_str_eq(name, "list") == 1: return TYPE_ARRAY
+    if nth_str_eq(name, "dict") == 1: return TYPE_DICT
+    if nth_str_eq(name, "struct") == 1: return TYPE_STRUCT
+    if nth_str_eq(name, "enum") == 1: return TYPE_ENUM
+    if nth_str_eq(name, "Result") == 1: return TYPE_RESULT
+    if nth_str_eq(name, "Option") == 1: return TYPE_OPTION
+    if nth_str_eq(name, "fn") == 1: return TYPE_FUNC
+    if nth_str_eq(name, "trait") == 1: return TYPE_TRAIT
+    if nth_str_eq(name, "generator") == 1: return TYPE_GENERATOR
+    if nth_str_eq(name, "task") == 1: return TYPE_TASK
+    return TYPE_UNKNOWN
+

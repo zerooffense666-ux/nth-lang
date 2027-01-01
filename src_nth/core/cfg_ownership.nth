@@ -1,0 +1,564 @@
+// =============================================================================
+// NTH SOVEREIGN MODULAR COMPILER: CFG / IR OWNERSHIP & SAFETY VERIFIER (Milestone C)
+// Basic-Block CFG Construction, Worklist Affine Dataflow Analysis,
+// Unsafe Boundary Verification & Concurrency Send/Race Safety
+// =============================================================================
+
+import "src_nth/core/token.nth"
+import "src_nth/core/hash_map.nth"
+import "src_nth/core/ir.nth"
+
+// Lattice States for CFG Ownership Dataflow
+global CFG_ST_UNSET = 0
+global CFG_ST_OWNED = 1
+global CFG_ST_MOVED = 2
+global CFG_ST_FREED = 3
+global CFG_ST_BORROWED = 4
+
+struct CfgBlock:
+    blk_id: int
+    blk_start: int
+    blk_end: int
+    blk_succs: array
+    blk_preds: array
+    blk_has_backedge: int
+
+fn cfg_str_eq(a: str, b: str): int:
+    return hash_map_str_eq(a, b)
+
+fn cfg_str_starts_with(s: str, prefix: str): int:
+    if s == 0 or prefix == 0:
+        return 0
+    ls = len(s)
+    lp = len(prefix)
+    if lp > ls:
+        return 0
+    i = 0
+    while i < lp:
+        if s[i] != prefix[i]:
+            return 0
+        i = i + 1
+    return 1
+
+fn cfg_is_unsafe_callee(name: str): int:
+    if name == "":
+        return 0
+    if cfg_str_eq(name, "peek") == 1 or cfg_str_eq(name, "poke") == 1:
+        return 1
+    if cfg_str_eq(name, "peek64") == 1 or cfg_str_eq(name, "poke64") == 1:
+        return 1
+    if cfg_str_starts_with(name, "ffi.") == 1 or cfg_str_starts_with(name, "ffi_") == 1:
+        return 1
+    if cfg_str_starts_with(name, "raw.") == 1 or cfg_str_eq(name, "syscall") == 1:
+        return 1
+    return 0
+
+fn cfg_is_spawn_callee(name: str): int:
+    if cfg_str_eq(name, "spawn") == 1 or cfg_str_eq(name, "thread_spawn") == 1 or cfg_str_eq(name, "actor_spawn") == 1:
+        return 1
+    return 0
+
+fn cfg_str_in_list(arr: array, target: str): int:
+    n = len(arr)
+    i = 0
+    while i < n:
+        if cfg_str_eq(arr[i], target) == 1:
+            return 1
+        i = i + 1
+    return 0
+
+fn cfg_inst_comment(inst: NthIRInst): str:
+    return inst.comment
+
+fn cfg_inst_line(inst: NthIRInst): int:
+    return inst.line
+
+fn cfg_inst_set_op(inst: NthIRInst, v: int):
+    inst.op = v
+
+// =============================================================================
+// PASS A: IR-LEVEL UNSAFE BOUNDARY ENFORCEMENT
+// =============================================================================
+fn cfg_verify_unsafe_ir(prog: NthIRProgram, strict_unsafe: int): str:
+    global IR_UNSAFE_BEGIN, IR_UNSAFE_END, IR_FUNC_BEGIN, IR_FUNC_END
+    global IR_RAW_ALLOC, IR_RAW_FREE, IR_OS_ALLOC, IR_OS_FREE, IR_SYSCALL, IR_CALL
+
+    // 1. Collect all unsafe fn declarations & per-region unsafe: opt-in flags
+    unsafe_fns = []
+    fn_enforced = []
+    top_has_unsafe = 0
+    cur_fn_name = ""
+    cur_fn_has_u = 0
+    in_fn = 0
+    i = 0
+    while i < prog.count:
+        inst = prog.insts[i]
+        iop = ir_inst_get_op(inst)
+        il = ir_inst_get_label(inst)
+        ic = cfg_inst_comment(inst)
+        if iop == IR_FUNC_BEGIN:
+            in_fn = 1
+            cur_fn_name = il
+            cur_fn_has_u = 0
+        elif iop == IR_FUNC_END:
+            if cur_fn_has_u == 1 and cur_fn_name != "":
+                fn_enforced.append(cur_fn_name)
+            in_fn = 0
+            cur_fn_name = ""
+        elif iop == IR_UNSAFE_BEGIN:
+            if in_fn == 1:
+                cur_fn_has_u = 1
+            else:
+                top_has_unsafe = 1
+            if cfg_str_eq(ic, "unsafe_fn") == 1 and il != "":
+                unsafe_fns.append(il)
+        i = i + 1
+
+    unsafe_depth = 0
+    in_fn = 0
+    region_enforce = 0
+    if strict_unsafe == 1 or top_has_unsafe == 1:
+        region_enforce = 1
+    i = 0
+    while i < prog.count:
+        inst = prog.insts[i]
+        iop = ir_inst_get_op(inst)
+        ilbl = ir_inst_get_label(inst)
+        iline = cfg_inst_line(inst)
+
+        if iop == IR_UNSAFE_BEGIN:
+            unsafe_depth = unsafe_depth + 1
+        elif iop == IR_UNSAFE_END:
+            if unsafe_depth > 0:
+                unsafe_depth = unsafe_depth - 1
+        elif iop == IR_FUNC_BEGIN:
+            in_fn = 1
+            unsafe_depth = 0
+            region_enforce = 0
+            if strict_unsafe == 1 or cfg_str_in_list(fn_enforced, ilbl) == 1:
+                region_enforce = 1
+        elif iop == IR_FUNC_END:
+            in_fn = 0
+            unsafe_depth = 0
+            region_enforce = 0
+            if strict_unsafe == 1 or top_has_unsafe == 1:
+                region_enforce = 1
+        elif unsafe_depth == 0:
+            // Calling a user-declared unsafe fn ALWAYS requires unsafe: block or unsafe fn
+            if iop == IR_CALL and ilbl != "" and cfg_str_in_list(unsafe_fns, ilbl) == 1:
+                return "[Safety Error] Line " + str(iline) + ": Call to 'unsafe fn " + ilbl + "' requires an explicit 'unsafe:' block!"
+
+            if region_enforce == 1:
+                if iop == IR_RAW_ALLOC or iop == IR_RAW_FREE or iop == IR_OS_ALLOC or iop == IR_OS_FREE:
+                    return "[Safety Error] Line " + str(iline) + ": Raw memory allocation/deallocation requires an explicit 'unsafe:' block!"
+                elif iop == IR_SYSCALL:
+                    return "[Safety Error] Line " + str(iline) + ": Direct hardware 'syscall' requires an explicit 'unsafe:' block!"
+                elif iop == IR_CALL and cfg_is_unsafe_callee(ilbl) == 1:
+                    return "[Safety Error] Line " + str(iline) + ": Unsafe operation '" + ilbl + "' requires an explicit 'unsafe:' block!"
+        i = i + 1
+
+    return ""
+
+// =============================================================================
+// PASS B: PER-FUNCTION BASIC-BLOCK CFG BUILDER + WORKLIST DATAFLOW VERIFIER
+// =============================================================================
+fn cfg_find_or_add_var(vnames: array, vname: str): int:
+    n = len(vnames)
+    i = 0
+    while i < n:
+        if cfg_str_eq(vnames[i], vname) == 1:
+            return i
+        i = i + 1
+    return -1
+
+fn cfg_join_state(a: int, b: int): int:
+    global CFG_ST_UNSET, CFG_ST_OWNED, CFG_ST_MOVED, CFG_ST_FREED, CFG_ST_BORROWED
+    if a == CFG_ST_UNSET:
+        return b
+    if b == CFG_ST_UNSET:
+        return a
+    if a == b:
+        return a
+    // Conservative security join: freed dominates over moved/owned; moved dominates over owned
+    if a == CFG_ST_FREED or b == CFG_ST_FREED:
+        return CFG_ST_FREED
+    if a == CFG_ST_MOVED or b == CFG_ST_MOVED:
+        return CFG_ST_MOVED
+    if a == CFG_ST_BORROWED or b == CFG_ST_BORROWED:
+        return CFG_ST_BORROWED
+    return CFG_ST_OWNED
+
+fn cfg_verify_region(prog: NthIRProgram, r_start: int, r_end: int): str:
+    global IR_LABEL, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT, IR_RET, IR_PANIC
+    global IR_RAW_ALLOC, IR_OS_ALLOC, IR_RAW_FREE, IR_OS_FREE, IR_STORE_VAR, IR_LOAD_VAR
+    global IR_ADDR_OF, IR_BORROW, IR_MOVE, IR_CALL, IR_MOV, IR_SCOPE_ENTER, IR_SCOPE_EXIT
+    global CFG_ST_UNSET, CFG_ST_OWNED, CFG_ST_MOVED, CFG_ST_FREED, CFG_ST_BORROWED
+
+    if r_end <= r_start:
+        return ""
+
+    // 1. Discover tracked variables & vreg->alloc linkage in this region
+    vnames = []
+    k = r_start
+    while k < r_end:
+        ik = prog.insts[k]
+        ok = ir_inst_get_op(ik)
+        lk = ir_inst_get_label(ik)
+        if (ok == IR_STORE_VAR or ok == IR_RAW_ALLOC or ok == IR_BORROW or ok == IR_MOVE) and lk != "":
+            if cfg_find_or_add_var(vnames, lk) < 0:
+                vnames.append(lk)
+        k = k + 1
+
+    // 2. Partition into basic blocks [r_start .. r_end)
+    n_insts = r_end - r_start
+    is_leader = []
+    li = 0
+    while li < n_insts:
+        is_leader.append(0)
+        li = li + 1
+    is_leader[0] = 1
+
+    k = r_start
+    while k < r_end:
+        ik = prog.insts[k]
+        ok = ir_inst_get_op(ik)
+        rel = k - r_start
+        if ok == IR_LABEL:
+            is_leader[rel] = 1
+        if ok == IR_JUMP or ok == IR_JUMP_IF or ok == IR_JUMP_IF_NOT or ok == IR_RET or ok == IR_PANIC:
+            if rel + 1 < n_insts:
+                is_leader[rel + 1] = 1
+        k = k + 1
+
+    blocks = []
+    lbl_to_blk = hash_map_new(256)
+    idx = 0
+    while idx < n_insts:
+        b_start = r_start + idx
+        j = idx + 1
+        while j < n_insts:
+            if is_leader[j] != 0:
+                break
+            j = j + 1
+        b_end = r_start + j
+        bid = len(blocks)
+        blk = CfgBlock(bid, b_start, b_end, [], [], 0)
+        blocks.append(blk)
+        // Map any leading labels in block to bid
+        m = b_start
+        while m < b_end:
+            if ir_inst_get_op(prog.insts[m]) == IR_LABEL:
+                mlbl = ir_inst_get_label(prog.insts[m])
+                if mlbl != "":
+                    hash_map_put(lbl_to_blk, mlbl, bid)
+            m = m + 1
+        idx = j
+
+    // 3. Connect CFG edges
+    nb = len(blocks)
+    bi = 0
+    while bi < nb:
+        blk = blocks[bi]
+        last_inst = prog.insts[blk.blk_end - 1]
+        lop = ir_inst_get_op(last_inst)
+        llbl = ir_inst_get_label(last_inst)
+
+        if lop == IR_JUMP:
+            tbid = hash_map_get(lbl_to_blk, llbl, -1)
+            if tbid >= 0:
+                blk.blk_succs.append(tbid)
+                blocks[tbid].blk_preds.append(bi)
+                if tbid <= bi:
+                    blocks[tbid].blk_has_backedge = 1
+        elif lop == IR_JUMP_IF or lop == IR_JUMP_IF_NOT:
+            tbid = hash_map_get(lbl_to_blk, llbl, -1)
+            if tbid >= 0:
+                blk.blk_succs.append(tbid)
+                blocks[tbid].blk_preds.append(bi)
+                if tbid <= bi:
+                    blocks[tbid].blk_has_backedge = 1
+            if bi + 1 < nb:
+                blk.blk_succs.append(bi + 1)
+                blocks[bi + 1].blk_preds.append(bi)
+        elif lop != IR_RET and lop != IR_PANIC:
+            if bi + 1 < nb:
+                blk.blk_succs.append(bi + 1)
+                blocks[bi + 1].blk_preds.append(bi)
+        bi = bi + 1
+
+    // 4. Track alloc vregs and transfer across CFG blocks via simple RPO/worklist pass
+    nv = len(vnames)
+    if nv == 0:
+        return ""
+
+    // Track which vregs hold an allocated handle in this region
+    alloc_vregs = []
+    k = r_start
+    while k < r_end:
+        ik = prog.insts[k]
+        ok = ir_inst_get_op(ik)
+        if (ok == IR_RAW_ALLOC or ok == IR_OS_ALLOC) and ir_inst_get_dest(ik) >= 0:
+            alloc_vregs.append(ir_inst_get_dest(ik))
+        k = k + 1
+
+    // Map each vreg -> var_id if loaded/stored/moved
+    max_v = prog.next_vreg + 16
+    vreg_var = []
+    vi = 0
+    while vi < max_v:
+        vreg_var.append(-1)
+        vi = vi + 1
+
+    vreg_is_alloc = []
+    vi = 0
+    while vi < max_v:
+        vreg_is_alloc.append(0)
+        vi = vi + 1
+    ai = 0
+    while ai < len(alloc_vregs):
+        av = alloc_vregs[ai]
+        if av >= 0 and av < max_v:
+            vreg_is_alloc[av] = 1
+        ai = ai + 1
+
+    // Per-block IN/OUT arrays (flat nb * nv)
+    in_st = []
+    out_st = []
+    bi = 0
+    while bi < nb * nv:
+        in_st.append(CFG_ST_UNSET)
+        out_st.append(CFG_ST_UNSET)
+        bi = bi + 1
+
+    // Worklist bounded fixed-point over blocks
+    cur_st = []
+    k_v = 0
+    while k_v < nv:
+        cur_st.append(CFG_ST_UNSET)
+        k_v = k_v + 1
+
+    changed = 1
+    iters = 0
+    while changed == 1 and iters < 6:
+        changed = 0
+        iters = iters + 1
+        bi = 0
+        while bi < nb:
+            blk = blocks[bi]
+            if bi == 0 or len(blk.blk_preds) > 0:
+                // Compute IN[bi] = join of OUT[pred]
+                k_v = 0
+                while k_v < nv:
+                    cur_st[k_v] = CFG_ST_UNSET
+                    k_v = k_v + 1
+
+                pi = 0
+                p_cnt = len(blk.blk_preds)
+                while pi < p_cnt:
+                    pbid = blk.blk_preds[pi]
+                    base_p = pbid * nv
+                    k_v = 0
+                    while k_v < nv:
+                        cur_st[k_v] = cfg_join_state(cur_st[k_v], out_st[base_p + k_v])
+                        k_v = k_v + 1
+                    pi = pi + 1
+
+                base_b = bi * nv
+                k_v = 0
+                while k_v < nv:
+                    in_st[base_b + k_v] = cur_st[k_v]
+                    k_v = k_v + 1
+
+                // Simulate block transfer [blk_start .. blk_end)
+                ip = blk.blk_start
+                while ip < blk.blk_end:
+                    inst = prog.insts[ip]
+                    op = ir_inst_get_op(inst)
+                    dest = ir_inst_get_dest(inst)
+                    s1 = ir_inst_get_src1(inst)
+                    lbl = ir_inst_get_label(inst)
+
+                    if op == IR_MOV:
+                        if dest >= 0 and dest < max_v and s1 >= 0 and s1 < max_v:
+                            vreg_is_alloc[dest] = vreg_is_alloc[s1]
+                            vreg_var[dest] = vreg_var[s1]
+                    elif op == IR_LOAD_VAR:
+                        if dest >= 0 and dest < max_v and lbl != "":
+                            vid = cfg_find_or_add_var(vnames, lbl)
+                            vreg_var[dest] = vid
+                    elif op == IR_STORE_VAR:
+                        if lbl != "" and s1 >= 0 and s1 < max_v:
+                            dst_vid = cfg_find_or_add_var(vnames, lbl)
+                            if dst_vid >= 0:
+                                if vreg_is_alloc[s1] == 1:
+                                    cur_st[dst_vid] = CFG_ST_OWNED
+                                src_vid = vreg_var[s1]
+                                if src_vid >= 0 and src_vid != dst_vid:
+                                    if cur_st[src_vid] == CFG_ST_OWNED:
+                                        cur_st[src_vid] = CFG_ST_MOVED
+                                        cur_st[dst_vid] = CFG_ST_OWNED
+                    elif op == IR_MOVE and lbl != "":
+                        mvid = cfg_find_or_add_var(vnames, lbl)
+                        if mvid >= 0:
+                            if cur_st[mvid] == CFG_ST_OWNED:
+                                cur_st[mvid] = CFG_ST_MOVED
+                    elif op == IR_RAW_FREE or op == IR_OS_FREE:
+                        if s1 >= 0 and s1 < max_v:
+                            fvid = vreg_var[s1]
+                            if fvid >= 0:
+                                if cur_st[fvid] == CFG_ST_OWNED:
+                                    cur_st[fvid] = CFG_ST_FREED
+                    elif op == IR_CALL and cfg_is_spawn_callee(lbl) == 1:
+                        c_args = ir_inst_get_args(inst)
+                        ai = 0
+                        while ai < len(c_args):
+                            av = c_args[ai]
+                            if av >= 0 and av < max_v:
+                                svid = vreg_var[av]
+                                if svid >= 0:
+                                    if cur_st[svid] == CFG_ST_OWNED:
+                                        cur_st[svid] = CFG_ST_MOVED
+                            ai = ai + 1
+
+                    ip = ip + 1
+
+                k_v = 0
+                while k_v < nv:
+                    if out_st[base_b + k_v] != cur_st[k_v]:
+                        out_st[base_b + k_v] = cur_st[k_v]
+                        changed = 1
+                    k_v = k_v + 1
+            bi = bi + 1
+
+    // 5. Final check pass over reachable blocks using converged IN state
+    bi = 0
+    while bi < nb:
+        blk = blocks[bi]
+        if bi == 0 or len(blk.blk_preds) > 0:
+            base_b = bi * nv
+            k_v = 0
+            while k_v < nv:
+                cur_st[k_v] = in_st[base_b + k_v]
+                k_v = k_v + 1
+
+            ip = blk.blk_start
+            while ip < blk.blk_end:
+                inst = prog.insts[ip]
+                op = ir_inst_get_op(inst)
+                s1 = ir_inst_get_src1(inst)
+                lbl = ir_inst_get_label(inst)
+                iline = cfg_inst_line(inst)
+
+                if op == IR_LOAD_VAR and lbl != "":
+                    lvid = cfg_find_or_add_var(vnames, lbl)
+                    if lvid >= 0:
+                        lst = cur_st[lvid]
+                        if lst == CFG_ST_FREED:
+                            return "[CFG Ownership Error] Line " + str(iline) + ": Use-after-free of resource '" + lbl + "' on CFG path!"
+                        if lst == CFG_ST_MOVED:
+                            return "[CFG Ownership Error] Line " + str(iline) + ": Use-after-move of resource '" + lbl + "' on CFG path!"
+                elif op == IR_RAW_FREE or op == IR_OS_FREE:
+                    if s1 >= 0 and s1 < max_v:
+                        fvid = vreg_var[s1]
+                        if fvid >= 0:
+                            fst = cur_st[fvid]
+                            if fst == CFG_ST_FREED:
+                                return "[CFG Ownership Error] Line " + str(iline) + ": Potential double-free of '" + vnames[fvid] + "' across CFG control-flow path!"
+                            if fst == CFG_ST_MOVED:
+                                return "[CFG Ownership Error] Line " + str(iline) + ": Cannot free moved resource '" + vnames[fvid] + "' on CFG path!"
+                            if fst == CFG_ST_OWNED:
+                                cur_st[fvid] = CFG_ST_FREED
+                elif op == IR_MOVE and lbl != "":
+                    mvid = cfg_find_or_add_var(vnames, lbl)
+                    if mvid >= 0:
+                        mst = cur_st[mvid]
+                        if mst == CFG_ST_FREED:
+                            return "[CFG Ownership Error] Line " + str(iline) + ": Use-after-free on moved/freed resource '" + lbl + "'!"
+                        if mst == CFG_ST_MOVED:
+                            return "[CFG Ownership Error] Line " + str(iline) + ": Use-after-move of resource '" + lbl + "' across CFG path!"
+                        if mst == CFG_ST_OWNED:
+                            cur_st[mvid] = CFG_ST_MOVED
+                elif op == IR_CALL and cfg_is_spawn_callee(lbl) == 1:
+                    c_args = ir_inst_get_args(inst)
+                    ai = 0
+                    while ai < len(c_args):
+                        av = c_args[ai]
+                        if av >= 0 and av < max_v:
+                            svid = vreg_var[av]
+                            if svid >= 0:
+                                sst = cur_st[svid]
+                                if sst == CFG_ST_FREED:
+                                    return "[Concurrency Safety Error] Line " + str(iline) + ": Cannot transfer freed resource '" + vnames[svid] + "' to spawned thread!"
+                                if sst == CFG_ST_MOVED:
+                                    return "[Concurrency Safety Error] Line " + str(iline) + ": Cannot share/send already-moved resource '" + vnames[svid] + "' across 'spawn' boundary!"
+                                if sst == CFG_ST_OWNED:
+                                    cur_st[svid] = CFG_ST_MOVED
+                        ai = ai + 1
+                elif op == IR_STORE_VAR:
+                    if lbl != "" and s1 >= 0 and s1 < max_v:
+                        dst_vid = cfg_find_or_add_var(vnames, lbl)
+                        if dst_vid >= 0:
+                            if vreg_is_alloc[s1] == 1:
+                                cur_st[dst_vid] = CFG_ST_OWNED
+                            src_vid = vreg_var[s1]
+                            if src_vid >= 0 and src_vid != dst_vid:
+                                if cur_st[src_vid] == CFG_ST_OWNED:
+                                    cur_st[src_vid] = CFG_ST_MOVED
+                                    cur_st[dst_vid] = CFG_ST_OWNED
+                ip = ip + 1
+        bi = bi + 1
+
+    return ""
+
+// Strip Milestone C verification markers (op >= 108) into IR_NOP before IR optimization
+fn cfg_strip_safety_markers(prog: NthIRProgram):
+    global IR_NOP
+    i = 0
+    while i < prog.count:
+        inst = prog.insts[i]
+        op_s = ir_inst_get_op(inst)
+        if op_s >= 108 and op_s <= 113:
+            cfg_inst_set_op(inst, IR_NOP)
+        i = i + 1
+
+// Full Milestone C CFG/IR Verification Entrypoint
+fn cfg_verify_program(prog: NthIRProgram, strict_unsafe: int): str:
+    global IR_FUNC_BEGIN, IR_FUNC_END
+
+    // 1. Verify unsafe: boundaries across all functions and top-level
+    u_err = cfg_verify_unsafe_ir(prog, strict_unsafe)
+    if u_err != "":
+        cfg_strip_safety_markers(prog)
+        return u_err
+
+    // 2. Run basic-block CFG dataflow ownership verification per function + top-level
+    i = 0
+    fn_s = -1
+    top_s = 0
+    while i < prog.count:
+        iop = ir_inst_get_op(prog.insts[i])
+        if iop == IR_FUNC_BEGIN:
+            if i > top_s:
+                terr = cfg_verify_region(prog, top_s, i)
+                if terr != "":
+                    cfg_strip_safety_markers(prog)
+                    return terr
+            fn_s = i + 1
+        elif iop == IR_FUNC_END:
+            if fn_s >= 0:
+                ferr = cfg_verify_region(prog, fn_s, i)
+                if ferr != "":
+                    cfg_strip_safety_markers(prog)
+                    return ferr
+            fn_s = -1
+            top_s = i + 1
+        i = i + 1
+
+    if top_s < prog.count:
+        terr2 = cfg_verify_region(prog, top_s, prog.count)
+        if terr2 != "":
+            cfg_strip_safety_markers(prog)
+            return terr2
+
+    cfg_strip_safety_markers(prog)
+    return ""

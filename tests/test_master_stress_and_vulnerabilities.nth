@@ -2,24 +2,24 @@
 # NTH MASTER VULNERABILITY, EDGE-CASE & BINARY PARITY AUDIT SUITE
 # ==============================================================================
 
-dikhao("==================================================================")
-dikhao("  NTH MASTER VULNERABILITY, EDGE-CASE & BINARY PARITY TEST SUITE")
-dikhao("==================================================================")
+print("==================================================================")
+print("  NTH MASTER VULNERABILITY, EDGE-CASE & BINARY PARITY TEST SUITE")
+print("==================================================================")
 
 # ------------------------------------------------------------------------------
 # PART 1: BINARY & ASSEMBLY COMPLETE PARITY
 # ------------------------------------------------------------------------------
-dikhao("\n--- PART 1: BINARY & ASSEMBLY PARITY ---")
+print("\n--- PART 1: BINARY & ASSEMBLY PARITY ---")
 
 # 1.1 Direct Inline Assembly & Variable Bridging
 global_counter = 10
 asm("mov rax, global_counter", "add rax, 32", "mov global_counter, rax")
 assert(global_counter == 42, "Inline assembly variable bridging")
-dikhao("[PASS] 1.1 Inline Assembly & Register Bridging: global_counter =", global_counter)
+print("[PASS] 1.1 Inline Assembly & Register Bridging: global_counter =", global_counter)
 
 # 1.2 Raw Byte Directives (db/dw/dd/dq) in Code Stream
 asm("db 0x90, 0x90, 0x90")
-dikhao("[PASS] 1.2 Raw Byte Directives (db/dw/dd/dq) emitted cleanly in code stream")
+print("[PASS] 1.2 Raw Byte Directives (db/dw/dd/dq) emitted cleanly in code stream")
 
 # 1.3 Dynamic Self-Modifying Code (SMC) via raw executable memory
 mem = raw.alloc_exec(64)
@@ -36,7 +36,7 @@ poke32(mem + 1, 777)
 res2 = raw.call(mem)
 assert(res2 == 777, "SMC Modified execution")
 raw.free(mem)
-dikhao("[PASS] 1.3 Dynamic Self-Modifying Code (SMC) Verified: Initial 42 -> Mutated 777")
+print("[PASS] 1.3 Dynamic Self-Modifying Code (SMC) Verified: Initial 42 -> Mutated 777")
 
 # 1.4 Direct Memory PEEK / POKE (8, 16, 32, 64-bit)
 buf = raw.alloc(64)
@@ -49,7 +49,7 @@ assert(peek32(buf + 8) == 0x55AA1234, "32-bit peek/poke")
 poke64(buf + 16, 0x0102030405060708)
 assert(peek64(buf + 16) == 0x0102030405060708, "64-bit peek/poke")
 raw.free(buf)
-dikhao("[PASS] 1.4 Full Spectrum Memory Access (8/16/32/64-bit peek & poke) verified")
+print("[PASS] 1.4 Full Spectrum Memory Access (8/16/32/64-bit peek & poke) verified")
 
 # 1.5 Hardware TSC, Fences & CPUID
 t_start = hardware.rdtsc()
@@ -61,38 +61,38 @@ t_end = hardware.rdtsc()
 assert(t_end > t_start, "TSC incremented")
 max_leaf = hardware.cpuid(0)
 assert(max_leaf > 0, "CPUID max leaf")
-dikhao("[PASS] 1.5 Hardware TSC, CPU Fences & CPUID Instruction Probing verified")
+print("[PASS] 1.5 Hardware TSC, CPU Fences & CPUID Instruction Probing verified")
 
 # 1.6 Direct Kernel Syscall Transition (Ring 3 -> Ring 0 -> Ring 3)
 pid = syscall(39) # sys_getpid
 assert(pid > 0, "Valid Linux PID from direct hardware syscall")
-dikhao("[PASS] 1.6 Direct Hardware System Call (sys_getpid = 39) PID:", pid)
+print("[PASS] 1.6 Direct Hardware System Call (sys_getpid = 39) PID:", pid)
 
 # 1.7 SysV Calling Convention via raw.call with arguments
 fn add_three(a, b, c):
-    give a + b + c
+    return a + b + c
 
 calc_res = add_three(10, 20, 30)
 assert(calc_res == 60, "add_threeSysV")
-dikhao("[PASS] 1.7 SysV ABI Parameter passing & registers verified:", calc_res)
+print("[PASS] 1.7 SysV ABI Parameter passing & registers verified:", calc_res)
 
 # ------------------------------------------------------------------------------
 # PART 2: VULNERABILITY TRAPS & PANIC RECOVERY (ZERO SEGV GUARANTEE)
 # ------------------------------------------------------------------------------
-dikhao("\n--- PART 2: VULNERABILITY TRAPS & PANIC RECOVERY ---")
+print("\n--- PART 2: VULNERABILITY TRAPS & PANIC RECOVERY ---")
 
 # 2.1 Division & Modulo by Zero Trapped
 try:
     bad_d = 100 / 0
     assert(0, "Uncaught div zero")
 catch err1:
-    dikhao("[PASS] 2.1 Division by zero safely trapped")
+    print("[PASS] 2.1 Division by zero safely trapped")
 
 try:
     bad_m = 100 % 0
     assert(0, "Uncaught mod zero")
 catch err2:
-    dikhao("[PASS] 2.1 Modulo by zero safely trapped")
+    print("[PASS] 2.1 Modulo by zero safely trapped")
 
 # 2.2 String Out-of-Bounds Trapped (Read & Write)
 sample_str = "Antigravity"
@@ -100,13 +100,13 @@ try:
     c = sample_str[999]
     assert(0, "Uncaught string OOB read")
 catch err3:
-    dikhao("[PASS] 2.2 String OOB read safely trapped")
+    print("[PASS] 2.2 String OOB read safely trapped")
 
 try:
     sample_str[999] = 'Z'
     assert(0, "Uncaught string OOB write")
 catch err4:
-    dikhao("[PASS] 2.2 String OOB write safely trapped")
+    print("[PASS] 2.2 String OOB write safely trapped")
 
 # 2.3 Array Out-of-Bounds Trapped (Read, Write & Augmented Assignment)
 sample_arr = [10, 20, 30]
@@ -114,19 +114,19 @@ try:
     x = sample_arr[100]
     assert(0, "Uncaught array OOB read")
 catch err5:
-    dikhao("[PASS] 2.3 Array OOB read safely trapped")
+    print("[PASS] 2.3 Array OOB read safely trapped")
 
 try:
     sample_arr[100] = 500
     assert(0, "Uncaught array OOB write")
 catch err6:
-    dikhao("[PASS] 2.3 Array OOB write safely trapped")
+    print("[PASS] 2.3 Array OOB write safely trapped")
 
 try:
     sample_arr[100] += 5
     assert(0, "Uncaught array OOB augmented assignment")
 catch err7:
-    dikhao("[PASS] 2.3 Array OOB augmented assignment safely trapped")
+    print("[PASS] 2.3 Array OOB augmented assignment safely trapped")
 
 # 2.4 Null Struct & Null Pointer Trapped
 struct Node:
@@ -138,13 +138,13 @@ try:
     f = null_node.val
     assert(0, "Uncaught null struct field access")
 catch err8:
-    dikhao("[PASS] 2.4 Null struct dereference safely trapped")
+    print("[PASS] 2.4 Null struct dereference safely trapped")
 
 try:
     raw.call(0)
     assert(0, "Uncaught null raw.call")
 catch err10:
-    dikhao("[PASS] 2.4 Null function pointer in raw.call safely trapped")
+    print("[PASS] 2.4 Null function pointer in raw.call safely trapped")
 
 # 2.5 Option & Result Panic Safety
 try:
@@ -152,43 +152,43 @@ try:
     opt_none.unwrap()
     assert(0, "Uncaught None.unwrap()")
 catch err11:
-    dikhao("[PASS] 2.5 None.unwrap() safely trapped")
+    print("[PASS] 2.5 None.unwrap() safely trapped")
 
 try:
     res_err = Err("network timeout")
     res_err.unwrap()
     assert(0, "Uncaught Err.unwrap()")
 catch err12:
-    dikhao("[PASS] 2.5 Err.unwrap() safely trapped")
+    print("[PASS] 2.5 Err.unwrap() safely trapped")
 
 # 2.6 String Empty Pattern Safety
 rep = str.replace("hello", "", "X")
 assert(rep == "hello", "str.replace empty pattern")
 s_parts = str.split("single", "")
 assert(len(s_parts) == 1, "str.split empty delimiter")
-dikhao("[PASS] 2.6 String empty search/delim edge cases handled with zero hangs")
+print("[PASS] 2.6 String empty search/delim edge cases handled with zero hangs")
 
 # 2.7 JSON Edge Cases
 j_null = json.stringify(0)
 assert(j_null == "{}", "json.stringify(0)")
 j_emp = json.parse("")
 assert(len(j_emp) == 0, "json.parse empty string")
-dikhao("[PASS] 2.7 JSON null & empty string safety verified")
+print("[PASS] 2.7 JSON null & empty string safety verified")
 
 # ------------------------------------------------------------------------------
 # PART 3: COMPUTATIONAL STRESS & MEMORY LIMITS
 # ------------------------------------------------------------------------------
-dikhao("\n--- PART 3: COMPUTATIONAL STRESS & MEMORY LIMITS ---")
+print("\n--- PART 3: COMPUTATIONAL STRESS & MEMORY LIMITS ---")
 
 # 3.1 Deep Recursion (Fibonacci)
 fn fib(n):
     if n <= 1:
-        give n
-    give fib(n - 1) + fib(n - 2)
+        return n
+    return fib(n - 1) + fib(n - 2)
 
 f20 = fib(20)
 assert(f20 == 6765, "fib(20)")
-dikhao("[PASS] 3.1 Deep Recursion: fib(20) =", f20)
+print("[PASS] 3.1 Deep Recursion: fib(20) =", f20)
 
 # 3.2 High-Iteration Stress Loop (100,000 iterations)
 iter_sum = 0
@@ -197,7 +197,7 @@ while idx < 100000:
     iter_sum += 1
     idx += 1
 assert(iter_sum == 100000, "100k iteration sum")
-dikhao("[PASS] 3.2 High-Iteration Loop: 100,000 cycles completed cleanly")
+print("[PASS] 3.2 High-Iteration Loop: 100,000 cycles completed cleanly")
 
 # 3.3 Dynamic Heap Stress (Arena Allocator)
 ar = arena.create(65536)
@@ -210,7 +210,7 @@ poke(b3, 67)
 assert(peek(b1) == 65 and peek(b2) == 66 and peek(b3) == 67, "Arena memory consistency")
 arena.reset(ar)
 arena.destroy(ar)
-dikhao("[PASS] 3.3 Linear Arena Allocator: Multiple blocks & full lifecycle clean")
+print("[PASS] 3.3 Linear Arena Allocator: Multiple blocks & full lifecycle clean")
 
 # 3.4 Raw Bulk Memory (alloc, memset, memcpy, memcmp, free)
 m1 = raw.alloc(128)
@@ -221,17 +221,17 @@ diff = raw.cmp(m1, m2, 128)
 assert(diff == 0, "Memory compare after copy")
 raw.free(m1)
 raw.free(m2)
-dikhao("[PASS] 3.4 Raw Bulk Memory: alloc, memset, memcpy, memcmp & free verified")
+print("[PASS] 3.4 Raw Bulk Memory: alloc, memset, memcpy, memcmp & free verified")
 
 # 3.5 Closures & Variable Capture
 fn make_multiplier(factor):
-    give lambda x: x * factor
+    return lambda x: x * factor
 
 times3 = make_multiplier(3)
 times10 = make_multiplier(10)
 assert(times3(15) == 45, "closure times3")
 assert(times10(15) == 150, "closure times10")
-dikhao("[PASS] 3.5 First-class Closures & Variable Environments verified")
+print("[PASS] 3.5 First-class Closures & Variable Environments verified")
 
 # 3.6 Pattern Matching Multi-branch
 target_mode = 3
@@ -246,7 +246,7 @@ match target_mode:
     default:
         matched_code = 999
 assert(matched_code == 300, "match/case branch 3")
-dikhao("[PASS] 3.6 Multi-branch Pattern Matching verified")
+print("[PASS] 3.6 Multi-branch Pattern Matching verified")
 
 # 3.7 Ring-0 / Bare-Metal Architectural Subroutine
 fn kernel_instruction_verification():
@@ -278,8 +278,8 @@ fn kernel_instruction_verification():
     let p32 = hardware.in32(0xCF8)
     hardware.out32(0xCF8, 0x80000000)
 
-dikhao("[PASS] 3.7 Ring-0 Architectural Subroutine & Hardware Ports verified in AST")
+print("[PASS] 3.7 Ring-0 Architectural Subroutine & Hardware Ports verified in AST")
 
-dikhao("\n==================================================================")
-dikhao("  ALL VULNERABILITY, EDGE-CASE & BINARY PARITY TESTS PASSED 100%!")
-dikhao("==================================================================")
+print("\n==================================================================")
+print("  ALL VULNERABILITY, EDGE-CASE & BINARY PARITY TESTS PASSED 100%!")
+print("==================================================================")

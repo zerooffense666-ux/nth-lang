@@ -3,4 +3,4 @@ import "src_nth/main.nth"
 compile_pipeline("/tmp/test_nest_45.nth", "/tmp/out.bin", "linux")
 compile_pipeline("/tmp/test_nest_47.nth", "/tmp/out.bin", "linux")
 compile_pipeline("/tmp/test_nest_50.nth", "/tmp/out.bin", "linux")
-dikhao("[PASS] Modular compiler handled all nested tests!")
+print("[PASS] Modular compiler handled all nested tests!")

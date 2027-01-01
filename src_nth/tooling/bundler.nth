@@ -2,28 +2,50 @@
 // RFC 8439 ChaCha20 Bundler
 
 fn rotate_left(v: int, n: int): int:
-    give (v << n) | (v >>> (32 - n))
+    return (v << n) | (v >> (32 - n))
 
 fn chacha20_quarter_round(state: array, a: int, b: int, c: int, d: int):
-    state[a] = state[a] + state[b]; state[d] = rotate_left(state[d] ^ state[a], 16)
-    state[c] = state[c] + state[d]; state[b] = rotate_left(state[b] ^ state[c], 12)
-    state[a] = state[a] + state[b]; state[d] = rotate_left(state[d] ^ state[a], 8)
-    state[c] = state[c] + state[d]; state[b] = rotate_left(state[b] ^ state[c], 7)
+    state[a] = state[a] + state[b]
+    state[d] = rotate_left(state[d] ^ state[a], 16)
+    state[c] = state[c] + state[d]
+    state[b] = rotate_left(state[b] ^ state[c], 12)
+    state[a] = state[a] + state[b]
+    state[d] = rotate_left(state[d] ^ state[a], 8)
+    state[c] = state[c] + state[d]
+    state[b] = rotate_left(state[b] ^ state[c], 7)
 
 fn chacha20_block(key: array, nonce: array, counter: int): array:
     state = []
-    for i in 0..16: state.append(0)
+    i = 0
+    while i < 16:
+        state.append(0)
+        i = i + 1
     // Constants
-    state[0] = 0x61707865; state[1] = 0x3320646e; state[2] = 0x79622d32; state[3] = 0x6b206574
+    state[0] = 0x61707865
+    state[1] = 0x3320646e
+    state[2] = 0x79622d32
+    state[3] = 0x6b206574
     // Key
-    for i in 0..8: state[4 + i] = key[i]
+    ki = 0
+    while ki < 8:
+        state[4 + ki] = key[ki]
+        ki = ki + 1
     // Counter
     state[12] = counter
     // Nonce
-    for i in 0..3: state[13 + i] = nonce[i]
-    
-    working_state = state[:]
-    for i in 0..10:
+    ni = 0
+    while ni < 3:
+        state[13 + ni] = nonce[ni]
+        ni = ni + 1
+
+    working_state = []
+    wi = 0
+    while wi < 16:
+        working_state.append(state[wi])
+        wi = wi + 1
+
+    round = 0
+    while round < 10:
         chacha20_quarter_round(working_state, 0, 4, 8, 12)
         chacha20_quarter_round(working_state, 1, 5, 9, 13)
         chacha20_quarter_round(working_state, 2, 6, 10, 14)
@@ -32,16 +54,27 @@ fn chacha20_block(key: array, nonce: array, counter: int): array:
         chacha20_quarter_round(working_state, 1, 6, 11, 12)
         chacha20_quarter_round(working_state, 2, 7, 8, 13)
         chacha20_quarter_round(working_state, 3, 4, 9, 14)
-    
-    for i in 0..16: working_state[i] = working_state[i] + state[i]
-    give working_state
+        round = round + 1
+
+    fi = 0
+    while fi < 16:
+        working_state[fi] = working_state[fi] + state[fi]
+        fi = fi + 1
+    return working_state
 
 fn chacha20_encrypt(key: array, nonce: array, data: array): array:
     encrypted = []
-    blocks = (len(data) + 63) / 64
-    for i in 0..blocks:
-        keystream = chacha20_block(key, nonce, i)
-        for j in 0..64:
-            if i * 64 + j < len(data):
-                encrypted.append(data[i * 64 + j] ^ (keystream[j / 4] >>> ((j % 4) * 8) & 0xff))
-    give encrypted
+    data_len = len(data)
+    blocks = (data_len + 63) / 64
+    bi = 0
+    while bi < blocks:
+        keystream = chacha20_block(key, nonce, bi)
+        bj = 0
+        while bj < 64:
+            idx = bi * 64 + bj
+            if idx < data_len:
+                ks_val = (keystream[bj / 4] >> ((bj % 4) * 8)) & 0xFF
+                encrypted.append(data[idx] ^ ks_val)
+            bj = bj + 1
+        bi = bi + 1
+    return encrypted

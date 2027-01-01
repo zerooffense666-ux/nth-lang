@@ -1,0 +1,299 @@
+// =============================================================================
+// NTH STRESS VERIFICATION SUITE: STATIC VERIFIERS (Borrow/SMT/PGO)
+// Comprehensive In-Tree Proofs: Affine Lifetimes, QF_LIA SMT, DPLL SAT & PGO
+// =============================================================================
+
+import "src_nth/core/token.nth"
+import "src_nth/core/scope_tree.nth"
+import "src_nth/core/borrow_checker.nth"
+import "src_nth/tooling/smt_verifier.nth"
+import "src_nth/core/ir.nth"
+import "src_nth/core/ir_opt.nth"
+
+print("==================================================================")
+print("  STRESS SUITE: STATIC VERIFIERS (BORROW / SMT / PGO) [PURE NTH]  ")
+print("==================================================================")
+
+// -----------------------------------------------------------------------------
+// STAGE 1: Compile-Time Borrow Checker State Machine & Token Scanner
+// -----------------------------------------------------------------------------
+print("--- [STAGE 1] Borrow Checker State Machine & Lifetime Scopes ---")
+
+bc = bc_init()
+r1 = bc_register_resource(bc, "buf_a", 10)
+r2 = bc_register_resource(bc, "buf_b", 12)
+assert(r1 == 1, "Register resource buf_a")
+assert(r2 == 2, "Register resource buf_b")
+
+// Multiple shared borrows permitted (aliasing allowed when immutable)
+s1 = bc_borrow_shared(bc, "buf_a", "ref_a1", 15)
+s2 = bc_borrow_shared(bc, "buf_a", "ref_a2", 16)
+assert(s1 == 0, "Shared borrow 1 granted")
+assert(s2 == 0, "Shared borrow 2 granted")
+
+// Mutable borrow blocked while active shared borrows exist
+m_bad = bc_borrow_mut(bc, "buf_a", "ref_a_mut", 18)
+assert(m_bad == -1, "Mutable borrow blocked by active shared borrows")
+
+// Release shared borrows
+bc_release_borrow(bc, "ref_a1")
+bc_release_borrow(bc, "ref_a2")
+
+// Exclusive mutable borrow granted
+m_ok = bc_borrow_mut(bc, "buf_a", "ref_a_mut_ok", 25)
+assert(m_ok == 0, "Exclusive mutable borrow granted")
+
+// Second mutable borrow blocked (Aliasing XOR Mutability)
+m_bad2 = bc_borrow_mut(bc, "buf_a", "ref_a_mut_bad", 28)
+assert(m_bad2 == -1, "Second mutable borrow blocked")
+
+// Release mutable borrow
+bc_release_borrow(bc, "ref_a_mut_ok")
+
+// Resource move semantics
+mv_ok = bc_move_resource(bc, "buf_a", "buf_a_moved", 35)
+assert(mv_ok == 0, "Move resource succeeds")
+
+// Use after move blocked
+mv_bad = bc_move_resource(bc, "buf_a", "buf_a_double_move", 40)
+assert(mv_bad == -1, "Use-after-move blocked")
+
+// Free resource and double free prevention
+f_ok = bc_free_resource(bc, "buf_a_moved", 45)
+assert(f_ok == 0, "Free moved resource succeeds")
+f_bad = bc_free_resource(bc, "buf_a_moved", 50)
+assert(f_bad == -1, "Double-free prevented")
+
+// Borrow freed resource blocked (UAF)
+uaf_bad = bc_borrow_shared(bc, "buf_a_moved", "ref_uaf", 55)
+assert(uaf_bad == -1, "Borrowing freed resource blocked")
+
+clean_ok = bc_verify_clean(bc)
+assert(clean_ok == 1, "Clean borrow state invariant verified")
+print("[PASS] Stage 1.1: State machine transitions & affine ownership invariants verified")
+
+// Token Scanner Borrow Verification
+t_ident = 1
+t_eq = 48
+t_raw = 27
+t_dot = 77
+t_lparen = 80
+t_number = 2
+t_rparen = 81
+t_newline = 104
+t_amp = 55
+
+toks_clean = [
+    token_new(t_ident, "heap_mem", 1, 1),
+    token_new(t_eq, "=", 1, 10),
+    token_new(t_raw, "raw", 1, 12),
+    token_new(t_dot, ".", 1, 15),
+    token_new(t_ident, "alloc", 1, 16),
+    token_new(t_lparen, "(", 1, 21),
+    token_new_num(t_number, "128", 128, 1, 22),
+    token_new(t_rparen, ")", 1, 25),
+    token_new(t_newline, "", 1, 26),
+
+    token_new(t_ident, "b_ref", 2, 1),
+    token_new(t_eq, "=", 2, 7),
+    token_new(t_amp, "&", 2, 9),
+    token_new(t_ident, "heap_mem", 2, 10),
+    token_new(t_newline, "", 2, 18),
+
+    token_new(t_ident, "release", 3, 1),
+    token_new(t_lparen, "(", 3, 8),
+    token_new(t_ident, "b_ref", 3, 9),
+    token_new(t_rparen, ")", 3, 14),
+    token_new(t_newline, "", 3, 15),
+
+    token_new(t_raw, "raw", 4, 1),
+    token_new(t_dot, ".", 4, 4),
+    token_new(t_ident, "free", 4, 5),
+    token_new(t_lparen, "(", 4, 9),
+    token_new(t_ident, "heap_mem", 4, 10),
+    token_new(t_rparen, ")", 4, 18),
+    token_new(t_newline, "", 4, 19)
+]
+err_clean = run_compile_time_borrow_checker(toks_clean, len(toks_clean))
+assert(err_clean == "", "Clean program passes borrow check")
+print("[PASS] Stage 1.2: Token-level borrow scanner verified clean on valid affine code")
+
+// -----------------------------------------------------------------------------
+// STAGE 2: SMT Formal Logic & Interval Abstract Interpretation
+// -----------------------------------------------------------------------------
+print("--- [STAGE 2] SMT Formal Verification & DPLL SAT Solver ---")
+
+// Interval Arithmetic Invariants
+iv_a = interval_new(10, 30)
+iv_b = interval_new(5, 15)
+iv_add = interval_add(iv_a, iv_b)
+assert(iv_add.low == 15 and iv_add.high == 45, "Interval addition [10,30] + [5,15] = [15,45]")
+
+iv_sub = interval_sub(iv_a, iv_b)
+assert(iv_sub.low == -5 and iv_sub.high == 25, "Interval subtraction [10,30] - [5,15] = [-5,25]")
+
+iv_mul = interval_mul(iv_a, iv_b)
+assert(iv_mul.low == 50 and iv_mul.high == 450, "Interval multiplication [10,30] * [5,15] = [50,450]")
+
+iv_zero = interval_new(-10, 10)
+assert(interval_contains_zero(iv_zero) == 1, "Interval [-10, 10] correctly identifies zero")
+assert(interval_contains_zero(iv_a) == 0, "Interval [10, 30] correctly identifies non-zero")
+print("[PASS] Stage 2.1: Interval abstract interpretation arithmetic verified")
+
+// QF_LIA Bounds & Safety Proofs
+v_idx = smt_create_var(1, "array_idx", 0, 7)
+proof_b = smt_prove_bounds_safety(v_idx, 8)
+assert(proof_b.is_provably_safe == 1, "Index in [0, 7] within length 8 is provably safe")
+
+v_bad_idx = smt_create_var(2, "bad_idx", 0, 12)
+proof_bad_b = smt_prove_bounds_safety(v_bad_idx, 8)
+assert(proof_bad_b.is_provably_safe == 0, "Index in [0, 12] within length 8 flagged unsafe")
+
+v_div_safe = smt_create_var(3, "safe_div", 2, 20)
+proof_div = smt_prove_no_div_zero(v_div_safe)
+assert(proof_div.is_provably_safe == 1, "Divisor [2, 20] is provably safe non-zero")
+
+v_div_zero = smt_create_var(4, "zero_div", -3, 3)
+proof_zero_div = smt_prove_no_div_zero(v_div_zero)
+assert(proof_zero_div.is_provably_safe == 0, "Divisor [-3, 3] flagged unsafe zero-division")
+print("[PASS] Stage 2.2: QF_LIA bounds and division safety properties proven")
+
+// DPLL Boolean Satisfiability Solver
+// Formula: (x1 OR x2) AND (NOT x1 OR x2) AND (NOT x2 OR x3)
+sat_f = sat_formula_new(3)
+sat_add_clause(sat_f, [1, 2])
+sat_add_clause(sat_f, [-1, 2])
+sat_add_clause(sat_f, [-2, 3])
+model = sat_solve(sat_f)
+assert(model.is_sat == 1, "DPLL CNF formula is satisfiable")
+assert(model.assignments[2] == 1, "DPLL assignment x2 == 1")
+assert(model.assignments[3] == 1, "DPLL assignment x3 == 1")
+
+// Contradiction: (x1) AND (NOT x1)
+unsat_f = sat_formula_new(1)
+sat_add_clause(unsat_f, [1])
+sat_add_clause(unsat_f, [-1])
+unsat_model = sat_solve(unsat_f)
+assert(unsat_model.is_sat == 0, "DPLL CNF contradiction is mathematically UNSAT")
+print("[PASS] Stage 2.3: DPLL Boolean SAT solver verified with valid model & UNSAT proof")
+
+// Program Token Formal Verification Pass
+t_slash = 43
+t_poke = 26
+t_plus = 40
+t_comma = 79
+t_while = 12
+t_colon = 78
+
+toks_smt = [
+    token_new(t_ident, "heap_buf", 1, 1),
+    token_new(t_eq, "=", 1, 10),
+    token_new(t_raw, "raw", 1, 12),
+    token_new(t_dot, ".", 1, 15),
+    token_new(t_ident, "alloc", 1, 16),
+    token_new(t_lparen, "(", 1, 21),
+    token_new_num(t_number, "256", 256, 1, 22),
+    token_new(t_rparen, ")", 1, 25),
+    token_new(t_newline, "", 1, 26),
+
+    token_new(t_ident, "divisor", 2, 1),
+    token_new(t_eq, "=", 2, 9),
+    token_new_num(t_number, "16", 16, 2, 11),
+    token_new(t_newline, "", 2, 13),
+
+    token_new(t_ident, "q", 3, 1),
+    token_new(t_eq, "=", 3, 3),
+    token_new_num(t_number, "64", 64, 3, 5),
+    token_new(t_slash, "/", 3, 8),
+    token_new(t_ident, "divisor", 3, 10),
+    token_new(t_newline, "", 3, 17),
+
+    token_new(t_poke, "poke", 4, 1),
+    token_new(t_lparen, "(", 4, 5),
+    token_new(t_ident, "heap_buf", 4, 6),
+    token_new(t_plus, "+", 4, 15),
+    token_new_num(t_number, "120", 120, 4, 17),
+    token_new(t_comma, ",", 4, 20),
+    token_new_num(t_number, "255", 255, 4, 22),
+    token_new(t_rparen, ")", 4, 25),
+    token_new(t_newline, "", 4, 26),
+
+    token_new(t_while, "while", 5, 1),
+    token_new_num(t_number, "1", 1, 5, 7),
+    token_new(t_colon, ":", 5, 8),
+    token_new(t_newline, "", 5, 9)
+]
+smt_res = run_smt_formal_verifier(toks_smt, len(toks_smt), "stress_program.nth")
+assert(smt_res == 0, "run_smt_formal_verifier proves mathematical safety")
+print("[PASS] Stage 2.4: run_smt_formal_verifier completed with 100% mathematical proof")
+
+// -----------------------------------------------------------------------------
+// STAGE 3: Profile-Guided Optimization (PGO) Instrumentation & Optimization
+// -----------------------------------------------------------------------------
+print("--- [STAGE 3] Profile-Guided Optimization (PGO) Engine ---")
+
+// Construct mock IR program with IR_PGO_PROBE
+ir_pgo_probe = 92
+ir_nop = 0
+prog = ir_new_program()
+p_inst1 = ir_inst_new(ir_pgo_probe, -1, -1, -1, 0, "", "probe 0 (hot)", 11)
+prog.insts.append(p_inst1)
+p_inst2 = ir_inst_new(ir_pgo_probe, -1, -1, -1, 1, "", "probe 1 (cold)", 21)
+prog.insts.append(p_inst2)
+prog.count = 2
+
+// Create mock default.nthprof binary profile with PGO1 magic header
+// Magic: 0x50474F31 ('1','O','G','P'), Count: 2
+// Counter 0: 10000 (hot), Counter 1: 0 (cold)
+prof_buf = raw.alloc(64)
+poke(prof_buf + 0, 0x31)
+poke(prof_buf + 1, 0x4F)
+poke(prof_buf + 2, 0x47)
+poke(prof_buf + 3, 0x50)
+
+// Count = 2 (little endian)
+poke(prof_buf + 4, 2)
+poke(prof_buf + 5, 0)
+poke(prof_buf + 6, 0)
+poke(prof_buf + 7, 0)
+
+// Counter 0 = 10000 (0x2710)
+poke(prof_buf + 8, 0x10)
+poke(prof_buf + 9, 0x27)
+poke(prof_buf + 10, 0)
+poke(prof_buf + 11, 0)
+poke(prof_buf + 12, 0)
+poke(prof_buf + 13, 0)
+poke(prof_buf + 14, 0)
+poke(prof_buf + 15, 0)
+
+// Counter 1 = 0
+poke(prof_buf + 16, 0)
+poke(prof_buf + 17, 0)
+poke(prof_buf + 18, 0)
+poke(prof_buf + 19, 0)
+poke(prof_buf + 20, 0)
+poke(prof_buf + 21, 0)
+poke(prof_buf + 22, 0)
+poke(prof_buf + 23, 0)
+
+// Write profile data to /tmp/stress_test.nthprof
+fd_prof = syscall(2, "/tmp/stress_test.nthprof", 0x241, 420)
+assert(fd_prof >= 0, "Create PGO profile file")
+syscall(1, fd_prof, prof_buf, 24)
+syscall(3, fd_prof)
+raw.free(prof_buf)
+
+// Load PGO data and run PGO optimization pass
+pgo_opts = opt_pass_pgo_file(prog, "/tmp/stress_test.nthprof")
+assert(pgo_opts == 1, "Cold probe 1 eliminated by opt_pass_pgo")
+assert(p_inst1.op == ir_pgo_probe, "Hot probe 0 preserved")
+assert(p_inst2.op == ir_nop, "Cold probe 1 converted to NOP")
+print("[PASS] Stage 3.1: PGO binary profile parsed & cold probe optimized")
+
+// Clean up temporary profile
+syscall(87, "/tmp/stress_test.nthprof")
+
+print("==================================================================")
+print("  ALL STATIC VERIFIER STRESS TESTS (BORROW/SMT/PGO) PASSED! [100%]")
+print("==================================================================")

@@ -1,0 +1,142 @@
+// =============================================================================
+// NTH SOVEREIGN COMPILER: HIGH-PERFORMANCE O(1) HASH MAP (src_nth/core/hash_map.nth)
+// Open-Addressing with FNV-1a Hashing & Dynamic Resizing for Fast Symbol Resolution
+// =============================================================================
+
+fn hash_map_str_eq(s1: int, s2: int): int:
+    if s1 == s2:
+        return 1
+    if s1 == 0 or s2 == 0:
+        return 0
+    i = 0
+    while 1 == 1:
+        c1 = peek(s1 + i) & 255
+        c2 = peek(s2 + i) & 255
+        if c1 != c2:
+            return 0
+        if c1 == 0:
+            return 1
+        i = i + 1
+    return 1
+
+fn hash_string_fnv(s: int): int:
+    if s == 0:
+        return 0
+    h = 2166136261
+    i = 0
+    b = peek(s) & 255
+    while b != 0:
+        h = ((h ^ b) * 16777619) & 0x7FFFFFFF
+        i = i + 1
+        b = peek(s + i) & 255
+    return h
+
+struct HashMap:
+    keys: array
+    vals: array
+    occupied: array
+    capacity: int
+    size: int
+
+fn hash_map_new(initial_cap: int): HashMap:
+    cap = 16
+    while cap < initial_cap:
+        cap = cap * 2
+    keys = []
+    vals = []
+    occ = []
+    i = 0
+    while i < cap:
+        keys.append("")
+        vals.append(0)
+        occ.append(0)
+        i = i + 1
+    return HashMap(keys, vals, occ, cap, 0)
+
+fn hash_map_grow(m: HashMap):
+    old_cap = m.capacity
+    new_cap = old_cap * 2
+    old_keys = m.keys
+    old_vals = m.vals
+    old_occ = m.occupied
+
+    m.capacity = new_cap
+    m.keys = []
+    m.vals = []
+    m.occupied = []
+    m.size = 0
+
+    i = 0
+    while i < new_cap:
+        m.keys.append("")
+        m.vals.append(0)
+        m.occupied.append(0)
+        i = i + 1
+
+    mask = new_cap - 1
+    j = 0
+    while j < old_cap:
+        if old_occ[j] == 1:
+            k = old_keys[j]
+            v = old_vals[j]
+            h = hash_string_fnv(k)
+            slot = h & mask
+            while m.occupied[slot] == 1:
+                slot = (slot + 1) & mask
+            m.keys[slot] = k
+            m.vals[slot] = v
+            m.occupied[slot] = 1
+            m.size = m.size + 1
+        j = j + 1
+
+fn hash_map_put(m: HashMap, key: int, val: int): int:
+    // Check load factor (>= 70%)
+    if (m.size * 10) >= (m.capacity * 7):
+        hash_map_grow(m)
+
+    mask = m.capacity - 1
+    h = hash_string_fnv(key)
+    slot = h & mask
+
+    while m.occupied[slot] == 1:
+        if hash_map_str_eq(m.keys[slot], key) == 1:
+            m.vals[slot] = val
+            return slot
+        slot = (slot + 1) & mask
+
+    m.keys[slot] = key
+    m.vals[slot] = val
+    m.occupied[slot] = 1
+    m.size = m.size + 1
+    return slot
+
+fn hash_map_get(m: HashMap, key: int, default_val: int): int:
+    if m.size == 0:
+        return default_val
+    mask = m.capacity - 1
+    h = hash_string_fnv(key)
+    slot = h & mask
+
+    while m.occupied[slot] == 1:
+        if hash_map_str_eq(m.keys[slot], key) == 1:
+            return m.vals[slot]
+        slot = (slot + 1) & mask
+
+    return default_val
+
+fn hash_map_has(m: HashMap, key: int): int:
+    if m.size == 0:
+        return 0
+    mask = m.capacity - 1
+    h = hash_string_fnv(key)
+    slot = h & mask
+
+    while m.occupied[slot] == 1:
+        if hash_map_str_eq(m.keys[slot], key) == 1:
+            return 1
+        slot = (slot + 1) & mask
+
+    return 0
+
+fn hash_map_count(m: HashMap): int:
+    return m.size

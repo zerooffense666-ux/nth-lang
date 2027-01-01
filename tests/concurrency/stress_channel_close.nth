@@ -1,0 +1,180 @@
+// =============================================================================
+// STRESS TEST: stress_channel_close.nth
+// FEATURE: R5 - Abrupt Channel Close Under Multi-Thread Contention
+// Tests mid-flight channel closing with active producers and consumers,
+// idempotent close, and post-close invariant guarantees.
+// =============================================================================
+
+import "lib/channel.nth"
+
+struct CloseProdConfig:
+    channel: Channel
+    waitgroup: WaitGroup
+    worker_id: int
+    sent_count_ptr: int
+    rejected_count_ptr: int
+
+struct CloseConsConfig:
+    channel: Channel
+    waitgroup: WaitGroup
+    worker_id: int
+    recv_count_ptr: int
+    closed_signals_ptr: int
+
+fn close_prod_worker(cfg):
+    ch = cfg.channel
+    wg = cfg.waitgroup
+    sent_ptr = cfg.sent_count_ptr
+    rej_ptr = cfg.rejected_count_ptr
+
+    i = 1
+    running = 1
+    while running == 1:
+        rc = chan_send_blocking(ch, 1000 + i)
+        if rc == 1:
+            atomic.fetch_add(sent_ptr, 1)
+            i = i + 1
+        else:
+            // Channel was closed (rc == -1)
+            atomic.fetch_add(rej_ptr, 1)
+            running = 0
+
+    wg_done(wg)
+
+fn close_cons_worker(cfg):
+    ch = cfg.channel
+    wg = cfg.waitgroup
+    recv_ptr = cfg.recv_count_ptr
+    sig_ptr = cfg.closed_signals_ptr
+
+    running = 1
+    while running == 1:
+        val = chan_recv_blocking(ch)
+        if val >= 0:
+            atomic.fetch_add(recv_ptr, 1)
+        else:
+            // Channel was closed and empty (val == -2)
+            assert(val == -2, "Must receive -2 on closed empty channel")
+            atomic.fetch_add(sig_ptr, 1)
+            running = 0
+
+    wg_done(wg)
+
+// -----------------------------------------------------------------------------
+// Test 1: Idempotent Close and Basic Invariants
+// -----------------------------------------------------------------------------
+print("Testing idempotent channel close and invariants...")
+ch1 = chan_make(5)
+assert(chan_is_closed(ch1) == 0, "Initially open")
+
+// Send 2 items
+chan_send(ch1, 11)
+chan_send(ch1, 22)
+assert(chan_len(ch1) == 2, "Len is 2")
+
+// Close multiple times
+assert(chan_close(ch1) == 1, "First close returns 1")
+assert(chan_close(ch1) == 1, "Second close returns 1 (idempotent)")
+assert(chan_close(ch1) == 1, "Third close returns 1 (idempotent)")
+assert(chan_is_closed(ch1) == 1, "is_closed is 1")
+
+// Sending to closed channel must fail
+assert(chan_send(ch1, 33) == -1, "chan_send on closed returns -1")
+assert(chan_send_blocking(ch1, 33) == -1, "chan_send_blocking on closed returns -1")
+
+// Buffered items must still be retrievable in FIFO order
+assert(chan_recv(ch1) == 11, "Buffered item 1 received after close")
+assert(chan_recv_blocking(ch1) == 22, "Buffered item 2 received after close")
+assert(chan_len(ch1) == 0, "Buffer empty after draining")
+
+// Once empty, recv returns -2
+assert(chan_recv(ch1) == -2, "Empty closed chan_recv returns -2")
+assert(chan_recv_blocking(ch1) == -2, "Empty closed chan_recv_blocking returns -2")
+
+chan_free(ch1)
+print("  Idempotent close and invariants: PASSED")
+
+// -----------------------------------------------------------------------------
+// Test 2: Abrupt Mid-Flight Close Under Multi-Producer Multi-Consumer Load
+// -----------------------------------------------------------------------------
+print("Testing abrupt mid-flight close with 4 producers and 4 consumers...")
+
+ch2 = chan_make(8)
+pwg = wg_make()
+cwg = wg_make()
+
+wg_add(pwg, 4)
+wg_add(cwg, 4)
+
+sent_ptr = raw.alloc(8)
+poke64(sent_ptr, 0)
+
+rej_ptr = raw.alloc(8)
+poke64(rej_ptr, 0)
+
+recv_ptr = raw.alloc(8)
+poke64(recv_ptr, 0)
+
+sig_ptr = raw.alloc(8)
+poke64(sig_ptr, 0)
+
+// Start 4 consumers
+c1 = CloseConsConfig(ch2, cwg, 1, recv_ptr, sig_ptr)
+c2 = CloseConsConfig(ch2, cwg, 2, recv_ptr, sig_ptr)
+c3 = CloseConsConfig(ch2, cwg, 3, recv_ptr, sig_ptr)
+c4 = CloseConsConfig(ch2, cwg, 4, recv_ptr, sig_ptr)
+
+spawn(close_cons_worker, c1)
+spawn(close_cons_worker, c2)
+spawn(close_cons_worker, c3)
+spawn(close_cons_worker, c4)
+
+// Start 4 producers
+p1 = CloseProdConfig(ch2, pwg, 1, sent_ptr, rej_ptr)
+p2 = CloseProdConfig(ch2, pwg, 2, sent_ptr, rej_ptr)
+p3 = CloseProdConfig(ch2, pwg, 3, sent_ptr, rej_ptr)
+p4 = CloseProdConfig(ch2, pwg, 4, sent_ptr, rej_ptr)
+
+spawn(close_prod_worker, p1)
+spawn(close_prod_worker, p2)
+spawn(close_prod_worker, p3)
+spawn(close_prod_worker, p4)
+
+// Allow workers to churn through items for a short period
+time.sleep_ms(20)
+
+// ABRUPTLY CLOSE THE CHANNEL
+chan_close(ch2)
+
+// Wait for all producers to exit upon observing closed channel
+wg_wait(pwg)
+
+// Wait for all consumers to exit upon draining and observing closed channel
+wg_wait(cwg)
+
+total_sent = atomic.load(sent_ptr)
+total_rej = atomic.load(rej_ptr)
+total_recv = atomic.load(recv_ptr)
+total_sigs = atomic.load(sig_ptr)
+
+print("Abrupt Close Results:")
+print("  Total Sent Items: ", total_sent)
+print("  Total Received Items: ", total_recv)
+print("  Producers Seeing Close (-1): ", total_rej)
+print("  Consumers Seeing Close (-2): ", total_sigs)
+print("  Remaining Channel Length: ", chan_len(ch2))
+
+assert(total_rej == 4, "All 4 producers must observe channel close and exit")
+assert(total_sigs == 4, "All 4 consumers must observe channel close and exit")
+assert(total_sent == total_recv, "Every sent item must be received, zero data loss")
+assert(chan_len(ch2) == 0, "Channel must be completely drained")
+
+chan_free(ch2)
+wg_free(pwg)
+wg_free(cwg)
+raw.free(sent_ptr)
+raw.free(rej_ptr)
+raw.free(recv_ptr)
+raw.free(sig_ptr)
+
+print("[PASS] stress_channel_close verified successfully")

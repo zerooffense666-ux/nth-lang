@@ -3,7 +3,7 @@ import "tests/adversarial/imports/diamond_right.nth"
 
 l = get_left_val()
 r = get_right_val()
-dikhao("diamond top: left=", l, " right=", r)
+print("diamond top: left=", l, " right=", r)
 assert(l == 1000, "left matches")
 assert(r == 1001, "right matches")
-dikhao("[PASS] Diamond import succeeded!")
+print("[PASS] Diamond import succeeded!")

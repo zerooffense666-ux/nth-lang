@@ -1,5 +1,6 @@
 # Transient binaries and compiler test outputs
 *.bin
+*.elf
 *.exe
 *.macho
 *.wasm
@@ -10,16 +11,32 @@
 *.dll
 *.spv
 *.ptx
+app
+nth_gen*.bin
+nth_mod_gen*.bin
 
-# Explicitly preserve bootstrap executables and links
-!nth
-!nth-sovereign
-!nth-self
+# Built compiler binaries (built via make seed / make sovereign / make modular)
+/nth
+/nth-sovereign
+/nth-modular
+/nth-self
 
-# Caches and editor artifacts
+# Generated documentation and release packages
+*.pdf
+dist/
+build/
+*.img
+*.tar.gz
+*.sha256
+
+# Caches, fuzzing logs, and editor artifacts
 .nth_cache/
 .gemini/
 __pycache__/
+fuzz_crashes/
+fuzz_results.log
 *.pyc
 *.pyo
 /tmp/.nth_*
+tests/modular/.bin/
+cross_artifacts/
