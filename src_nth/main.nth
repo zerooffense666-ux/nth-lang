@@ -202,12 +202,15 @@ fn compile_pipeline(source_path: str, output_path: str, target_name: str, opt_le
         secs = craft_dwarf_all_sections(ctx, 0x4000B0, len(code_bytes))
         craft_elf64_binary_with_dwarf(code_bytes, secs.info, secs.abbrev, secs.line, secs.str_pool, output_path)
     else:
-        // Default Native Target: Standalone Linux ELF64 with DWARF & symtab
+        // Default Native Target: Dynamic ELF64 when FFI is used, else standalone zero-libc ELF64 with DWARF
         x86_set_kernel_mode(0)
         code_bytes = x86_codegen_program(ir_prog)
-        ctx = dwarf_context_new(source_path, base_dir)
-        secs = craft_dwarf_all_sections(ctx, 0x4000B0, len(code_bytes))
-        craft_elf64_binary_with_dwarf(code_bytes, secs.info, secs.abbrev, secs.line, secs.str_pool, output_path)
+        if x86_needs_dynamic_ffi() == 1:
+            craft_elf64_dynamic_binary(code_bytes, output_path)
+        else:
+            ctx = dwarf_context_new(source_path, base_dir)
+            secs = craft_dwarf_all_sections(ctx, 0x4000B0, len(code_bytes))
+            craft_elf64_binary_with_dwarf(code_bytes, secs.info, secs.abbrev, secs.line, secs.str_pool, output_path)
 
     if g_cli_verbose == 1:
         print("[NTH Sovereign Pipeline] Successfully compiled '", source_path, "' to '", output_path, "' (target: ", target_name, ", optimizations: ", opt_count, ", promoted: ", promoted, ")")

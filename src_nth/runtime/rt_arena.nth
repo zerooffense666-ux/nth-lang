@@ -1,0 +1,48 @@
+// Pure-NTH on-demand runtime: linear arena allocator matching Stage-0 layout
+// Header layout: [ar+0]=magic, [ar+8]=logical_end, [ar+16]=cursor, [ar+24]=mmap_sz
+fn __nth_arena_validate(ar: int): int:
+    if ar == 0 or (ar & 4095) != 0:
+        raw.call(0)
+    if peek64(ar) != 0x4E54484152454E41:
+        raw.call(0)
+    return 1
+
+fn arena__create(cap: int): int:
+    if cap < 0:
+        cap = 0
+    logical_end = cap + 32
+    mmap_sz = ((logical_end + 4095) / 4096) * 4096
+    ar = raw.alloc(mmap_sz)
+    poke64(ar, 0x4E54484152454E41)
+    poke64(ar + 8, logical_end)
+    poke64(ar + 16, 32)
+    poke64(ar + 24, mmap_sz)
+    return ar
+
+fn arena__alloc(ar: int, sz: int): int:
+    __nth_arena_validate(ar)
+    if sz <= 0:
+        sz = 8
+    asz = (sz + 7) & (-8)
+    cur = peek64(ar + 16)
+    cap_end = peek64(ar + 8)
+    if cur + asz > cap_end:
+        raw.call(0)
+    poke64(ar + 16, cur + asz)
+    return ar + cur
+
+fn arena__used(ar: int): int:
+    __nth_arena_validate(ar)
+    return peek64(ar + 16) - 32
+
+fn arena__reset(ar: int): int:
+    __nth_arena_validate(ar)
+    poke64(ar + 16, 32)
+    return 0
+
+fn arena__destroy(ar: int): int:
+    __nth_arena_validate(ar)
+    msz = peek64(ar + 24)
+    poke64(ar, 0)
+    raw.free(ar, msz)
+    return 0

@@ -208,6 +208,60 @@ global g_all_gen_ids = []
 global g_ir_shared_mode = 0
 global g_ir_has_weak = 0
 global g_cur_fn_weak_scope = 0
+global g_cur_fn_vars = []
+global g_assigned_vars = []
+global g_str_arr_vars = []
+global g_pending_lam_lbls = []
+global g_pending_lam_nodes = []
+global g_pending_lam_caps = []
+
+fn ir_str_in_list(lst: array, val: str): int:
+    i = 0
+    cnt = len(lst)
+    while i < cnt:
+        if ir_str_eq(lst[i], val) == 1:
+            return 1
+        i = i + 1
+    return 0
+
+fn ir_track_var(name: str):
+    global g_cur_fn_vars, g_assigned_vars
+    if name == "":
+        return
+    if ir_str_in_list(g_cur_fn_vars, name) == 0:
+        g_cur_fn_vars.append(name)
+    if ir_str_in_list(g_assigned_vars, name) == 0:
+        g_assigned_vars.append(name)
+
+fn ir_mark_str_arr_var(name: str):
+    global g_str_arr_vars
+    if name != "" and ir_str_in_list(g_str_arr_vars, name) == 0:
+        g_str_arr_vars.append(name)
+
+fn ir_collect_lambda_captures(node: AstNode, lam_args: array, avail_vars: array, out_caps: array): array:
+    global AST_EXPR_IDENT, AST_EXPR_MEMBER, AST_EXPR_METHOD_CALL
+    k = ast_get_kind(node)
+    if k == AST_EXPR_IDENT:
+        nm = ast_get_name(node)
+        if nm != "" and ir_str_in_list(lam_args, nm) == 0 and ir_str_in_list(avail_vars, nm) == 1 and ir_str_in_list(out_caps, nm) == 0:
+            out_caps.append(nm)
+        return out_caps
+    if len(node.left_node) > 0:
+        out_caps = ir_collect_lambda_captures(node.left_node[0], lam_args, avail_vars, out_caps)
+    if len(node.right_node) > 0:
+        out_caps = ir_collect_lambda_captures(node.right_node[0], lam_args, avail_vars, out_caps)
+    if len(node.cond_node) > 0:
+        out_caps = ir_collect_lambda_captures(node.cond_node[0], lam_args, avail_vars, out_caps)
+    ai = 0
+    while ai < len(node.args):
+        if k != AST_EXPR_METHOD_CALL or ai >= 0:
+            out_caps = ir_collect_lambda_captures(node.args[ai], lam_args, avail_vars, out_caps)
+        ai = ai + 1
+    ci = 0
+    while ci < len(node.children):
+        out_caps = ir_collect_lambda_captures(node.children[ci], lam_args, avail_vars, out_caps)
+        ci = ci + 1
+    return out_caps
 
 fn ir_set_shared_mode(flag: int):
     global g_ir_shared_mode
@@ -482,7 +536,11 @@ fn ir_collect_gen_vars_stmts(stmts: array):
 
 fn ir_reset_fn_scope():
     global g_var_str_names, g_var_str_flags, g_var_struct_names, g_var_struct_types, g_var_arr_names, g_var_arr_types
-    global g_var_meta_names, g_var_meta_w, g_var_meta_u, g_var_meta_f, g_var_meta_gen
+    global g_var_meta_names, g_var_meta_w, g_var_meta_u, g_var_meta_f, g_var_meta_gen, g_cur_fn_vars, g_str_arr_vars
+    if len(g_cur_fn_vars) > 0:
+        g_cur_fn_vars = []
+    if len(g_str_arr_vars) > 0:
+        g_str_arr_vars = []
     if len(g_var_str_names) > 0:
         g_var_str_names = []
     if len(g_var_str_flags) > 0:
@@ -691,7 +749,7 @@ fn ir_get_func_ret(fn_name: str): str:
     return ""
 
 fn ir_is_expr_str(e: AstNode): int:
-    global AST_EXPR_LIT_STR, AST_EXPR_IDENT, AST_EXPR_CALL, AST_EXPR_METHOD_CALL, AST_EXPR_MEMBER, AST_EXPR_BINARY, AST_EXPR_SLICE, AST_EXPR_INDEX, TOK_PLUS, TOK_STAR
+    global AST_EXPR_LIT_STR, AST_EXPR_IDENT, AST_EXPR_CALL, AST_EXPR_METHOD_CALL, AST_EXPR_MEMBER, AST_EXPR_BINARY, AST_EXPR_SLICE, AST_EXPR_INDEX, TOK_PLUS, TOK_STAR, g_str_arr_vars
     k = ast_get_kind(e)
     if k == AST_EXPR_LIT_STR or k == AST_EXPR_SLICE:
         return 1
@@ -699,7 +757,8 @@ fn ir_is_expr_str(e: AstNode): int:
         return ir_is_var_str(ast_get_name(e))
     elif k == AST_EXPR_INDEX:
         if len(e.left_node) > 0 and ast_get_kind(e.left_node[0]) == AST_EXPR_IDENT:
-            if ir_str_eq(ast_get_name(e.left_node[0]), "args") == 1:
+            aname = ast_get_name(e.left_node[0])
+            if ir_str_eq(aname, "args") == 1 or ir_str_in_list(g_str_arr_vars, aname) == 1:
                 return 1
     elif k == AST_EXPR_MEMBER:
         if len(e.left_node) > 0:
@@ -709,18 +768,25 @@ fn ir_is_expr_str(e: AstNode): int:
                 return 1
     elif k == AST_EXPR_CALL:
         cname = ast_get_name(e)
-        if ir_str_eq(cname, "str") == 1 or ir_str_eq(cname, "chr") == 1 or ir_str_eq(cname, "ask") == 1 or ir_str_eq(cname, "file.read") == 1:
+        if ir_str_eq(cname, "str") == 1 or ir_str_eq(cname, "chr") == 1 or ir_str_eq(cname, "ask") == 1 or ir_str_eq(cname, "file.read") == 1 or ir_str_eq(cname, "json.stringify") == 1 or ir_str_eq(cname, "ffi.calls") == 1 or ir_str_eq(cname, "ffi.error") == 1:
             return 1
         if ir_str_eq(ir_get_func_ret(cname), "str") == 1:
             return 1
     elif k == AST_EXPR_METHOD_CALL:
         if len(e.left_node) > 0 and ast_get_kind(e.left_node[0]) == AST_EXPR_IDENT:
             rname = ast_get_name(e.left_node[0])
-            if ir_str_eq(rname, "file") == 1 and ir_str_eq(ast_get_name(e), "read") == 1:
+            mname = ast_get_name(e)
+            if ir_str_eq(rname, "file") == 1 and ir_str_eq(mname, "read") == 1:
+                return 1
+            if ir_str_eq(rname, "json") == 1 and ir_str_eq(mname, "stringify") == 1:
+                return 1
+            if ir_str_eq(rname, "ffi") == 1 and (ir_str_eq(mname, "calls") == 1 or ir_str_eq(mname, "error") == 1 or ir_str_eq(mname, "dlerror") == 1):
+                return 1
+            if ir_str_eq(rname, "str") == 1 and (ir_str_eq(mname, "replace") == 1 or ir_str_eq(mname, "trim") == 1 or ir_str_eq(mname, "strip") == 1 or ir_str_eq(mname, "upper") == 1 or ir_str_eq(mname, "lower") == 1 or ir_str_eq(mname, "substr") == 1 or ir_str_eq(mname, "join") == 1):
                 return 1
             st = ir_get_var_struct(rname)
             if st != "":
-                mfull = st + "__" + ast_get_name(e)
+                mfull = st + "__" + mname
                 if ir_str_eq(ir_get_func_ret(mfull), "str") == 1:
                     return 1
     elif k == AST_EXPR_BINARY and e.op == TOK_STAR:
@@ -883,10 +949,11 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
     global IR_CMP_EQ, IR_CMP_NE, IR_CMP_LT, IR_CMP_LE, IR_CMP_GT, IR_CMP_GE, IR_UCMP_LT, IR_UCMP_LE, IR_UCMP_GT, IR_UCMP_GE
     global IR_FADD, IR_FSUB, IR_FMUL, IR_FDIV, IR_FNEG, IR_FCMP_EQ, IR_FCMP_NE, IR_FCMP_LT, IR_FCMP_LE, IR_FCMP_GT, IR_FCMP_GE, IR_ITOF, IR_FTOI, IR_F32_ROUND, IR_PRINT_FLOAT, IR_FSQRT, IR_CAST_WIDTH
     global IR_LOAD_MEM8, IR_LOAD_MEM16, IR_LOAD_MEM32, IR_LOAD_MEM64, IR_STORE_MEM8, IR_STORE_MEM16, IR_STORE_MEM32, IR_STORE_MEM64
-    global IR_AND, IR_OR, IR_XOR, IR_SHL, IR_SHR, IR_URSHIFT, IR_NEG, IR_CALL, IR_C_CALL, IR_ARRAY_NEW, IR_ARRAY_GET, IR_ARRAY_LEN, IR_STRUCT_NEW, IR_MEMBER_GET
+    global IR_AND, IR_OR, IR_XOR, IR_SHL, IR_SHR, IR_URSHIFT, IR_NEG, IR_CALL, IR_CALL_PTR, IR_C_CALL, IR_FFI_CALL, IR_GET_CLOSURE_ENV, IR_MAKE_CLOSURE, IR_SPAWN, IR_ARRAY_NEW, IR_ARRAY_GET, IR_ARRAY_LEN, IR_STRUCT_NEW, IR_MEMBER_GET
     global TOK_PLUS, TOK_MINUS, TOK_STAR, TOK_SLASH, TOK_PERCENT, TOK_EQEQ, TOK_NEQ, TOK_LT, TOK_LTE, TOK_GT, TOK_GTE, TOK_AND, TOK_OR, TOK_AMP, TOK_NOT, TOK_BANG, TOK_TILDE, TOK_PIPE, TOK_CARET, TOK_LSHIFT, TOK_RSHIFT, TOK_URSHIFT, TOK_AMPAMP, TOK_PIPEPIPE
     global IR_SYSCALL, IR_OS_ALLOC, IR_OS_FREE, IR_RAW_ALLOC, IR_RAW_FREE, IR_GC_ALLOC, IR_GC_COLLECT, IR_GUI_ALLOC, IR_GUI_PIXEL, IR_GUI_RECT, IR_GUI_SAVE_PPM, IR_JSON_PARSE, IR_JSON_STRINGIFY, IR_BORROW, IR_MOVE, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT, IR_PRINT_STR, IR_PRINT_INT, IR_PRINT_NL, IR_INLINE_ASM
     global g_last_expr_w, g_last_expr_u, g_last_expr_f, g_last_expr_gen, g_var_meta_w, g_var_meta_u, g_var_meta_f, g_var_meta_gen, g_fn_meta_ret_w, g_fn_meta_ret_u, g_fn_meta_ret_f, g_fn_meta_c_abi, g_fn_meta_async, g_fn_meta_gen_id, g_fn_meta_sig, g_ir_has_weak
+    global g_cur_fn_vars, g_assigned_vars, g_pending_lam_lbls, g_pending_lam_nodes, g_pending_lam_caps
     ir_mark_var_struct("expr", "AstNode")
     g_last_expr_w = 0
     g_last_expr_u = 0
@@ -918,8 +985,16 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
 
     // Identifier / variable read
     if expr.kind == AST_EXPR_IDENT:
-        v = ir_alloc_vreg(ir)
         id_name = ast_get_name(expr)
+        if ir_str_eq(id_name, "None") == 1 and ir_str_in_list(g_cur_fn_vars, "None") == 0 and ir_str_in_list(g_assigned_vars, "None") == 0:
+            nt_v = ir_alloc_vreg(ir)
+            ir_emit_imm(ir, IR_CONST_INT, nt_v, 4, expr.line)
+            nz_v = ir_alloc_vreg(ir)
+            ir_emit_imm(ir, IR_CONST_INT, nz_v, 0, expr.line)
+            nb_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, nb_v, "__nth_rt_make_box", [nt_v, nz_v], expr.line)
+            return nb_v
+        v = ir_alloc_vreg(ir)
         ir_emit(ir, IR_LOAD_VAR, v, -1, -1, 0, id_name, "", expr.line)
         mi = ir_find_var_meta(id_name)
         if mi >= 0:
@@ -1021,10 +1096,17 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
     if expr.kind == AST_EXPR_MEMBER:
         obj_v = -1
         recv_struct = ""
-        if len(expr.left_node) > 0:
-            obj_v = ir_lower_expr(ir, expr.left_node[0], symtab)
-            recv_struct = ir_infer_expr_struct(expr.left_node[0])
         mname = ast_get_name(expr)
+        if len(expr.left_node) > 0:
+            ln0 = expr.left_node[0]
+            if ast_get_kind(ln0) == AST_EXPR_IDENT:
+                r_id = ast_get_name(ln0)
+                if ir_str_in_list(g_cur_fn_vars, r_id) == 0 and ir_str_in_list(g_assigned_vars, r_id) == 0 and ir_str_eq(ir_get_var_struct(r_id), "") == 1:
+                    if ir_str_eq(r_id, "file") == 1 or ir_str_eq(r_id, "raw") == 1 or ir_str_eq(r_id, "os") == 1 or ir_str_eq(r_id, "ffi") == 1 or ir_str_eq(r_id, "str") == 1 or ir_str_eq(r_id, "arena") == 1 or ir_str_eq(r_id, "mutex") == 1 or ir_str_eq(r_id, "atomic") == 1 or ir_str_eq(r_id, "json") == 1 or ir_str_eq(r_id, "gc") == 1 or ir_str_eq(r_id, "gui") == 1 or ir_str_eq(r_id, "simd") == 1 or ir_str_eq(r_id, "crypto") == 1 or ir_str_eq(r_id, "regex") == 1 or ir_str_eq(r_id, "net") == 1 or ir_str_eq(r_id, "time") == 1 or ir_str_eq(r_id, "weak") == 1 or ir_str_eq(r_id, "math") == 1 or ir_str_eq(r_id, "hardware") == 1 or ir_str_eq(r_id, "vga") == 1:
+                        print("[NTH Syntax Error] Line ", expr.line, ", Col ", expr.col, ": Unknown property or missing '(' for method call: ", r_id, ".", mname)
+                        exit(1)
+            obj_v = ir_lower_expr(ir, ln0, symtab)
+            recv_struct = ir_infer_expr_struct(ln0)
         offset = ir_lookup_struct_field_offset(recv_struct, mname)
         if recv_struct != "" and ir_is_struct_packed(recv_struct) == 1:
             fw = ir_lookup_struct_field_width(recv_struct, mname)
@@ -1711,6 +1793,44 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
             ir_emit(ir, IR_INLINE_ASM, dv, pv, -1, 0, "inb", "", expr.line)
             return dv
 
+        if (ir_str_eq(call_name, "Ok") == 1 or ir_str_eq(call_name, "Err") == 1 or ir_str_eq(call_name, "Some") == 1) and len(expr.args) >= 1:
+            btag = 1
+            if ir_str_eq(call_name, "Err") == 1:
+                btag = 2
+            elif ir_str_eq(call_name, "Some") == 1:
+                btag = 3
+            bt_v = ir_alloc_vreg(ir)
+            ir_emit_imm(ir, IR_CONST_INT, bt_v, btag, expr.line)
+            bv_v = ir_lower_expr(ir, expr.args[0], symtab)
+            bx_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, bx_v, "__nth_rt_make_box", [bt_v, bv_v], expr.line)
+            return bx_v
+        if ir_str_eq(call_name, "None") == 1:
+            nt_v = ir_alloc_vreg(ir)
+            ir_emit_imm(ir, IR_CONST_INT, nt_v, 4, expr.line)
+            nz_v = ir_alloc_vreg(ir)
+            ir_emit_imm(ir, IR_CONST_INT, nz_v, 0, expr.line)
+            nb_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, nb_v, "__nth_rt_make_box", [nt_v, nz_v], expr.line)
+            return nb_v
+
+        if ir_str_eq(call_name, "spawn") == 1 and len(expr.args) >= 1:
+            sp_fn = expr.args[0]
+            sp_lbl = ast_get_name(sp_fn)
+            sp_fmi = ir_find_fn_meta(sp_lbl)
+            sp_fn_v = -1
+            if sp_fmi < 0:
+                sp_fn_v = ir_lower_expr(ir, sp_fn, symtab)
+                sp_lbl = ""
+            sp_has_arg = 0
+            sp_arg_v = -1
+            if len(expr.args) >= 2:
+                sp_arg_v = ir_lower_expr(ir, expr.args[1], symtab)
+                sp_has_arg = 1
+            sp_dest = ir_alloc_vreg(ir)
+            ir_emit_inst(ir, NthIRInst(IR_SPAWN, sp_dest, sp_fn_v, sp_arg_v, [], sp_has_arg, sp_lbl, "", [], expr.line))
+            return sp_dest
+
         fmi = ir_find_fn_meta(call_name)
         is_c_call = 0
         c_sig = ""
@@ -1736,6 +1856,10 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
         if is_c_call == 1:
             c_inst = NthIRInst(IR_C_CALL, dest_v, -1, -1, arg_regs, 0, call_name, c_sig, [], expr.line)
             ir_emit_inst(ir, c_inst)
+        elif fmi < 0 and (ir_str_in_list(g_cur_fn_vars, call_name) == 1 or ir_str_in_list(g_assigned_vars, call_name) == 1) and ir_str_eq(call_name, "assert") == 0 and ir_str_eq(call_name, "exit") == 0 and ir_str_eq(call_name, "str") == 0 and ir_str_eq(call_name, "chr") == 0 and ir_str_eq(call_name, "ask") == 0:
+            fn_ptr_v = ir_alloc_vreg(ir)
+            ir_emit(ir, IR_LOAD_VAR, fn_ptr_v, -1, -1, 0, call_name, "", expr.line)
+            ir_emit_inst(ir, NthIRInst(IR_CALL_PTR, dest_v, fn_ptr_v, -1, arg_regs, 0, call_name, "", [], expr.line))
         else:
             inst_idx = ir_emit_call(ir, dest_v, call_name, arg_regs, expr.line)
         g_last_expr_w = 0
@@ -1927,8 +2051,71 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
         if ir_str_eq(recv_name, "hardware") == 1 or ir_str_eq(recv_name, "vga") == 1:
             return ir_lower_hw_vga_method(ir, recv_name, method_name, expr, symtab)
 
-        // Pure-NTH runtime stdlib namespaces: math, time, crypto, regex, net, weak -> recv__method
-        if ir_str_eq(recv_name, "math") == 1 or ir_str_eq(recv_name, "time") == 1 or ir_str_eq(recv_name, "crypto") == 1 or ir_str_eq(recv_name, "regex") == 1 or ir_str_eq(recv_name, "net") == 1 or ir_str_eq(recv_name, "weak") == 1:
+        // Dynamic C FFI module: ffi.open, ffi.sym, ffi.close, ffi.error, ffi.call/call32/callf/calls/call_void
+        if ir_str_eq(recv_name, "ffi") == 1:
+            if (ir_str_eq(method_name, "call") == 1 or ir_str_eq(method_name, "call32") == 1 or ir_str_eq(method_name, "callf") == 1 or ir_str_eq(method_name, "calls") == 1 or ir_str_eq(method_name, "call_void") == 1) and len(expr.args) >= 1:
+                fn_v = ir_lower_expr(ir, expr.args[0], symtab)
+                rk = 0
+                if ir_str_eq(method_name, "callf") == 1:
+                    rk = 1
+                elif ir_str_eq(method_name, "call32") == 1:
+                    rk = 3
+                elif ir_str_eq(method_name, "call_void") == 1:
+                    rk = 4
+                elif ir_str_eq(method_name, "calls") == 1:
+                    rk = 5
+                fargs = []
+                fsig = ""
+                ai = 1
+                acnt = len(expr.args)
+                while ai < acnt:
+                    av = ir_lower_expr(ir, expr.args[ai], symtab)
+                    if g_last_expr_f == 1:
+                        fsig = fsig + "d"
+                    else:
+                        fsig = fsig + "i"
+                    fargs.append(av)
+                    ai = ai + 1
+                dest_v = ir_alloc_vreg(ir)
+                ir_emit_inst(ir, NthIRInst(IR_FFI_CALL, dest_v, fn_v, -1, fargs, rk, "", fsig, [], expr.line))
+                g_last_expr_w = 0
+                g_last_expr_u = 0
+                g_last_expr_f = 0
+                if rk == 1:
+                    g_last_expr_w = 8
+                    g_last_expr_f = 1
+                return dest_v
+            elif ir_str_eq(method_name, "open") == 1 or ir_str_eq(method_name, "dlopen") == 1:
+                pv = ir_alloc_vreg(ir)
+                ir_emit_imm(ir, IR_CONST_INT, pv, 0, expr.line)
+                if len(expr.args) >= 1:
+                    pv = ir_lower_expr(ir, expr.args[0], symtab)
+                flv = ir_alloc_vreg(ir)
+                if len(expr.args) >= 2:
+                    flv = ir_lower_expr(ir, expr.args[1], symtab)
+                else:
+                    ir_emit_imm(ir, IR_CONST_INT, flv, 1, expr.line)
+                dest_v = ir_alloc_vreg(ir)
+                ir_emit_call(ir, dest_v, "ffi.open", [pv, flv], expr.line)
+                return dest_v
+            elif ir_str_eq(method_name, "sym") == 1 or ir_str_eq(method_name, "dlsym") == 1:
+                hv = ir_lower_expr(ir, expr.args[0], symtab)
+                sv = ir_lower_expr(ir, expr.args[1], symtab)
+                dest_v = ir_alloc_vreg(ir)
+                ir_emit_call(ir, dest_v, "ffi.sym", [hv, sv], expr.line)
+                return dest_v
+            elif ir_str_eq(method_name, "close") == 1 or ir_str_eq(method_name, "dlclose") == 1:
+                hv = ir_lower_expr(ir, expr.args[0], symtab)
+                dest_v = ir_alloc_vreg(ir)
+                ir_emit_call(ir, dest_v, "ffi.close", [hv], expr.line)
+                return dest_v
+            elif ir_str_eq(method_name, "error") == 1 or ir_str_eq(method_name, "dlerror") == 1:
+                dest_v = ir_alloc_vreg(ir)
+                ir_emit_call(ir, dest_v, "ffi.error", [], expr.line)
+                return dest_v
+
+        // Pure-NTH runtime stdlib namespaces: math, time, crypto, regex, net, weak, str, arena -> recv__method
+        if ir_str_eq(recv_name, "math") == 1 or ir_str_eq(recv_name, "time") == 1 or ir_str_eq(recv_name, "crypto") == 1 or ir_str_eq(recv_name, "regex") == 1 or ir_str_eq(recv_name, "net") == 1 or ir_str_eq(recv_name, "weak") == 1 or ir_str_eq(recv_name, "str") == 1 or ir_str_eq(recv_name, "arena") == 1:
             if ir_str_eq(recv_name, "weak") == 1:
                 g_ir_has_weak = 1
             full_rt_name = recv_name + "__" + method_name
@@ -1946,9 +2133,9 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
             g_last_expr_f = 0
             return dest_v
 
-        // Check other built-in namespaces: raw, file, json, os, gc, gui, simd
+        // Check other built-in namespaces: raw, file, json, os, gc, gui, simd, mutex, atomic
         is_builtin_mod = 0
-        if ir_str_eq(recv_name, "raw") == 1 or ir_str_eq(recv_name, "file") == 1 or ir_str_eq(recv_name, "json") == 1 or ir_str_eq(recv_name, "os") == 1 or ir_str_eq(recv_name, "gc") == 1 or ir_str_eq(recv_name, "gui") == 1 or ir_str_eq(recv_name, "simd") == 1:
+        if ir_str_eq(recv_name, "raw") == 1 or ir_str_eq(recv_name, "file") == 1 or ir_str_eq(recv_name, "json") == 1 or ir_str_eq(recv_name, "os") == 1 or ir_str_eq(recv_name, "gc") == 1 or ir_str_eq(recv_name, "gui") == 1 or ir_str_eq(recv_name, "simd") == 1 or ir_str_eq(recv_name, "mutex") == 1 or ir_str_eq(recv_name, "atomic") == 1:
             is_builtin_mod = 1
 
         if is_builtin_mod == 1:
@@ -1963,6 +2150,28 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
             dest_v = ir_alloc_vreg(ir)
             inst_idx = ir_emit_call(ir, dest_v, full_call_name, arg_regs, expr.line)
             return dest_v
+
+        // Option / Result protocol: unwrap(), is_ok(), is_err(), is_some(), is_none()
+        if len(expr.left_node) > 0 and len(expr.args) == 0:
+            if ir_str_eq(method_name, "unwrap") == 1:
+                box_v = ir_lower_expr(ir, expr.left_node[0], symtab)
+                dest_v = ir_alloc_vreg(ir)
+                ir_emit_call(ir, dest_v, "__nth_rt_unwrap", [box_v], expr.line)
+                return dest_v
+            if ir_str_eq(method_name, "is_ok") == 1 or ir_str_eq(method_name, "is_err") == 1 or ir_str_eq(method_name, "is_some") == 1 or ir_str_eq(method_name, "is_none") == 1:
+                btag = 1
+                if ir_str_eq(method_name, "is_err") == 1:
+                    btag = 2
+                elif ir_str_eq(method_name, "is_some") == 1:
+                    btag = 3
+                elif ir_str_eq(method_name, "is_none") == 1:
+                    btag = 4
+                box_v = ir_lower_expr(ir, expr.left_node[0], symtab)
+                tv = ir_alloc_vreg(ir)
+                ir_emit_imm(ir, IR_CONST_INT, tv, btag, expr.line)
+                dest_v = ir_alloc_vreg(ir)
+                ir_emit_call(ir, dest_v, "__nth_rt_box_has_tag", [box_v, tv], expr.line)
+                return dest_v
 
         // Generator protocol: gen.next()
         if ir_str_eq(method_name, "next") == 1 and len(expr.args) == 0 and len(expr.left_node) > 0:
@@ -1998,11 +2207,37 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
 
         return ir_lower_struct_or_method_call(ir, recv_name, method_name, expr, symtab)
 
-    // Lambda expression: [x, y] => expr or lambda: expr
+    // Lambda expression: lambda x: expr (packs closure environment and hoists lambda function)
     if expr.kind == AST_EXPR_LAMBDA:
-        dest_v = ir_alloc_vreg(ir)
+        lam_lbl = ir_new_label(ir, "lambda")
+        caps = []
         if len(expr.children) > 0:
-            dest_v = ir_lower_expr(ir, expr.children[0], symtab)
+            caps = ir_collect_lambda_captures(expr.children[0], ast_get_args(expr), g_cur_fn_vars, caps)
+        env_v = ir_alloc_vreg(ir)
+        c_cnt = len(caps)
+        if c_cnt > 0:
+            esz_v = ir_alloc_vreg(ir)
+            ir_emit_imm(ir, IR_CONST_INT, esz_v, c_cnt * 8, expr.line)
+            ir_emit_inst(ir, NthIRInst(IR_RAW_ALLOC, env_v, esz_v, -1, [], 0, "", "", [], expr.line))
+            ci = 0
+            while ci < c_cnt:
+                cv = ir_alloc_vreg(ir)
+                ir_emit(ir, IR_LOAD_VAR, cv, -1, -1, 0, caps[ci], "", expr.line)
+                av = env_v
+                if ci > 0:
+                    ov = ir_alloc_vreg(ir)
+                    ir_emit_imm(ir, IR_CONST_INT, ov, ci * 8, expr.line)
+                    av = ir_alloc_vreg(ir)
+                    ir_emit_op(ir, IR_WRAP_ADD, av, env_v, ov, expr.line)
+                ir_emit_op(ir, IR_STORE_MEM64, -1, av, cv, expr.line)
+                ci = ci + 1
+        else:
+            ir_emit_imm(ir, IR_CONST_INT, env_v, 0, expr.line)
+        g_pending_lam_lbls.append(lam_lbl)
+        g_pending_lam_nodes.append(expr)
+        g_pending_lam_caps.append(caps)
+        dest_v = ir_alloc_vreg(ir)
+        ir_emit_inst(ir, NthIRInst(IR_MAKE_CLOSURE, dest_v, env_v, -1, [], 0, lam_lbl, "", [], expr.line))
         return dest_v
 
     dest_v = ir_alloc_vreg(ir)
@@ -2311,25 +2546,7 @@ fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Symbol
             target_name = ast_get_name(stmt)
             if target_name == "" and len(stmt.left_node) > 0:
                 target_name = ast_get_name(stmt.left_node[0])
-
-            if len(stmt.right_node) > 0 and ast_get_kind(stmt.right_node[0]) == AST_EXPR_LAMBDA:
-                lam = stmt.right_node[0]
-                skip_lbl = ir_new_label(ir, "skip")
-                ir_emit_jump(ir, IR_JUMP, -1, skip_lbl, stmt.line)
-                ir_emit_label(ir, target_name, stmt.line)
-                lam_args = ast_get_args(lam)
-                f_idx = ir_emit_func_begin(ir, target_name, lam_args, stmt.line)
-                lam_children = ast_get_children(lam)
-                if len(lam_children) > 0:
-                    body_v = ir_lower_expr(ir, lam_children[0], symtab)
-                    ir_emit(ir, IR_RET, -1, body_v, -1, 0, "", "", stmt.line)
-                ir_emit(ir, IR_FUNC_END, -1, -1, -1, 0, target_name, "", stmt.line)
-                ir_emit_label(ir, skip_lbl, stmt.line)
-
-                rhs_v = ir_alloc_vreg(ir)
-                ir_emit(ir, IR_CONST_INT, rhs_v, -1, -1, 1, "", "", stmt.line)
-                ir_emit(ir, IR_STORE_VAR, -1, rhs_v, -1, 0, target_name, "", stmt.line)
-                return
+            ir_track_var(target_name)
 
             rhs_v = -1
             rw = 0
@@ -2407,6 +2624,10 @@ fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Symbol
                         farr_st = ir_get_field_arr_type(mst, ast_get_name(rhs_node))
                         if farr_st != "":
                             ir_mark_var_arr_type(target_name, farr_st)
+                elif rhs_kind == AST_EXPR_ARRAY and len(rhs_node.args) > 0 and ir_is_expr_str(rhs_node.args[0]) == 1:
+                    ir_mark_str_arr_var(target_name)
+                elif rhs_kind == AST_EXPR_METHOD_CALL and len(rhs_node.left_node) > 0 and ir_str_eq(ast_get_name(rhs_node.left_node[0]), "str") == 1 and ir_str_eq(ast_get_name(rhs_node), "split") == 1:
+                    ir_mark_str_arr_var(target_name)
                 if ir_is_expr_str(rhs_node) == 1:
                     ir_mark_var_str(target_name, 1)
                 elif rhs_kind == AST_EXPR_IDENT:
@@ -2781,7 +3002,7 @@ global g_decl_func_children = []
 global g_impl_methods = []
 
 fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
-    global AST_DECL_FUNC, AST_DECL_IMPL, IR_JUMP, IR_JUMP_IF, IR_FUNC_BEGIN, IR_FUNC_END, IR_UNSAFE_BEGIN, IR_UNSAFE_END, IR_CONST_INT, IR_LOAD_VAR, IR_STORE_VAR, IR_CAST_WIDTH, IR_RAW_ALLOC, IR_WRAP_ADD, IR_LOAD_MEM64, IR_STORE_MEM64, IR_CMP_EQ, IR_RET
+    global AST_DECL_FUNC, AST_DECL_IMPL, IR_JUMP, IR_JUMP_IF, IR_FUNC_BEGIN, IR_FUNC_END, IR_UNSAFE_BEGIN, IR_UNSAFE_END, IR_CONST_INT, IR_CONST_STR, IR_LOAD_VAR, IR_STORE_VAR, IR_CAST_WIDTH, IR_RAW_ALLOC, IR_WRAP_ADD, IR_LOAD_MEM64, IR_STORE_MEM64, IR_CMP_EQ, IR_CMP_NE, IR_PANIC, IR_FFI_CALL, IR_RET
     global g_decl_func_children, g_impl_methods, g_fn_post_contracts, g_cur_fn_ret_w, g_cur_fn_ret_u, g_cur_fn_ret_f, g_cur_fn_is_c_abi, g_cur_fn_is_async, g_cur_fn_is_gen, g_cur_gen_name, g_cur_gen_vars, g_cur_gen_yield_cnt, g_fn_meta_gen_id, g_ir_shared_mode, g_ir_has_weak, g_cur_fn_weak_scope
     if decl.kind == AST_DECL_FUNC:
         decl_name = decl.name
@@ -2790,6 +3011,85 @@ fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
         decl_line = decl.line
         c_count = len(g_decl_func_children)
         f_op = decl.op
+
+        // Extern shared-library C FFI stub: dlopen + dlsym (or panic on stderr) + IR_FFI_CALL
+        if (f_op & 64) != 0:
+            ex_lib = decl.val_str
+            if ir_str_eq(ex_lib, "") == 1:
+                ex_lib = "libc.so.6"
+            skip_ex = ir_new_label(ir, "skip")
+            ir_emit_jump(ir, IR_JUMP, -1, skip_ex, decl_line)
+            ir_emit_label(ir, decl_name, decl_line)
+            ir_emit_func_begin(ir, decl_name, decl_args, decl_line)
+            ir_reset_fn_scope()
+            ai_ex = 0
+            while ai_ex < len(decl_args):
+                ir_track_var(decl_args[ai_ex])
+                ai_ex = ai_ex + 1
+            lib_v = ir_alloc_vreg(ir)
+            if ir_str_eq(ex_lib, "self") == 1:
+                ir_emit_imm(ir, IR_CONST_INT, lib_v, 0, decl_line)
+            else:
+                ir_emit(ir, IR_CONST_STR, lib_v, -1, -1, 0, ex_lib, "", decl_line)
+            rtld_v = ir_alloc_vreg(ir)
+            ir_emit_imm(ir, IR_CONST_INT, rtld_v, 1, decl_line)
+            hdl_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, hdl_v, "ffi.open", [lib_v, rtld_v], decl_line)
+            zv_ex = ir_alloc_vreg(ir)
+            ir_emit_imm(ir, IR_CONST_INT, zv_ex, 0, decl_line)
+            ok_hdl = ir_alloc_vreg(ir)
+            ir_emit_op(ir, IR_CMP_NE, ok_hdl, hdl_v, zv_ex, decl_line)
+            ok_hdl_lbl = ir_new_label(ir, "ex_hdl_ok")
+            ir_emit_jump(ir, IR_JUMP_IF, ok_hdl, ok_hdl_lbl, decl_line)
+            ir_emit(ir, IR_PANIC, -1, -1, -1, 0, "[NTH Panic] Failed to dlopen library '" + ex_lib + "' for extern '" + decl_name + "'\n", "", decl_line)
+            ir_emit_label(ir, ok_hdl_lbl, decl_line)
+            sym_name_v = ir_alloc_vreg(ir)
+            ir_emit(ir, IR_CONST_STR, sym_name_v, -1, -1, 0, decl_name, "", decl_line)
+            fn_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, fn_v, "ffi.sym", [hdl_v, sym_name_v], decl_line)
+            ok_sym = ir_alloc_vreg(ir)
+            ir_emit_op(ir, IR_CMP_NE, ok_sym, fn_v, zv_ex, decl_line)
+            ok_sym_lbl = ir_new_label(ir, "ex_sym_ok")
+            ir_emit_jump(ir, IR_JUMP_IF, ok_sym, ok_sym_lbl, decl_line)
+            ir_emit(ir, IR_PANIC, -1, -1, -1, 0, "[NTH Panic] Failed to resolve extern symbol '" + decl_name + "' from '" + ex_lib + "'\n", "", decl_line)
+            ir_emit_label(ir, ok_sym_lbl, decl_line)
+            ex_fargs = []
+            ex_fsig = ""
+            pi_ex = 0
+            while pi_ex < len(decl_args):
+                pv_ex = ir_alloc_vreg(ir)
+                ir_emit(ir, IR_LOAD_VAR, pv_ex, -1, -1, 0, decl_args[pi_ex], "", decl_line)
+                ex_fargs.append(pv_ex)
+                pt_ex = ""
+                if pi_ex < len(decl.type_args):
+                    pt_ex = decl.type_args[pi_ex]
+                if ir_str_eq(pt_ex, "f32") == 1:
+                    ex_fsig = ex_fsig + "f"
+                elif ir_str_eq(pt_ex, "f64") == 1 or ir_str_eq(pt_ex, "float") == 1:
+                    ex_fsig = ex_fsig + "d"
+                else:
+                    ex_fsig = ex_fsig + "i"
+                pi_ex = pi_ex + 1
+            ex_rk = 0
+            ex_rt = decl.type_name
+            if ir_str_eq(ex_rt, "str") == 1 or ir_str_eq(ex_rt, "string") == 1:
+                ex_rk = 5
+            elif ir_str_eq(ex_rt, "void") == 1:
+                ex_rk = 4
+            elif ir_str_eq(ex_rt, "f32") == 1:
+                ex_rk = 2
+            elif ir_str_eq(ex_rt, "f64") == 1 or ir_str_eq(ex_rt, "float") == 1:
+                ex_rk = 1
+            elif ir_str_eq(ex_rt, "i32") == 1:
+                ex_rk = 3
+            elif ir_str_eq(ex_rt, "u32") == 1:
+                ex_rk = 6
+            res_ex = ir_alloc_vreg(ir)
+            ir_emit_inst(ir, NthIRInst(IR_FFI_CALL, res_ex, fn_v, -1, ex_fargs, ex_rk, "", ex_fsig, [], decl_line))
+            ir_emit(ir, IR_RET, -1, res_ex, -1, 0, "", "", decl_line)
+            ir_emit(ir, IR_FUNC_END, -1, -1, -1, 0, decl_name, "", decl_line)
+            ir_emit_label(ir, skip_ex, decl_line)
+            return
 
         // Generator function lowering: constructor + fname__step(__gen)
         if ir_stmts_have_yield(g_decl_func_children) == 1:
@@ -2967,6 +3267,7 @@ fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
         pi = 0
         while pi < p_cnt:
             p_name = decl_args[pi]
+            ir_track_var(p_name)
             p_type = ""
             if pi < len(decl.type_args):
                 p_type = decl.type_args[pi]
@@ -3323,12 +3624,64 @@ fn ir_emit_gen_dispatcher(ir: NthIRProgram):
 global g_top_decls = []
 global g_top_stmts = []
 
+fn ir_emit_single_lambda(ir: NthIRProgram, l_lbl: str, l_node: AstNode, caps: array, symtab: SymbolTable):
+    global IR_JUMP, IR_GET_CLOSURE_ENV, IR_CONST_INT, IR_WRAP_ADD, IR_LOAD_MEM64, IR_STORE_VAR, IR_RET, IR_FUNC_END
+    ir_reset_fn_scope()
+    skip_lbl = ir_new_label(ir, "skip")
+    ir_emit_jump(ir, IR_JUMP, -1, skip_lbl, l_node.line)
+    ir_emit_label(ir, l_lbl, l_node.line)
+    l_args = ast_get_args(l_node)
+    ai = 0
+    ac = len(l_args)
+    while ai < ac:
+        ir_track_var(l_args[ai])
+        ai = ai + 1
+    ci = 0
+    cc = len(caps)
+    while ci < cc:
+        ir_track_var(caps[ci])
+        ci = ci + 1
+    ir_emit_func_begin(ir, l_lbl, l_args, l_node.line)
+    if cc > 0:
+        env_r = ir_alloc_vreg(ir)
+        ir_emit_inst(ir, NthIRInst(IR_GET_CLOSURE_ENV, env_r, -1, -1, [], 0, "", "", [], l_node.line))
+        ci2 = 0
+        while ci2 < cc:
+            ap = env_r
+            if ci2 > 0:
+                ov = ir_alloc_vreg(ir)
+                ir_emit_imm(ir, IR_CONST_INT, ov, ci2 * 8, l_node.line)
+                ap = ir_alloc_vreg(ir)
+                ir_emit_op(ir, IR_WRAP_ADD, ap, env_r, ov, l_node.line)
+            cv = ir_alloc_vreg(ir)
+            ir_emit_op(ir, IR_LOAD_MEM64, cv, ap, -1, l_node.line)
+            ir_emit(ir, IR_STORE_VAR, -1, cv, -1, 0, caps[ci2], "", l_node.line)
+            ci2 = ci2 + 1
+    lc = ast_get_children(l_node)
+    if len(lc) > 0:
+        bv = ir_lower_expr(ir, lc[0], symtab)
+        ir_emit(ir, IR_RET, -1, bv, -1, 0, "", "", l_node.line)
+    ir_emit(ir, IR_FUNC_END, -1, -1, -1, 0, l_lbl, "", l_node.line)
+    ir_emit_label(ir, skip_lbl, l_node.line)
+
+fn ir_emit_pending_lambdas(ir: NthIRProgram, symtab: SymbolTable):
+    global g_pending_lam_lbls, g_pending_lam_nodes, g_pending_lam_caps
+    li = 0
+    while li < len(g_pending_lam_lbls):
+        ir_emit_single_lambda(ir, g_pending_lam_lbls[li], g_pending_lam_nodes[li], g_pending_lam_caps[li], symtab)
+        li = li + 1
+
 fn ast_to_ir(prog: AstProgram, symtab: SymbolTable): NthIRProgram:
     global g_top_decls, g_top_stmts, g_struct_names, g_struct_is_packed, g_struct_byte_sizes, g_struct_field_structs, g_struct_field_names, g_struct_field_offsets, g_struct_field_types, g_struct_field_widths, g_struct_field_unsigns
     global g_var_str_names, g_var_str_flags, g_var_struct_names, g_var_struct_types, g_var_arr_names, g_var_arr_types, g_field_arr_names, g_field_arr_types, g_method_names, g_method_structs, g_func_ret_names, g_func_ret_types
     global g_fn_meta_names, g_fn_meta_ret_w, g_fn_meta_ret_u, g_fn_meta_ret_f, g_fn_meta_c_abi, g_fn_meta_async, g_fn_meta_gen_id, g_fn_meta_sig
     global g_all_gen_names, g_all_gen_ids, g_ir_shared_mode, g_ir_has_weak, g_cur_fn_weak_scope
+    global g_cur_fn_vars, g_assigned_vars, g_str_arr_vars, g_pending_lam_lbls, g_pending_lam_nodes, g_pending_lam_caps
     global AST_DECL_STRUCT, AST_DECL_IMPL, AST_DECL_FUNC, IR_CALL, IR_RET
+    g_assigned_vars = []
+    g_pending_lam_lbls = []
+    g_pending_lam_nodes = []
+    g_pending_lam_caps = []
     g_struct_names = []
     g_struct_is_packed = []
     g_struct_byte_sizes = []
@@ -3479,6 +3832,8 @@ fn ast_to_ir(prog: AstProgram, symtab: SymbolTable): NthIRProgram:
             inst_idx = ir_emit_call(ir, main_v, "main", [], 0)
             ir_emit(ir, IR_RET, -1, main_v, -1, 0, "", "", 0)
     
+    ir_emit_pending_lambdas(ir, symtab)
+
     // 3. PGO Instrumentation Pass
     ir_instrument(ir)
 

@@ -478,7 +478,7 @@ fn parse_expr_primary(c: ParserCursor): AstNode:
     return parse_expr_postfix(c, base)
 
 fn parse_expr_unary(c: ParserCursor): AstNode:
-    global TOK_MINUS, TOK_NOT, TOK_BANG, TOK_TILDE, TOK_AMP, TOK_MUT
+    global TOK_MINUS, TOK_NOT, TOK_BANG, TOK_TILDE, TOK_AMP, TOK_MUT, AST_EXPR_IDENT, AST_EXPR_MEMBER
     tok = cursor_peek(c)
     if tok.type == TOK_AMP:
         cursor_advance(c)
@@ -488,6 +488,8 @@ fn parse_expr_unary(c: ParserCursor): AstNode:
             cursor_advance(c)
             is_mut = 1
         target = parse_expr_unary(c)
+        if target.kind != AST_EXPR_IDENT and target.kind != AST_EXPR_MEMBER:
+            parser_inc_error("Expected variable after '&'", tok.line, tok.col)
         un = ast_make_unary(TOK_AMP, target, tok.line, tok.col)
         un.val_int = is_mut
         return un

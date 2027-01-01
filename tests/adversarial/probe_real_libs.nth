@@ -1,0 +1,28 @@
+# Basic real-host shared-library probe: libm.so.6 & libc.so.6
+hm = ffi.open("libm.so.6")
+assert(hm != 0, "libm.so.6 open")
+fn_sin = ffi.sym(hm, "sin")
+fn_cos = ffi.sym(hm, "cos")
+fn_pow = ffi.sym(hm, "pow")
+fn_sqrt = ffi.sym(hm, "sqrt")
+assert(fn_sin != 0 and fn_cos != 0 and fn_pow != 0 and fn_sqrt != 0, "libm syms")
+
+assert(ffi.callf(fn_sin, 0.0) == 0.0, "sin(0.0)")
+assert(ffi.callf(fn_cos, 0.0) == 1.0, "cos(0.0)")
+assert(ffi.callf(fn_pow, 2.0, 10.0) == 1024.0, "pow(2.0, 10.0)")
+assert(ffi.callf(fn_sqrt, 144.0) == 12.0, "sqrt(144.0)")
+assert(ffi.close(hm) == 0, "libm close")
+
+hc = ffi.open("libc.so.6")
+assert(hc != 0, "libc.so.6 open")
+fn_strlen = ffi.sym(hc, "strlen")
+fn_atoi = ffi.sym(hc, "atoi")
+fn_getpid = ffi.sym(hc, "getpid")
+assert(fn_strlen != 0 and fn_atoi != 0 and fn_getpid != 0, "libc syms")
+
+assert(ffi.call(fn_strlen, "NTH-FFI") == 7, "strlen")
+assert(ffi.call32(fn_atoi, "-42") == -42, "atoi")
+assert(ffi.call32(fn_getpid) > 0, "getpid")
+assert(ffi.close(hc) == 0, "libc close")
+
+print("[PASS] probe_real_libs verified")

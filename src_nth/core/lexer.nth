@@ -521,7 +521,7 @@ fn lexer_next_token(lex: Lexer): Token:
         lex.pending_idx = lex.pending_idx + 1
         return tok
 
-    global TOK_EOF, TOK_NEWLINE, TOK_PLUSPLUS, TOK_PLUSEQ, TOK_PLUS, TOK_MINUSMINUS, TOK_MINUSEQ, TOK_ARROW, TOK_MINUS, TOK_STAREQ, TOK_STAR, TOK_SLASHEQ, TOK_SLASH, TOK_PERCENTEQ, TOK_PERCENT, TOK_EQEQ, TOK_EQ, TOK_NEQ, TOK_BANG, TOK_LSHIFTEQ, TOK_LSHIFT, TOK_LTE, TOK_LT, TOK_URSHIFT, TOK_RSHIFTEQ, TOK_RSHIFT, TOK_GTE, TOK_GT, TOK_AMPAMP, TOK_AMPEQ, TOK_AMP, TOK_PIPEPIPE, TOK_PIPEEQ, TOK_PIPE, TOK_CARETEQ, TOK_CARET, TOK_TILDE, TOK_QUESTION, TOK_COLON, TOK_COMMA, TOK_ELLIPSIS, TOK_DOT, TOK_LPAREN, TOK_RPAREN, TOK_LBRACKET, TOK_RBRACKET, TOK_LBRACE, TOK_RBRACE, TOK_IDENT
+    global g_lexer_errors, TOK_EOF, TOK_NEWLINE, TOK_PLUSPLUS, TOK_PLUSEQ, TOK_PLUS, TOK_MINUSMINUS, TOK_MINUSEQ, TOK_ARROW, TOK_MINUS, TOK_STAREQ, TOK_STAR, TOK_SLASHEQ, TOK_SLASH, TOK_PERCENTEQ, TOK_PERCENT, TOK_EQEQ, TOK_EQ, TOK_NEQ, TOK_BANG, TOK_LSHIFTEQ, TOK_LSHIFT, TOK_LTE, TOK_LT, TOK_URSHIFT, TOK_RSHIFTEQ, TOK_RSHIFT, TOK_GTE, TOK_GT, TOK_AMPAMP, TOK_AMPEQ, TOK_AMP, TOK_PIPEPIPE, TOK_PIPEEQ, TOK_PIPE, TOK_CARETEQ, TOK_CARET, TOK_TILDE, TOK_QUESTION, TOK_COLON, TOK_COMMA, TOK_ELLIPSIS, TOK_DOT, TOK_LPAREN, TOK_RPAREN, TOK_LBRACKET, TOK_RBRACKET, TOK_LBRACE, TOK_RBRACE, TOK_IDENT
 
     lexer_skip_whitespace_and_comments(lex)
 
@@ -677,6 +677,9 @@ fn lexer_next_token(lex: Lexer): Token:
         return token_new(TOK_RBRACE, "}", start_line, start_col)
 
     if ch == 64: // '@' attribute: @c_abi, @naked, @interrupt, @interrupt_err, @packed
+        if lexer_is_alpha(lexer_peek(lex, 0)) == 0:
+            print("[Syntax Error] Expected identifier after '@' at line ", start_line, ", col ", start_col)
+            g_lexer_errors = g_lexer_errors + 1
         aname = ""
         while lex.pos < lex.src_len and (lexer_is_alpha(lexer_peek(lex, 0)) == 1 or lexer_is_digit(lexer_peek(lex, 0)) == 1):
             aname = aname + chr(lexer_advance(lex))

@@ -1343,7 +1343,7 @@ static inline int nth_ir_optimize(NthIRProgram *p) {
 /* ============================================================================
  * SSA CONSTRUCTION (IR_PHI), CFG LIVENESS & GRAPH-COLORING REGISTER ALLOCATOR
  * ========================================================================= */
-#define NTH_IR_MAX_BLOCKS 512
+#define NTH_IR_MAX_BLOCKS 4096
 #define NTH_IR_MAX_PREDS  16
 #define NTH_IR_PHYS_REGS  9  /* 0..3: r12..r15 (callee-saved), 4..8: rbx,r10,r11,r8,r9 (caller-saved) */
 
@@ -1642,6 +1642,9 @@ static inline void nth_ir_ssa_insert_phis_slice(NthIRProgram *p, int slice_start
                     }
                     rebuilt[rpos++] = inst;
                 }
+            }
+            if (nb > 0 && blocks[nb - 1].end < slice_end) {
+                for (int i = blocks[nb - 1].end; i < slice_end; i++) rebuilt[rpos++] = p->insts[i];
             }
             for (int i = slice_end; i < p->count; i++) rebuilt[rpos++] = p->insts[i];
             memcpy(p->insts, rebuilt, sizeof(NthIRInst) * (size_t)rpos);

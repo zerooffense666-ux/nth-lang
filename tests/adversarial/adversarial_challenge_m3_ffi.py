@@ -10,8 +10,8 @@ import subprocess
 import time
 import shutil
 
-PROJECT_ROOT = "/home/zero/Documents/NTH/NTH-binary"
-NTH_BIN = os.path.join(PROJECT_ROOT, "nth")
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+NTH_BIN = os.environ.get("COMPILER", os.path.join(PROJECT_ROOT, "nth"))
 ADVERSARIAL_DIR = os.path.join(PROJECT_ROOT, "tests", "adversarial")
 
 def compile_and_run(nth_file, expected_exit=0, timeout=30):

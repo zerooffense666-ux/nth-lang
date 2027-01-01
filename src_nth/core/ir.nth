@@ -149,6 +149,10 @@ global IR_TRY_EXIT = 141
 global IR_THROW = 142
 global IR_INLINE_ASM = 143
 global IR_C_CALL = 144
+global IR_FFI_CALL = 145
+global IR_GET_CLOSURE_ENV = 146
+global IR_MAKE_CLOSURE = 147
+global IR_SPAWN = 148
 
 struct NthIRInst:
     op: int

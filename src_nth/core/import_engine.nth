@@ -221,6 +221,10 @@ fn import_engine_builtin_rt_path(mod_name: str): str:
         fname = "src_nth/runtime/rt_net.nth"
     elif tok_str_eq(mod_name, "weak") == 1:
         fname = "src_nth/runtime/rt_weak.nth"
+    elif tok_str_eq(mod_name, "str") == 1:
+        fname = "src_nth/runtime/rt_str.nth"
+    elif tok_str_eq(mod_name, "arena") == 1:
+        fname = "src_nth/runtime/rt_arena.nth"
     if fname == "":
         return ""
     if file.exists(fname) == 1:
@@ -239,6 +243,8 @@ fn import_engine_inject_implicit_runtimes(engine: ImportEngine, tokens: array): 
     need_math = 0
     need_crypto = 0
     need_regex = 0
+    need_str = 0
+    need_arena = 0
     n = len(tokens)
     i = 0
     while i + 2 < n:
@@ -257,6 +263,10 @@ fn import_engine_inject_implicit_runtimes(engine: ImportEngine, tokens: array): 
                 need_crypto = 1
             elif tok_str_eq(txt, "regex") == 1:
                 need_regex = 1
+            elif tok_str_eq(txt, "str") == 1:
+                need_str = 1
+            elif tok_str_eq(txt, "arena") == 1:
+                need_arena = 1
         i = i + 1
     rt_toks = []
     if need_net == 1:
@@ -281,6 +291,14 @@ fn import_engine_inject_implicit_runtimes(engine: ImportEngine, tokens: array): 
             rt_toks = import_engine_load_file(engine, rp, rt_toks)
     if need_regex == 1:
         rp = import_engine_builtin_rt_path("regex")
+        if rp != "":
+            rt_toks = import_engine_load_file(engine, rp, rt_toks)
+    if need_str == 1:
+        rp = import_engine_builtin_rt_path("str")
+        if rp != "":
+            rt_toks = import_engine_load_file(engine, rp, rt_toks)
+    if need_arena == 1:
+        rp = import_engine_builtin_rt_path("arena")
         if rp != "":
             rt_toks = import_engine_load_file(engine, rp, rt_toks)
     if len(rt_toks) == 0:

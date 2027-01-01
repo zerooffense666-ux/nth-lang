@@ -36,7 +36,7 @@
 #define MAX_TOKENS      524288
 #define MAX_CODE_SIZE   33554432 /* 32 MB */
 #define MAX_DATA_SIZE   16777216 /* 16 MB */
-#define MAX_STRINGS     65536
+#define MAX_STRINGS     131072
 #define MAX_VARS        8192
 #define MAX_FUNCS       2048
 #define MAX_FIXUPS      8192

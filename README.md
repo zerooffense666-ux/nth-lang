@@ -29,7 +29,7 @@ NTH compiles directly to hardened native machine code (`W^X` + `NX-Stack`) witho
 | **macOS Mach-O (x64 / ARM64)** | `-target macos`, `-target macos-arm64` | **Public Preview** | Mach-O 64 static validation + `macos-latest` CI execution |
 
 > [!NOTE]
-> `./nth-modular` (`src_nth/`) passes 331/331 E2E tests, all 8 compiler-parity suites, 18/18 modular tests, 12/12 C/D CLI suites, and deterministic 5-generation self-hosting (`Gen2 == Gen3 == Gen4 == Gen5`). Runtime dynamic `ffi.*` (`lib/sqlite.nth`, `lib/http_client.nth`), `arena.*`, and `raw.alloc_exec`/`raw.copy`/`raw.cmp` currently live in the Stage-0 `./nth` seed compiler.
+> `./nth-modular` (`src_nth/`) has full Linux x86_64 runtime and compiler parity with Stage-0 `./nth`: dynamic `ffi.*` + `extern` PT_INTERP ELF64 (`lib/sqlite.nth`, `lib/http_client.nth`), closures, `Result`/`Option` (`Ok`/`Err`/`Some`/`None`/`.unwrap`), `str.*`, `arena.*`, `spawn`/`mutex.*`/`atomic.*`, `raw.alloc_exec`/`copy`/`cmp`, **331/331 E2E**, all 8 compiler-parity suites, 18/18 modular tests, 12/12 C/D CLI suites, M3 FFI **15/15**, M5 Concurrency/TLS **7/7**, `test_master_stress_and_vulnerabilities.nth`, and deterministic 5-generation self-hosting (`Gen2 == Gen3 == Gen4 == Gen5`). Experimental `--adaptive-jit` and `--time-travel` CLI modes currently reside in the Stage-0 `./nth` binary (`52/52` M_CORE).
 
 ---
 

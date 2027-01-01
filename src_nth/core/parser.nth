@@ -35,7 +35,7 @@ fn parser_state_new(tokens: array, file_path: str): ParserState:
     return ParserState(tokens, 0, len(tokens), syms, typs, trts, gens, prog, eng)
 
 fn parse_program(state: ParserState): AstProgram:
-    global TOK_EOF, TOK_NEWLINE, TOK_IMPORT, TOK_STRING, TOK_IDENT, AST_STMT_EXPR, AST_DECL_FUNC, AST_DECL_STRUCT, AST_DECL_ENUM, AST_DECL_TRAIT, AST_DECL_IMPL, AST_DECL_MACRO
+    global TOK_EOF, TOK_NEWLINE, TOK_IMPORT, TOK_STRING, TOK_IDENT, AST_STMT_EXPR, AST_DECL_FUNC, AST_DECL_STRUCT, AST_DECL_ENUM, AST_DECL_TRAIT, AST_DECL_IMPL, AST_DECL_MACRO, AST_DECL_EXTERN
     cursor = cursor_new(state.tokens)
 
     while cursor.pos < cursor.count:
@@ -60,7 +60,12 @@ fn parse_program(state: ParserState): AstProgram:
         else:
             before_pos = cursor.pos
             stmt = parse_statement(cursor)
-            if stmt.kind == AST_DECL_FUNC or stmt.kind == AST_DECL_STRUCT or stmt.kind == AST_DECL_ENUM or stmt.kind == AST_DECL_TRAIT or stmt.kind == AST_DECL_IMPL or stmt.kind == AST_DECL_MACRO:
+            if stmt.kind == AST_DECL_EXTERN:
+                ek_i = 0
+                while ek_i < len(stmt.children):
+                    state.program.decls.append(stmt.children[ek_i])
+                    ek_i = ek_i + 1
+            elif stmt.kind == AST_DECL_FUNC or stmt.kind == AST_DECL_STRUCT or stmt.kind == AST_DECL_ENUM or stmt.kind == AST_DECL_TRAIT or stmt.kind == AST_DECL_IMPL or stmt.kind == AST_DECL_MACRO:
                 state.program.decls.append(stmt)
             else:
                 state.program.stmts.append(stmt)

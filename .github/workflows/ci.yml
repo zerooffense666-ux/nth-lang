@@ -26,7 +26,7 @@ jobs:
       - name: Verify pure-NTH modular compiler parity, 331 E2E, deterministic fixed-point & fuzz
         run: |
           make verify-singularity
-          python3 fuzzer.py --compiler ./nth-modular --iterations 250 --seed 42 --log /tmp/ci_fuzz_mod.log --crash-dir /tmp/ci_fuzz_mod_crashes
+          python3 fuzzer.py --compiler ./nth-modular --iterations 250 --seed 42 --timeout 5 --log /tmp/ci_fuzz_mod.log --crash-dir /tmp/ci_fuzz_mod_crashes
 
       - name: Run full Stage-0 E2E, verifier, SSA, MMIO/ASM, ABI/Soak, live QEMU boot & cross-OS artifacts
         run: |
@@ -36,10 +36,22 @@ jobs:
       - name: Run Stage-0 compiler fuzzer
         run: python3 fuzzer.py --compiler ./nth --iterations 250 --seed 42 --log /tmp/ci_fuzz.log --crash-dir /tmp/ci_fuzz_crashes
 
-      - name: Verify SQLite and HTTP production stdlib tests (Stage-0 seed)
+      - name: Verify SQLite, HTTP, FFI, Concurrency & Master Stress suites (Stage-0 & ./nth-modular)
         run: |
+          make -C tests/ffi
           ./nth tests/test_prod_sqlite.nth -o /tmp/t_sqlite.bin -run
           ./nth tests/test_prod_http.nth -o /tmp/t_http.bin -run
+          ./nth tests/test_master_stress_and_vulnerabilities.nth -o /tmp/t_ms.bin -run
+          ./nth-modular tests/test_prod_sqlite.nth -o /tmp/tm_sqlite.bin -run
+          ./nth-modular tests/test_prod_http.nth -o /tmp/tm_http.bin -run
+          ./nth-modular tests/test_master_stress_and_vulnerabilities.nth -o /tmp/tm_ms.bin -run
+          COMPILER=./nth python3 tests/adversarial/adversarial_challenge_m3_ffi.py
+          COMPILER=./nth-modular python3 tests/adversarial/adversarial_challenge_m3_ffi.py
+          COMPILER=./nth python3 tests/adversarial/adversarial_challenge_m5_concurrency_tls.py
+          COMPILER=./nth-modular python3 tests/adversarial/adversarial_challenge_m5_concurrency_tls.py
+          COMPILER=./nth python3 tests/adversarial/adversarial_challenge_m_core.py
+          python3 tests/test_challenger_m1.py
+          rm -f /tmp/t_sqlite.bin /tmp/t_http.bin /tmp/t_ms.bin /tmp/tm_sqlite.bin /tmp/tm_http.bin /tmp/tm_ms.bin
 
       - name: Upload Cross-OS artifacts for native Windows & macOS execution jobs
         uses: actions/upload-artifact@v4

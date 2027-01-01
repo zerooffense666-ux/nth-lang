@@ -262,9 +262,10 @@ fn parse_func_caps_clause(c: ParserCursor): int:
     return 256 + mask
 
 global g_in_trait = 0
+global g_in_extern = 0
 
 fn parse_decl_func(c: ParserCursor): AstNode:
-    global AST_DECL_FUNC, AST_STMT_REFINE, TOK_LPAREN, TOK_RPAREN, TOK_COLON, TOK_COMMA, TOK_ARROW, TOK_IDENT, TOK_LT, TOK_GT, TOK_UNSAFE, TOK_ASYNC, TOK_LBRACE, TOK_WITH, TOK_RAW, g_in_trait
+    global AST_DECL_FUNC, AST_STMT_REFINE, TOK_LPAREN, TOK_RPAREN, TOK_COLON, TOK_COMMA, TOK_ARROW, TOK_IDENT, TOK_LT, TOK_GT, TOK_UNSAFE, TOK_ASYNC, TOK_LBRACE, TOK_WITH, TOK_RAW, g_in_trait, g_in_extern
     prev_unsafe_col = -1
     if c.pos > 0:
         ptok = c.tokens[c.pos - 1]
@@ -322,7 +323,7 @@ fn parse_decl_func(c: ParserCursor): AstNode:
             n.val_int = caps_val
         if cursor_match(c, TOK_COLON) == 1:
             n.children = parse_block_statements(c, fn_col)
-        elif g_in_trait == 0:
+        elif g_in_trait == 0 and g_in_extern == 0:
             parser_inc_error("Expected ':' before function body", tok.line, tok.col)
     elif cursor_check(c, TOK_COLON) == 1:
         next_pos = c.pos + 1
@@ -336,7 +337,7 @@ fn parse_decl_func(c: ParserCursor): AstNode:
                     n.val_int = caps_val2
                 if cursor_match(c, TOK_COLON) == 1:
                     n.children = parse_block_statements(c, fn_col)
-                elif g_in_trait == 0:
+                elif g_in_trait == 0 and g_in_extern == 0:
                     parser_inc_error("Expected ':' after return type", tok.line, tok.col)
             else:
                 cursor_advance(c) // consume colon
@@ -350,7 +351,7 @@ fn parse_decl_func(c: ParserCursor): AstNode:
             n.val_int = caps_val3
         if cursor_match(c, TOK_COLON) == 1:
             n.children = parse_block_statements(c, fn_col)
-        elif g_in_trait == 0:
+        elif g_in_trait == 0 and g_in_extern == 0:
             parser_inc_error("Expected ':' before function body", tok.line, tok.col)
 
     return n
@@ -713,8 +714,49 @@ fn compound_op_to_binary(tt: int): int:
         return TOK_RSHIFT
     return 0
 
+fn parse_decl_extern(c: ParserCursor): AstNode:
+    global AST_DECL_EXTERN, TOK_STRING, TOK_COLON, TOK_NEWLINE, TOK_EOF, TOK_MK, g_in_extern
+    tok = cursor_advance(c)
+    ex_col = tok.col
+    lib_name = "libc.so.6"
+    if cursor_check(c, TOK_STRING) == 1:
+        lib_tok = cursor_advance(c)
+        lib_name = lib_tok.text
+    ex_node = ast_node_new(AST_DECL_EXTERN, tok.line, ex_col)
+    ex_node.val_str = lib_name
+    g_in_extern = 1
+    if cursor_match(c, TOK_COLON) == 1:
+        if cursor_check(c, TOK_NEWLINE) == 0 and cursor_check(c, TOK_EOF) == 0:
+            if cursor_check(c, TOK_MK) == 1:
+                fn_s = parse_decl_func(c)
+                fn_s.op = fn_s.op | 64
+                fn_s.val_str = lib_name
+                ex_node.children.append(fn_s)
+        else:
+            cursor_skip_newlines(c)
+            while cursor_check(c, TOK_EOF) == 0:
+                nt = cursor_peek(c)
+                if nt.col <= ex_col:
+                    break
+                if cursor_check(c, TOK_MK) == 1:
+                    fn_b = parse_decl_func(c)
+                    fn_b.op = fn_b.op | 64
+                    fn_b.val_str = lib_name
+                    ex_node.children.append(fn_b)
+                else:
+                    cursor_advance(c)
+                cursor_skip_newlines(c)
+    else:
+        if cursor_check(c, TOK_MK) == 1:
+            fn_i = parse_decl_func(c)
+            fn_i.op = fn_i.op | 64
+            fn_i.val_str = lib_name
+            ex_node.children.append(fn_i)
+    g_in_extern = 0
+    return ex_node
+
 fn parse_statement(c: ParserCursor): AstNode:
-    global TOK_MK, TOK_STRUCT, TOK_ENUM, TOK_TRAIT, TOK_IMPL, TOK_MACRO, TOK_IF, TOK_WHILE, TOK_FOR, TOK_GIVE, TOK_STOP, TOK_SKIP, TOK_MATCH, TOK_TRY, TOK_DEFER, TOK_COMPTIME, TOK_UNSAFE, TOK_REFINE, TOK_GLOBAL, TOK_EQ, TOK_COMMA, TOK_IDENT, TOK_COLON, TOK_LPAREN, TOK_NUMBER, TOK_MINUS, TOK_BANG, TOK_NOT, TOK_TRUE, TOK_FALSE, TOK_ASYNC, TOK_YIELD, TOK_NEWLINE, TOK_EOF
+    global TOK_MK, TOK_STRUCT, TOK_ENUM, TOK_TRAIT, TOK_IMPL, TOK_MACRO, TOK_EXTERN, TOK_IF, TOK_WHILE, TOK_FOR, TOK_GIVE, TOK_STOP, TOK_SKIP, TOK_MATCH, TOK_TRY, TOK_DEFER, TOK_COMPTIME, TOK_UNSAFE, TOK_REFINE, TOK_GLOBAL, TOK_EQ, TOK_COMMA, TOK_IDENT, TOK_COLON, TOK_LPAREN, TOK_NUMBER, TOK_MINUS, TOK_BANG, TOK_NOT, TOK_TRUE, TOK_FALSE, TOK_ASYNC, TOK_YIELD, TOK_NEWLINE, TOK_EOF
     global AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_ASSIGN, AST_STMT_EXPR, AST_STMT_IF, AST_EXPR_YIELD, AST_DECL_FUNC, AST_DECL_STRUCT
     tok = cursor_peek(c)
 
@@ -790,6 +832,8 @@ fn parse_statement(c: ParserCursor): AstNode:
     // Declarations
     if tok.type == TOK_UNSAFE:
         return parse_stmt_unsafe(c)
+    if tok.type == TOK_EXTERN:
+        return parse_decl_extern(c)
     if tok.type == TOK_MK:
         return parse_decl_func(c)
     if tok.type == TOK_STRUCT:

@@ -1,0 +1,225 @@
+// Pure-NTH on-demand runtime: string manipulation & edge-case safe split/replace
+fn __nth_rt_str_match_at(s: int, off: int, slen: int, pat: int, plen: int): int:
+    if off + plen > slen:
+        return 0
+    k = 0
+    while k < plen:
+        if peek(s + off + k) != peek(pat + k):
+            return 0
+        k = k + 1
+    return 1
+
+fn str__find(s: int, sub: int): int:
+    if s == 0 or sub == 0:
+        return -1
+    slen = len(s)
+    sublen = len(sub)
+    if sublen == 0:
+        return 0
+    if sublen > slen:
+        return -1
+    lim = slen - sublen
+    i = 0
+    while i <= lim:
+        if __nth_rt_str_match_at(s, i, slen, sub, sublen) == 1:
+            return i
+        i = i + 1
+    return -1
+
+fn str__index(s: int, sub: int): int:
+    return str__find(s, sub)
+
+fn str__startswith(s: int, pfx: int): int:
+    if s == 0 or pfx == 0:
+        return 0
+    return __nth_rt_str_match_at(s, 0, len(s), pfx, len(pfx))
+
+fn str__endswith(s: int, sfx: int): int:
+    if s == 0 or sfx == 0:
+        return 0
+    slen = len(s)
+    xlen = len(sfx)
+    if xlen > slen:
+        return 0
+    return __nth_rt_str_match_at(s, slen - xlen, slen, sfx, xlen)
+
+fn str__substr(s: int, start: int, count: int): str:
+    if s == 0:
+        return ""
+    slen = len(s)
+    if start < 0:
+        start = 0
+    if start >= slen or count <= 0:
+        return ""
+    avail = slen - start
+    take = count
+    if take > avail:
+        take = avail
+    rbuf = raw.alloc(take + 16)
+    i = 0
+    while i < take:
+        poke(rbuf + i, peek(s + start + i))
+        i = i + 1
+    poke(rbuf + take, 0)
+    return rbuf
+
+fn str__trim(s: int): str:
+    if s == 0:
+        return ""
+    n = len(s)
+    l = 0
+    while l < n and peek(s + l) <= 32:
+        l = l + 1
+    r = n
+    while r > l and peek(s + r - 1) <= 32:
+        r = r - 1
+    return str__substr(s, l, r - l)
+
+fn str__strip(s: int): str:
+    return str__trim(s)
+
+fn str__upper(s: int): str:
+    if s == 0:
+        return ""
+    n = len(s)
+    rbuf = raw.alloc(n + 16)
+    i = 0
+    while i < n:
+        ch = peek(s + i)
+        if ch >= 97 and ch <= 122:
+            ch = ch - 32
+        poke(rbuf + i, ch)
+        i = i + 1
+    poke(rbuf + n, 0)
+    return rbuf
+
+fn str__lower(s: int): str:
+    if s == 0:
+        return ""
+    n = len(s)
+    rbuf = raw.alloc(n + 16)
+    i = 0
+    while i < n:
+        ch = peek(s + i)
+        if ch >= 65 and ch <= 90:
+            ch = ch + 32
+        poke(rbuf + i, ch)
+        i = i + 1
+    poke(rbuf + n, 0)
+    return rbuf
+
+fn str__split(s: int, delim: int): array:
+    rarr = []
+    if s == 0:
+        return rarr
+    dlen = 0
+    if delim != 0:
+        dlen = len(delim)
+    if dlen == 0:
+        rarr.append(s)
+        return rarr
+    slen = len(s)
+    pos = 0
+    i = 0
+    while i < slen:
+        if __nth_rt_str_match_at(s, i, slen, delim, dlen) == 1:
+            rarr.append(str__substr(s, pos, i - pos))
+            i = i + dlen
+            pos = i
+        else:
+            i = i + 1
+    rarr.append(str__substr(s, pos, slen - pos))
+    return rarr
+
+fn str__replace(s: int, pat: int, rep: int): str:
+    if s == 0:
+        return ""
+    if pat == 0:
+        return s
+    plen = len(pat)
+    if plen == 0:
+        return s
+    rlen = 0
+    if rep != 0:
+        rlen = len(rep)
+    slen = len(s)
+    cnt = 0
+    i = 0
+    while i < slen:
+        if __nth_rt_str_match_at(s, i, slen, pat, plen) == 1:
+            cnt = cnt + 1
+            i = i + plen
+        else:
+            i = i + 1
+    if cnt == 0:
+        return s
+    out_len = slen + cnt * (rlen - plen)
+    rbuf = raw.alloc(out_len + 16)
+    oi = 0
+    si = 0
+    while si < slen:
+        if __nth_rt_str_match_at(s, si, slen, pat, plen) == 1:
+            ri = 0
+            while ri < rlen:
+                poke(rbuf + oi, peek(rep + ri))
+                oi = oi + 1
+                ri = ri + 1
+            si = si + plen
+        else:
+            poke(rbuf + oi, peek(s + si))
+            oi = oi + 1
+            si = si + 1
+    poke(rbuf + oi, 0)
+    return rbuf
+
+fn __nth_rt_is_array_ptr(p: int): int:
+    if p < 4096:
+        return 0
+    if (p & 4095) < 8:
+        return 0
+    return peek64(p - 8) == 0x4E54484152524159
+
+fn str__join(a0: int, a1: int): str:
+    delim = a0
+    parts = a1
+    if __nth_rt_is_array_ptr(a0) == 1 and __nth_rt_is_array_ptr(a1) == 0:
+        parts = a0
+        delim = a1
+    if parts == 0:
+        return ""
+    cnt = len(parts)
+    if cnt == 0:
+        return ""
+    dlen = 0
+    if delim != 0:
+        dlen = len(delim)
+    total = 0
+    i = 0
+    while i < cnt:
+        item = parts[i]
+        if item != 0:
+            total = total + len(item)
+        if i > 0:
+            total = total + dlen
+        i = i + 1
+    rbuf = raw.alloc(total + 16)
+    oi = 0
+    i = 0
+    while i < cnt:
+        if i > 0:
+            di = 0
+            while di < dlen:
+                poke(rbuf + oi, peek(delim + di))
+                oi = oi + 1
+                di = di + 1
+        item = parts[i]
+        if item != 0:
+            ilen = len(item)
+            ii = 0
+            while ii < ilen:
+                poke(rbuf + oi, peek(item + ii))
+                oi = oi + 1
+                ii = ii + 1
+        i = i + 1
+    poke(rbuf + oi, 0)
+    return rbuf

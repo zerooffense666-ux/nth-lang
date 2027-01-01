@@ -574,7 +574,7 @@ fn cse_keep_after_def(e: CseExpr, d: int): int:
 
 fn opt_pass_cse(prog: NthIRProgram): int:
     global IR_LABEL, IR_FUNC_BEGIN, IR_FUNC_END, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT, IR_RET, IR_PANIC
-    global IR_CALL, IR_CALL_PTR, IR_SYSCALL, IR_C_CALL, IR_TRY_ENTER, IR_TRY_EXIT, IR_THROW, IR_INLINE_ASM
+    global IR_CALL, IR_CALL_PTR, IR_SYSCALL, IR_C_CALL, IR_FFI_CALL, IR_GET_CLOSURE_ENV, IR_MAKE_CLOSURE, IR_SPAWN, IR_TRY_ENTER, IR_TRY_EXIT, IR_THROW, IR_INLINE_ASM
     global IR_STORE_VAR, IR_LOAD_VAR, IR_CONST_INT, IR_NEG, IR_NOT, IR_MOV
     global IR_NOP, IR_PGO_PROBE, IR_COMMENT, IR_ARRAY_SET
     opts = 0
@@ -596,7 +596,7 @@ fn opt_pass_cse(prog: NthIRProgram): int:
             continue
 
         // 1. Basic Block Boundary: reset cache in O(1)
-        if iop == IR_LABEL or iop == IR_FUNC_BEGIN or iop == IR_FUNC_END or iop == IR_JUMP or iop == IR_JUMP_IF or iop == IR_JUMP_IF_NOT or iop == IR_RET or iop == IR_PANIC or iop == IR_TRY_ENTER or iop == IR_TRY_EXIT or iop == IR_THROW or iop == IR_INLINE_ASM or iop == IR_C_CALL:
+        if iop == IR_LABEL or iop == IR_FUNC_BEGIN or iop == IR_FUNC_END or iop == IR_JUMP or iop == IR_JUMP_IF or iop == IR_JUMP_IF_NOT or iop == IR_RET or iop == IR_PANIC or iop == IR_TRY_ENTER or iop == IR_TRY_EXIT or iop == IR_THROW or iop == IR_INLINE_ASM or iop == IR_C_CALL or iop == IR_FFI_CALL or iop == IR_GET_CLOSURE_ENV or iop == IR_MAKE_CLOSURE or iop == IR_SPAWN:
             c_cnt = 0
             i = i + 1
             continue

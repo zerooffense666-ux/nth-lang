@@ -14,7 +14,9 @@ import subprocess
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-COMPILER = REPO_ROOT / "nth"
+COMPILER = Path(os.environ.get("COMPILER", str(REPO_ROOT / "nth")))
+if not COMPILER.is_absolute():
+    COMPILER = REPO_ROOT / COMPILER
 ADVERSARIAL_DIR = REPO_ROOT / "tests" / "adversarial"
 BIN_DIR = ADVERSARIAL_DIR / ".bin"
 BIN_DIR.mkdir(parents=True, exist_ok=True)

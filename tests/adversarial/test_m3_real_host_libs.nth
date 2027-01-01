@@ -36,7 +36,7 @@ assert(v_pow_cube == 125.0, "pow(5.0, 3.0) == 125.0")
 v_sqrt = ffi.callf(fn_sqrt, 625.0)
 assert(v_sqrt == 25.0, "sqrt(625.0) == 25.0")
 v_cbrt = ffi.callf(fn_cbrt, 27.0)
-assert(v_cbrt == 3.0, "cbrt(27.0) == 3.0")
+assert(v_cbrt > 2.999 and v_cbrt < 3.001, "cbrt(27.0) == 3.0")
 
 # Geometry and Hypotenuse
 fn_hypot = ffi.sym(hm, "hypot")

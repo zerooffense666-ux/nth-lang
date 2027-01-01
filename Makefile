@@ -58,7 +58,7 @@ verify-singularity: modular
 	@python3 tests/modular/test_milestone_d_cli.py
 	@python3 tests/e2e/run_e2e_tests.py --compiler ./nth-modular --timeout 30
 	@bash build_modular_sovereign.sh
-	@python3 fuzzer.py --compiler ./nth-modular --iterations 100 --seed 42 --log /tmp/nth_fuzz_mod.log --crash-dir /tmp/nth_fuzz_mod_crashes && rm -rf /tmp/nth_fuzz_mod.log /tmp/nth_fuzz_mod_crashes
+	@python3 fuzzer.py --compiler ./nth-modular --iterations 100 --seed 42 --timeout 5 --log /tmp/nth_fuzz_mod.log --crash-dir /tmp/nth_fuzz_mod_crashes && rm -rf /tmp/nth_fuzz_mod.log /tmp/nth_fuzz_mod_crashes
 
 # Run Complete Pre-Release Verification Gate (Stage-0 Seed + Verifier, SSA, MMIO/ASM, Ring-0, QEMU, ABI/Soak, Cross-OS, E2E)
 verify-all: seed

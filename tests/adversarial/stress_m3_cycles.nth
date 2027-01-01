@@ -27,7 +27,7 @@ while iter2 < 1000:
     fn_strlen = ffi.sym(hc, "strlen")
     assert(fn_strlen != 0, "strlen sym failed at iteration " + str(iter2))
     l = ffi.call(fn_strlen, "adversarial_stress_test_string_12345")
-    assert(l == 37, "strlen mismatch at iteration " + str(iter2))
+    assert(l == 36, "strlen mismatch at iteration " + str(iter2))
     rc = ffi.close(hc)
     assert(rc == 0, "libc.so.6 close failed at iteration " + str(iter2))
     iter2 = iter2 + 1
