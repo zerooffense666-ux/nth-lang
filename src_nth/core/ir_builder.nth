@@ -1732,6 +1732,20 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
             ir_emit_inst(ir, inst)
             return dest_v
 
+        // Builtin gui.clear(fb, w, h, c) / gui_clear(...) -> rect(fb, w, h, 0, 0, w, h, c)
+        if (ir_str_eq(call_name, "gui.clear") == 1 or ir_str_eq(call_name, "gui_clear") == 1) and len(expr.args) >= 4:
+            c_fb = ir_lower_expr(ir, expr.args[0], symtab)
+            c_w = ir_lower_expr(ir, expr.args[1], symtab)
+            c_h = ir_lower_expr(ir, expr.args[2], symtab)
+            c_col = ir_lower_expr(ir, expr.args[3], symtab)
+            c_zero = ir_alloc_vreg(ir)
+            ir_emit_imm(ir, IR_CONST_INT, c_zero, 0, expr.line)
+            arg_regs = [c_fb, c_w, c_h, c_zero, c_zero, c_w, c_h, c_col]
+            dest_v = ir_alloc_vreg(ir)
+            inst = NthIRInst(IR_GUI_RECT, dest_v, -1, -1, arg_regs, 0, "", "", [], expr.line)
+            ir_emit_inst(ir, inst)
+            return dest_v
+
         // Builtin gui.save_ppm(fb, w, h, path) / gui_save_ppm(...)
         if ir_str_eq(call_name, "gui.save_ppm") == 1 or ir_str_eq(call_name, "gui_save_ppm") == 1:
             arg_regs = []
@@ -1958,6 +1972,18 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
                     av = ir_lower_expr(ir, expr.args[ai], symtab)
                     arg_regs.append(av)
                     ai = ai + 1
+                dest_v = ir_alloc_vreg(ir)
+                inst = NthIRInst(IR_GUI_RECT, dest_v, -1, -1, arg_regs, 0, "", "", [], expr.line)
+                ir_emit_inst(ir, inst)
+                return dest_v
+            elif ir_str_eq(method_name, "clear") == 1 and len(expr.args) >= 4:
+                mc_fb = ir_lower_expr(ir, expr.args[0], symtab)
+                mc_w = ir_lower_expr(ir, expr.args[1], symtab)
+                mc_h = ir_lower_expr(ir, expr.args[2], symtab)
+                mc_col = ir_lower_expr(ir, expr.args[3], symtab)
+                mc_zero = ir_alloc_vreg(ir)
+                ir_emit_imm(ir, IR_CONST_INT, mc_zero, 0, expr.line)
+                arg_regs = [mc_fb, mc_w, mc_h, mc_zero, mc_zero, mc_w, mc_h, mc_col]
                 dest_v = ir_alloc_vreg(ir)
                 inst = NthIRInst(IR_GUI_RECT, dest_v, -1, -1, arg_regs, 0, "", "", [], expr.line)
                 ir_emit_inst(ir, inst)

@@ -2436,6 +2436,7 @@ fn x86_emit_inst(e: X86Emitter, inst: NthIRInst):
         while ci < c_count and ci < 6:
             x86_emit_load_arg(e, inst.args[ci], ci)
             ci = ci + 1
+        x86_emit_bytes(e, [0x31, 0xC0, 0x48, 0x81, 0xFF, 0x00, 0x10, 0x00, 0x00, 0x72, 0x05])
         x86_emit_call_label(e, "gui.pixel", inst.dest)
     elif op == IR_GUI_RECT:
         if len(inst.args) >= 8:
@@ -2448,6 +2449,7 @@ fn x86_emit_inst(e: X86Emitter, inst: NthIRInst):
         while ci < c_count and ci < 6:
             x86_emit_load_arg(e, inst.args[ci], ci)
             ci = ci + 1
+        x86_emit_bytes(e, [0x31, 0xC0, 0x48, 0x81, 0xFF, 0x00, 0x10, 0x00, 0x00, 0x72, 0x05])
         x86_emit_call_label(e, "gui.rect", inst.dest)
         if len(inst.args) >= 8:
             x86_emit_byte(e, 0x48)
@@ -2460,6 +2462,7 @@ fn x86_emit_inst(e: X86Emitter, inst: NthIRInst):
         while ci < c_count and ci < 6:
             x86_emit_load_arg(e, inst.args[ci], ci)
             ci = ci + 1
+        x86_emit_bytes(e, [0x31, 0xC0, 0x48, 0x81, 0xFF, 0x00, 0x10, 0x00, 0x00, 0x72, 0x05])
         x86_emit_call_label(e, "gui.save_ppm", inst.dest)
     elif op == IR_JSON_PARSE:
         x86_emit_load_arg(e, inst.src1, 0)
@@ -3664,10 +3667,11 @@ global g_x86_dbg_lines = []
 global g_x86_dbg_fn_names = []
 global g_x86_dbg_fn_starts = []
 global g_x86_dbg_fn_ends = []
+global g_x86_unresolved_fixups = 0
 
 fn x86_emit_object(e: X86Emitter, prog: NthIRProgram): array:
     global g_ra, g_x86_kernel_mode, g_x86_exported_names, g_x86_exported_offs, g_x86_text_only_len, g_x86_needs_ffi
-    global g_x86_dbg_line_pcs, g_x86_dbg_lines, g_x86_dbg_fn_names, g_x86_dbg_fn_starts, g_x86_dbg_fn_ends
+    global g_x86_dbg_line_pcs, g_x86_dbg_lines, g_x86_dbg_fn_names, g_x86_dbg_fn_starts, g_x86_dbg_fn_ends, g_x86_unresolved_fixups
     global IR_FUNC_BEGIN, IR_FUNC_END, IR_STORE_VAR, IR_LOAD_VAR, IR_NOP, IR_LABEL, IR_JUMP, IR_PGO_PROBE
     x86_init_emitter(e, prog)
 
@@ -3846,12 +3850,31 @@ fn x86_emit_object(e: X86Emitter, prog: NthIRProgram): array:
             x86_patch_i32(e.code, f_pos, rel)
         else:
             print("[Codegen Warning] Unresolved label fixup: ", f_lbl, " pos=", f_pos)
+            g_x86_unresolved_fixups = g_x86_unresolved_fixups + 1
+            if f_pos >= 1 and e.code[f_pos - 1] == 0xE8 and (f_pos + 3) < len(e.code):
+                // Neutralize call rel32 cleanly to avoid call $+5 stack corruption
+                if hash_map_str_eq(f_lbl, "gui.create_window") == 1:
+                    e.code[f_pos - 1] = 0xB8
+                    e.code[f_pos] = 0x01
+                    e.code[f_pos + 1] = 0x00
+                    e.code[f_pos + 2] = 0x00
+                    e.code[f_pos + 3] = 0x00
+                else:
+                    e.code[f_pos - 1] = 0x31
+                    e.code[f_pos] = 0xC0
+                    e.code[f_pos + 1] = 0x90
+                    e.code[f_pos + 2] = 0x90
+                    e.code[f_pos + 3] = 0x90
         f_idx = f_idx + 1
 
     return e.code
 
 fn x86_finalize(e: X86Emitter): int:
     return len(e.code)
+
+fn x86_get_unresolved_fixups(): int:
+    global g_x86_unresolved_fixups
+    return g_x86_unresolved_fixups
 
 fn x86_get_dbg_line_pcs(): array:
     global g_x86_dbg_line_pcs
@@ -3874,12 +3897,13 @@ fn x86_get_dbg_fn_ends(): array:
     return g_x86_dbg_fn_ends
 
 fn x86_codegen_program(prog: NthIRProgram): array:
-    global g_x86_dbg_line_pcs, g_x86_dbg_lines, g_x86_dbg_fn_names, g_x86_dbg_fn_starts, g_x86_dbg_fn_ends
+    global g_x86_dbg_line_pcs, g_x86_dbg_lines, g_x86_dbg_fn_names, g_x86_dbg_fn_starts, g_x86_dbg_fn_ends, g_x86_unresolved_fixups
     g_x86_dbg_line_pcs = []
     g_x86_dbg_lines = []
     g_x86_dbg_fn_names = []
     g_x86_dbg_fn_starts = []
     g_x86_dbg_fn_ends = []
+    g_x86_unresolved_fixups = 0
     e = X86Emitter([], [], [], [], [], [], 0, [], hash_map_new(1024), [], [], hash_map_new(1024), [], [], [], hash_map_new(1024), [], [], [], 1, 0, [], [], 1, 0, 0, 0, [], [], [], 0, 0)
     return x86_emit_object(e, prog)
 

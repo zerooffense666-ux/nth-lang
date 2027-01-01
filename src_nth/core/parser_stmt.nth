@@ -354,6 +354,9 @@ fn parse_decl_func(c: ParserCursor): AstNode:
         elif g_in_trait == 0 and g_in_extern == 0:
             parser_inc_error("Expected ':' before function body", tok.line, tok.col)
 
+    if g_in_trait == 0 and g_in_extern == 0 and len(n.children) == 0:
+        parser_inc_error("Expected indented function body", tok.line, tok.col)
+
     return n
 
 fn parse_decl_struct(c: ParserCursor): AstNode:
