@@ -86,6 +86,9 @@ jobs:
         run: |
           chmod +x cross_artifacts/cross_macos_arm64 cross_artifacts/cross_macos_x64
           if [ "$(uname -m)" = "arm64" ]; then
+            file cross_artifacts/cross_macos_arm64
+            codesign -vvv -d cross_artifacts/cross_macos_arm64 || true
+            otool -L cross_artifacts/cross_macos_arm64 || true
             ./cross_artifacts/cross_macos_arm64
           else
             ./cross_artifacts/cross_macos_x64

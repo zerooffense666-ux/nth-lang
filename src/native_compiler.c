@@ -1547,6 +1547,7 @@ static CallFixup call_fixups[MAX_FIXUPS];
 static int call_fixup_count = 0;
 
 static int compute_file_sha256(const char *filepath, char hex_out[65]);
+static void nth_sha256_buf(const uint8_t *data, size_t len, uint8_t hash[32]);
 
 static void add_call_fixup(int patch_pos, const char *name) {
     if (call_fixup_count >= MAX_FIXUPS) {
@@ -31714,10 +31715,23 @@ static int craft_arm64(const char *output_path) {
  * macOS 64-bit Mach-O CRAFTER (x86_64 + Apple Silicon ARM64, Zero Xcode)
  * ========================================================================= */
 
+static void macho_put_be32(uint8_t *dst, uint32_t v) {
+    dst[0] = (uint8_t)((v >> 24) & 0xFF);
+    dst[1] = (uint8_t)((v >> 16) & 0xFF);
+    dst[2] = (uint8_t)((v >> 8) & 0xFF);
+    dst[3] = (uint8_t)(v & 0xFF);
+}
+
+static void macho_put_be64(uint8_t *dst, uint64_t v) {
+    macho_put_be32(dst, (uint32_t)(v >> 32));
+    macho_put_be32(dst + 4, (uint32_t)(v & 0xFFFFFFFFu));
+}
+
 static int craft_macho(const char *output_path, int is_arm64) {
     uint32_t *arm_code = NULL;
     int arm_pos = 0;
     int arm_code_bytes = 0;
+    const uint32_t arm64_hdr_sz = 816u;
 
     if (is_arm64) {
         const int max_words = 262144;
@@ -31731,11 +31745,10 @@ static int craft_macho(const char *output_path, int is_arm64) {
         }
         arm_code_bytes = arm_pos * 4;
 
-        uint32_t total_hdr = 432;
-        uint32_t total_text = total_hdr + (uint32_t)arm_code_bytes;
+        uint32_t total_text = arm64_hdr_sz + (uint32_t)arm_code_bytes;
         uint32_t text_page_sz = ((total_text + 16383u) / 16384u) * 16384u; // 16KB page align for Apple Silicon
         uint64_t actual_data_vaddr = 0x100000000ULL + (uint64_t)text_page_sz;
-        uint64_t text_vaddr = 0x100000000ULL + (uint64_t)total_hdr;
+        uint64_t text_vaddr = 0x100000000ULL + (uint64_t)arm64_hdr_sz;
 
         for (int d = 0; d < dp_cnt; d++) {
             uint64_t full_addr = actual_data_vaddr + (uint64_t)data_patches[d].data_offset;
@@ -31746,29 +31759,207 @@ static int craft_macho(const char *output_path, int is_arm64) {
             arm_code[wpos + 1] = arm64_add_imm12(reg, reg, (uint16_t)(full_addr & 0xFFFu));
         }
         free(data_patches);
-    } else {
-        // Darwin x86_64 sys_exit(0)
-        emit_byte(0x48); emit_byte(0x89); emit_byte(0xEC); // mov rsp, rbp
-        emit_byte(0x5D);                                   // pop rbp
-        emit_mov_reg_imm32(RAX, 0x2000001);                // Darwin sys_exit
-        emit_byte(0x48); emit_byte(0x31); emit_byte(0xFF); // xor rdi, rdi
-        emit_syscall();
 
-        int opt_pass = run_x86_64_peephole_optimizer(code_buf, code_pos);
-        if (opt_pass > 0) {
-            printf("[NTH Optimizer] Applied %d zero-latency machine code optimizations.\n", opt_pass);
+        uint32_t raw_text_sz = (uint32_t)arm_code_bytes;
+        uint32_t data_bytes_req = (data_pos > 0) ? (uint32_t)data_pos : 1u;
+        uint32_t data_page_sz = ((data_bytes_req + 16383u) / 16384u) * 16384u;
+        uint32_t linkedit_off = text_page_sz + data_page_sz;
+        uint32_t sig_off = linkedit_off + 16u;
+        uint32_t n_slots = (sig_off + 4095u) / 4096u;
+        const char *cs_ident = "nth_out";
+        uint32_t ident_sz = 8u; // strlen("nth_out") + 1
+        uint32_t cd_hdr_sz = 88u;
+        uint32_t cd_len = cd_hdr_sz + ident_sz + n_slots * 32u;
+        uint32_t sig_len = 20u + cd_len;
+        uint32_t linkedit_filesz = 16u + sig_len;
+        uint32_t linkedit_vmsz = ((linkedit_filesz + 16383u) / 16384u) * 16384u;
+        uint32_t total_file_sz = sig_off + sig_len;
+
+        uint8_t *img = (uint8_t*)calloc(1, (size_t)total_file_sz);
+        if (!img) { free(arm_code); return -1; }
+
+        // mach_header_64 (32 bytes)
+        uint32_t *mhdr = (uint32_t*)(img + 0);
+        mhdr[0] = 0xFEEDFACF;    // MH_MAGIC_64
+        mhdr[1] = 0x0100000Cu;   // CPU_TYPE_ARM64
+        mhdr[2] = 0u;            // CPU_SUBTYPE_ARM64_ALL
+        mhdr[3] = 2u;            // MH_EXECUTE
+        mhdr[4] = 13u;           // ncmds
+        mhdr[5] = 784u;          // sizeofcmds (816 - 32)
+        mhdr[6] = 0x00200085u;   // MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE
+        mhdr[7] = 0u;
+
+        // Cmd 0: __PAGEZERO (72 bytes at 32)
+        uint8_t *pz = img + 32;
+        uint32_t lc_seg = 0x19u, pz_sz = 72u;
+        uint64_t pz_vmsize = 0x100000000ULL;
+        memcpy(pz + 0, &lc_seg, 4); memcpy(pz + 4, &pz_sz, 4);
+        memcpy(pz + 8, "__PAGEZERO", 10);
+        memcpy(pz + 32, &pz_vmsize, 8);
+
+        // Cmd 1: __TEXT (152 bytes at 104)
+        uint8_t *txt = img + 104;
+        uint32_t txt_sz = 152u, txt_maxp = 5u, txt_initp = 5u, txt_nsects = 1u;
+        uint64_t txt_vmaddr = 0x100000000ULL, txt_vmsz = text_page_sz, txt_foff = 0u, txt_fsz = text_page_sz;
+        memcpy(txt + 0, &lc_seg, 4); memcpy(txt + 4, &txt_sz, 4); memcpy(txt + 8, "__TEXT", 6);
+        memcpy(txt + 24, &txt_vmaddr, 8); memcpy(txt + 32, &txt_vmsz, 8);
+        memcpy(txt + 40, &txt_foff, 8); memcpy(txt + 48, &txt_fsz, 8);
+        memcpy(txt + 56, &txt_maxp, 4); memcpy(txt + 60, &txt_initp, 4); memcpy(txt + 64, &txt_nsects, 4);
+        uint8_t *sect_text = img + 176;
+        uint64_t s_taddr = 0x100000000ULL + arm64_hdr_sz, s_tsize = raw_text_sz;
+        uint32_t s_toff = arm64_hdr_sz, s_talign = 4u, s_tflags = 0x80000400u;
+        memcpy(sect_text + 0, "__text", 6); memcpy(sect_text + 16, "__TEXT", 6);
+        memcpy(sect_text + 32, &s_taddr, 8); memcpy(sect_text + 40, &s_tsize, 8);
+        memcpy(sect_text + 48, &s_toff, 4); memcpy(sect_text + 52, &s_talign, 4); memcpy(sect_text + 64, &s_tflags, 4);
+
+        // Cmd 2: __DATA (152 bytes at 256)
+        uint8_t *dat = img + 256;
+        uint32_t dat_sz = 152u, dat_maxp = 3u, dat_initp = 3u, dat_nsects = 1u;
+        uint64_t dat_vmaddr = 0x100000000ULL + (uint64_t)text_page_sz, dat_vmsz = data_page_sz, dat_foff = text_page_sz, dat_fsz = data_page_sz;
+        memcpy(dat + 0, &lc_seg, 4); memcpy(dat + 4, &dat_sz, 4); memcpy(dat + 8, "__DATA", 6);
+        memcpy(dat + 24, &dat_vmaddr, 8); memcpy(dat + 32, &dat_vmsz, 8);
+        memcpy(dat + 40, &dat_foff, 8); memcpy(dat + 48, &dat_fsz, 8);
+        memcpy(dat + 56, &dat_maxp, 4); memcpy(dat + 60, &dat_initp, 4); memcpy(dat + 64, &dat_nsects, 4);
+        uint8_t *sect_data = img + 328;
+        uint64_t s_daddr = dat_vmaddr, s_dsize = (data_pos > 0) ? (uint64_t)data_pos : 16ULL;
+        uint32_t s_doff = text_page_sz, s_dalign = 4u;
+        memcpy(sect_data + 0, "__data", 6); memcpy(sect_data + 16, "__DATA", 6);
+        memcpy(sect_data + 32, &s_daddr, 8); memcpy(sect_data + 40, &s_dsize, 8);
+        memcpy(sect_data + 48, &s_doff, 4); memcpy(sect_data + 52, &s_dalign, 4);
+
+        // Cmd 3: __LINKEDIT (72 bytes at 408)
+        uint8_t *lnk = img + 408;
+        uint32_t lnk_sz = 72u, lnk_maxp = 1u, lnk_initp = 1u;
+        uint64_t lnk_vmaddr = 0x100000000ULL + (uint64_t)linkedit_off, lnk_vmsz = linkedit_vmsz;
+        uint64_t lnk_foff = linkedit_off, lnk_fsz = linkedit_filesz;
+        memcpy(lnk + 0, &lc_seg, 4); memcpy(lnk + 4, &lnk_sz, 4); memcpy(lnk + 8, "__LINKEDIT", 10);
+        memcpy(lnk + 24, &lnk_vmaddr, 8); memcpy(lnk + 32, &lnk_vmsz, 8);
+        memcpy(lnk + 40, &lnk_foff, 8); memcpy(lnk + 48, &lnk_fsz, 8);
+        memcpy(lnk + 56, &lnk_maxp, 4); memcpy(lnk + 60, &lnk_initp, 4);
+
+        // Cmd 4: LC_DYLD_INFO_ONLY (48 bytes at 480)
+        uint32_t cmd_dyld_info = 0x80000022u, dyld_info_sz = 48u;
+        memcpy(img + 480, &cmd_dyld_info, 4); memcpy(img + 484, &dyld_info_sz, 4);
+
+        // Cmd 5: LC_SYMTAB (24 bytes at 528)
+        uint32_t cmd_symtab = 0x2u, symtab_sz = 24u, strsize = 4u;
+        memcpy(img + 528, &cmd_symtab, 4); memcpy(img + 532, &symtab_sz, 4);
+        memcpy(img + 536, &linkedit_off, 4); memcpy(img + 544, &linkedit_off, 4); memcpy(img + 548, &strsize, 4);
+
+        // Cmd 6: LC_DYSYMTAB (80 bytes at 552)
+        uint32_t cmd_dysym = 0xBu, dysym_sz = 80u;
+        memcpy(img + 552, &cmd_dysym, 4); memcpy(img + 556, &dysym_sz, 4);
+
+        // Cmd 7: LC_LOAD_DYLINKER (32 bytes at 632)
+        uint32_t cmd_dylinker = 0xEu, dylinker_sz = 32u, dylinker_str_off = 12u;
+        memcpy(img + 632, &cmd_dylinker, 4); memcpy(img + 636, &dylinker_sz, 4);
+        memcpy(img + 640, &dylinker_str_off, 4); memcpy(img + 644, "/usr/lib/dyld", 14);
+
+        // Cmd 8: LC_UUID (24 bytes at 664)
+        uint32_t cmd_uuid = 0x1Bu, uuid_sz = 24u;
+        memcpy(img + 664, &cmd_uuid, 4); memcpy(img + 668, &uuid_sz, 4);
+        uint8_t uuid_hash[32];
+        nth_sha256_buf((const uint8_t *)arm_code, (size_t)raw_text_sz, uuid_hash);
+        uuid_hash[6] = (uint8_t)((uuid_hash[6] & 0x0Fu) | 0x40u);
+        uuid_hash[8] = (uint8_t)((uuid_hash[8] & 0x3Fu) | 0x80u);
+        memcpy(img + 672, uuid_hash, 16);
+
+        // Cmd 9: LC_BUILD_VERSION (24 bytes at 688)
+        uint32_t cmd_bver = 0x32u, bver_sz = 24u, plat = 1u, minos = 0x000B0000u, sdk = 0x000D0000u, ntools = 0u;
+        memcpy(img + 688, &cmd_bver, 4); memcpy(img + 692, &bver_sz, 4);
+        memcpy(img + 696, &plat, 4); memcpy(img + 700, &minos, 4);
+        memcpy(img + 704, &sdk, 4); memcpy(img + 708, &ntools, 4);
+
+        // Cmd 10: LC_MAIN (24 bytes at 712)
+        uint32_t cmd_main = 0x80000028u, main_sz = 24u;
+        uint64_t entry_off = arm64_hdr_sz;
+        memcpy(img + 712, &cmd_main, 4); memcpy(img + 716, &main_sz, 4);
+        memcpy(img + 720, &entry_off, 8);
+
+        // Cmd 11: LC_LOAD_DYLIB (64 bytes at 736)
+        uint32_t cmd_dylib = 0xCu, dylib_sz = 64u, dylib_name_off = 24u;
+        uint32_t dylib_ts = 2u, dylib_cur = 0x05200000u, dylib_compat = 0x00010000u;
+        memcpy(img + 736, &cmd_dylib, 4); memcpy(img + 740, &dylib_sz, 4);
+        memcpy(img + 744, &dylib_name_off, 4); memcpy(img + 748, &dylib_ts, 4);
+        memcpy(img + 752, &dylib_cur, 4); memcpy(img + 756, &dylib_compat, 4);
+        memcpy(img + 760, "/usr/lib/libSystem.B.dylib", 27);
+
+        // Cmd 12: LC_CODE_SIGNATURE (16 bytes at 800)
+        uint32_t cmd_csig = 0x1Du, csig_sz = 16u;
+        memcpy(img + 800, &cmd_csig, 4); memcpy(img + 804, &csig_sz, 4);
+        memcpy(img + 808, &sig_off, 4); memcpy(img + 812, &sig_len, 4);
+
+        // Copy __text and __data
+        memcpy(img + arm64_hdr_sz, arm_code, (size_t)raw_text_sz);
+        free(arm_code);
+        if (data_pos > 0) memcpy(img + text_page_sz, data_buf, (size_t)data_pos);
+
+        // Emit embedded Apple ad-hoc linker-signed CodeSignature SuperBlob
+        uint8_t *sb = img + sig_off;
+        macho_put_be32(sb + 0, 0xFADE0CC0u); // CSMAGIC_EMBEDDED_SIGNATURE
+        macho_put_be32(sb + 4, sig_len);
+        macho_put_be32(sb + 8, 1u);          // 1 blob (CodeDirectory)
+        macho_put_be32(sb + 12, 0u);         // CSSLOT_CODEDIRECTORY
+        macho_put_be32(sb + 16, 20u);        // offset within SuperBlob
+
+        uint8_t *cd = sb + 20;
+        macho_put_be32(cd + 0x00, 0xFADE0C02u); // CSMAGIC_CODEDIRECTORY
+        macho_put_be32(cd + 0x04, cd_len);
+        macho_put_be32(cd + 0x08, 0x00020400u); // version 2.4 (execSeg)
+        macho_put_be32(cd + 0x0C, 0x00020002u); // CS_ADHOC | CS_LINKER_SIGNED
+        macho_put_be32(cd + 0x10, cd_hdr_sz + ident_sz); // hashOffset
+        macho_put_be32(cd + 0x14, cd_hdr_sz);            // identOffset
+        macho_put_be32(cd + 0x18, 0u);                   // nSpecialSlots
+        macho_put_be32(cd + 0x1C, n_slots);              // nCodeSlots
+        macho_put_be32(cd + 0x20, sig_off);              // codeLimit
+        cd[0x24] = 32;  // hashSize (SHA-256)
+        cd[0x25] = 2;   // hashType (kSecCodeSignatureHashSHA256)
+        cd[0x26] = 0;   // platform
+        cd[0x27] = 12;  // pageSize = 2^12 = 4096
+        macho_put_be64(cd + 0x38, 0ULL);                 // codeLimit64
+        macho_put_be64(cd + 0x40, 0ULL);                 // execSegBase
+        macho_put_be64(cd + 0x48, (uint64_t)text_page_sz); // execSegLimit
+        macho_put_be64(cd + 0x50, 1ULL);                 // CS_EXECSEG_MAIN_BINARY
+
+        memcpy(cd + cd_hdr_sz, cs_ident, ident_sz);
+        uint8_t *hashes = cd + cd_hdr_sz + ident_sz;
+        for (uint32_t s = 0; s < n_slots; s++) {
+            uint32_t off = s * 4096u;
+            uint32_t rem = sig_off - off;
+            uint32_t chunk = (rem < 4096u) ? rem : 4096u;
+            nth_sha256_buf(img + off, (size_t)chunk, hashes + s * 32u);
         }
+
+        int fd = open(output_path, O_WRONLY | O_CREAT | O_TRUNC, 0755);
+        if (fd < 0) { perror("Cannot create Mach-O file"); free(img); return -1; }
+        safe_write(fd, img, (size_t)total_file_sz);
+        close(fd);
+        free(img);
+        chmod(output_path, 0755);
+        return 0;
     }
 
-    uint32_t page_align = is_arm64 ? 16384u : 4096u;
-    uint32_t raw_text_sz = is_arm64 ? (uint32_t)arm_code_bytes : (uint32_t)code_pos;
+    // Darwin x86_64 sys_exit(0)
+    emit_byte(0x48); emit_byte(0x89); emit_byte(0xEC); // mov rsp, rbp
+    emit_byte(0x5D);                                   // pop rbp
+    emit_mov_reg_imm32(RAX, 0x2000001);                // Darwin sys_exit
+    emit_byte(0x48); emit_byte(0x31); emit_byte(0xFF); // xor rdi, rdi
+    emit_syscall();
+
+    int opt_pass = run_x86_64_peephole_optimizer(code_buf, code_pos);
+    if (opt_pass > 0) {
+        printf("[NTH Optimizer] Applied %d zero-latency machine code optimizations.\n", opt_pass);
+    }
+
+    uint32_t page_align = 4096u;
+    uint32_t raw_text_sz = (uint32_t)code_pos;
     uint32_t total_hdr = 432;
     uint32_t total_text = total_hdr + raw_text_sz;
     uint32_t text_page_sz = ((total_text + page_align - 1u) / page_align) * page_align;
     uint32_t data_page_sz = ((uint32_t)data_pos + page_align - 1u) / page_align * page_align;
     if (data_page_sz == 0) data_page_sz = page_align;
 
-    if (!is_arm64) {
+    {
         uint64_t actual_data_vaddr = 0x100000000ULL + (uint64_t)text_page_sz;
         for (int i = 0; i < str_patch_count; i++) {
             patch_i64(str_patches[i].code_pos, actual_data_vaddr + (uint64_t)str_patches[i].data_offset);
@@ -31781,8 +31972,8 @@ static int craft_macho(const char *output_path, int is_arm64) {
     // mach_header_64 (32 bytes)
     uint32_t *mhdr = (uint32_t*)&hdr[0];
     mhdr[0] = 0xFEEDFACF;                               // MH_MAGIC_64
-    mhdr[1] = is_arm64 ? 0x0100000Cu : 0x01000007u;     // CPU_TYPE_ARM64 : CPU_TYPE_X86_64
-    mhdr[2] = is_arm64 ? 0u : 3u;                       // CPU_SUBTYPE_ARM64_ALL : CPU_SUBTYPE_X86_64_ALL
+    mhdr[1] = 0x01000007u;                              // CPU_TYPE_X86_64
+    mhdr[2] = 3u;                                       // CPU_SUBTYPE_X86_64_ALL
     mhdr[3] = 2;                                        // MH_EXECUTE
     mhdr[4] = 4;                                        // ncmds
     mhdr[5] = 400;                                      // sizeofcmds (72 + 152 + 152 + 24)
@@ -31879,15 +32070,10 @@ static int craft_macho(const char *output_path, int is_arm64) {
     memcpy(lc_main + 8, &entry_off, 8);
 
     int fd = open(output_path, O_WRONLY | O_CREAT | O_TRUNC, 0755);
-    if (fd < 0) { perror("Cannot create Mach-O file"); free(arm_code); return -1; }
+    if (fd < 0) { perror("Cannot create Mach-O file"); return -1; }
 
     safe_write(fd, hdr, 432);
-    if (is_arm64) {
-        safe_write(fd, arm_code, (size_t)arm_code_bytes);
-        free(arm_code);
-    } else {
-        safe_write(fd, code_buf, (size_t)code_pos);
-    }
+    safe_write(fd, code_buf, (size_t)code_pos);
 
     int text_pad = (int)text_page_sz - (432 + (int)raw_text_sz);
     if (text_pad > 0) {
@@ -34160,6 +34346,13 @@ static void nth_sha256_final(NTH_SHA256_CTX *ctx, uint8_t hash[32]) {
             hash[j * 4 + i] = (uint8_t)((ctx->state[j] >> ((3 - i) * 8)) & 0x000000FF);
         }
     }
+}
+
+static void nth_sha256_buf(const uint8_t *data, size_t len, uint8_t hash[32]) {
+    NTH_SHA256_CTX ctx;
+    nth_sha256_init(&ctx);
+    nth_sha256_update(&ctx, data, len);
+    nth_sha256_final(&ctx, hash);
 }
 
 static int compute_file_sha256(const char *filepath, char hex_out[65]) {
