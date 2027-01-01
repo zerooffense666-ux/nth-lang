@@ -4,7 +4,7 @@
 [![E2E Verification](https://img.shields.io/badge/E2E%20Tests-331%2F331%20PASS-brightgreen)](tests/e2e/)
 [![Self-Hosting](https://img.shields.io/badge/Self--Hosting-Level--3%20Deterministic-blue)](compiler.nth)
 [![Zero-Libc](https://img.shields.io/badge/Default%20Binaries-Zero%20Libc-orange)](lib/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![ABI](https://img.shields.io/badge/ABI-v5.0.0--beta%20Frozen-informational)](docs/ABI_STABILITY.md)
 
 ---
@@ -129,4 +129,4 @@ print("Result: ", res) // 40
 
 ## License
 
-Licensed under the [MIT License](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
+Licensed under the [Apache License, Version 2.0](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
