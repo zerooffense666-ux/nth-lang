@@ -1659,6 +1659,142 @@ static inline void nth_ir_ssa_insert_phis_slice(NthIRProgram *p, int slice_start
     free(blocks);
 }
 
+static inline void nth_ir_demote_phis_slice(NthIRProgram *p, int slice_start, int slice_end) {
+    if (!p || slice_start >= slice_end) return;
+    int has_phi = 0;
+    for (int i = slice_start; i < slice_end; i++) {
+        if (p->insts[i].op == IR_PHI) { has_phi = 1; break; }
+    }
+    if (!has_phi) return;
+
+    NthIRBlock *blocks = (NthIRBlock*)calloc(NTH_IR_MAX_BLOCKS, sizeof(NthIRBlock));
+    if (!blocks) return;
+    int nb = nth_ir_build_cfg_blocks(p, slice_start, slice_end, blocks, NTH_IR_MAX_BLOCKS);
+    if (nb <= 0) { free(blocks); return; }
+
+    typedef struct { int dst; int src; int tmp; int line; } NthPhiMove;
+    int *b_cnt = (int*)calloc((size_t)nb, sizeof(int));
+    int *b_off = (int*)calloc((size_t)nb, sizeof(int));
+    int max_moves = 4096;
+    NthPhiMove *moves = (NthPhiMove*)calloc((size_t)max_moves, sizeof(NthPhiMove));
+    if (!b_cnt || !b_off || !moves) {
+        free(b_cnt); free(b_off); free(moves); free(blocks);
+        return;
+    }
+
+    int total_extra = 0;
+    for (int i = slice_start; i < slice_end; i++) {
+        if (p->insts[i].op != IR_PHI || p->insts[i].dest < 0) continue;
+        for (int k = 0; k < NTH_IR_MAX_ARGS; k++) {
+            int av = p->insts[i].args[k];
+            if (av < 0 || av == p->insts[i].dest || !p->insts[i].param_names[k][0]) continue;
+            for (int pb = 0; pb < nb; pb++) {
+                if (strcmp(blocks[pb].label, p->insts[i].param_names[k]) == 0) {
+                    b_cnt[pb]++;
+                    total_extra += 2;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (total_extra > 0 && (total_extra / 2) <= max_moves) {
+        int cur = 0;
+        for (int b = 0; b < nb; b++) { b_off[b] = cur; cur += b_cnt[b]; b_cnt[b] = 0; }
+        for (int i = slice_start; i < slice_end; i++) {
+            if (p->insts[i].op != IR_PHI) continue;
+            if (p->insts[i].dest >= 0) {
+                for (int k = 0; k < NTH_IR_MAX_ARGS; k++) {
+                    int av = p->insts[i].args[k];
+                    if (av < 0 || av == p->insts[i].dest || !p->insts[i].param_names[k][0]) continue;
+                    for (int pb = 0; pb < nb; pb++) {
+                        if (strcmp(blocks[pb].label, p->insts[i].param_names[k]) == 0) {
+                            int mpos = b_off[pb] + b_cnt[pb]++;
+                            moves[mpos].dst = p->insts[i].dest;
+                            moves[mpos].src = av;
+                            moves[mpos].tmp = nth_ir_alloc_vreg(p);
+                            moves[mpos].line = p->insts[i].line;
+                            break;
+                        }
+                    }
+                }
+            }
+            p->insts[i].op = IR_NOP;
+        }
+
+        int needed = p->count + total_extra;
+        if (needed > p->capacity) {
+            int ncap = needed + 512;
+            NthIRInst *ni = (NthIRInst*)realloc(p->insts, sizeof(NthIRInst) * (size_t)ncap);
+            if (!ni) { free(b_cnt); free(b_off); free(moves); free(blocks); return; }
+            p->insts = ni;
+            p->capacity = ncap;
+        }
+        NthIRInst *rebuilt = (NthIRInst*)malloc(sizeof(NthIRInst) * (size_t)needed);
+        if (rebuilt) {
+            int rpos = 0;
+            for (int i = 0; i < slice_start; i++) rebuilt[rpos++] = p->insts[i];
+            for (int b = 0; b < nb; b++) {
+                int last = blocks[b].end;
+                int term_idx = last;
+                if (last > blocks[b].start) {
+                    NthIROp lop = p->insts[last - 1].op;
+                    if (lop == IR_JUMP || lop == IR_JUMP_IF || lop == IR_JUMP_IF_NOT || lop == IR_RET || lop == IR_PANIC) {
+                        term_idx = last - 1;
+                    }
+                }
+                for (int i = blocks[b].start; i < term_idx; i++) rebuilt[rpos++] = p->insts[i];
+                for (int m = 0; m < b_cnt[b]; m++) {
+                    NthPhiMove mv = moves[b_off[b] + m];
+                    NthIRInst t1;
+                    memset(&t1, 0, sizeof(t1));
+                    for (int k = 0; k < NTH_IR_MAX_ARGS; k++) t1.args[k] = -1;
+                    t1.op = IR_MOV; t1.dest = mv.tmp; t1.src1 = mv.src; t1.src2 = -1; t1.line = mv.line;
+                    rebuilt[rpos++] = t1;
+                }
+                for (int m = 0; m < b_cnt[b]; m++) {
+                    NthPhiMove mv = moves[b_off[b] + m];
+                    NthIRInst t2;
+                    memset(&t2, 0, sizeof(t2));
+                    for (int k = 0; k < NTH_IR_MAX_ARGS; k++) t2.args[k] = -1;
+                    t2.op = IR_MOV; t2.dest = mv.dst; t2.src1 = mv.tmp; t2.src2 = -1; t2.line = mv.line;
+                    rebuilt[rpos++] = t2;
+                }
+                for (int i = term_idx; i < last; i++) rebuilt[rpos++] = p->insts[i];
+            }
+            if (nb > 0 && blocks[nb - 1].end < slice_end) {
+                for (int i = blocks[nb - 1].end; i < slice_end; i++) rebuilt[rpos++] = p->insts[i];
+            }
+            for (int i = slice_end; i < p->count; i++) rebuilt[rpos++] = p->insts[i];
+            memcpy(p->insts, rebuilt, sizeof(NthIRInst) * (size_t)rpos);
+            p->count = rpos;
+            free(rebuilt);
+        }
+    }
+    free(b_cnt); free(b_off); free(moves); free(blocks);
+}
+
+static inline void nth_ir_demote_phis(NthIRProgram *p) {
+    if (!p || p->count <= 0) return;
+    int i = 0;
+    while (i < p->count) {
+        if (p->insts[i].op == IR_FUNC_BEGIN) {
+            int f_start = i;
+            int f_end = p->count;
+            for (int j = i + 1; j < p->count; j++) {
+                if (p->insts[j].op == IR_FUNC_END) { f_end = j + 1; break; }
+            }
+            int prev_cnt = p->count;
+            nth_ir_demote_phis_slice(p, f_start, f_end);
+            i = f_end + (p->count - prev_cnt);
+        } else {
+            i++;
+        }
+    }
+    /* Also handle top-level IR outside functions if any PHIs remain */
+    nth_ir_demote_phis_slice(p, 0, p->count);
+}
+
 static inline void nth_ir_color_slice(NthIRProgram *p, int slice_start, int slice_end) {
     int nv = p->next_vreg;
     if (nv <= 0 || slice_start >= slice_end) return;
@@ -2703,7 +2839,13 @@ static inline void nth_ir_parse_block(NthIRProgram *p, const Token *toks, int *p
             continue;
         }
 
-        /* Assignment: ident = expr or compound op (+=, -=, *=, /=, etc.) expr */
+        /* Assignment: [val|let|var] ident = expr or compound op (+=, -=, *=, /=, etc.) expr */
+        if (tt == TOK_IDENT && *pos + 2 < count &&
+            (strcmp(toks[*pos].text, "val") == 0 || strcmp(toks[*pos].text, "let") == 0 || strcmp(toks[*pos].text, "var") == 0) &&
+            toks[*pos + 1].type == TOK_IDENT && toks[*pos + 2].type == TOK_EQ) {
+            (*pos)++;
+            tt = toks[*pos].type;
+        }
         if (tt == TOK_IDENT && *pos + 1 < count) {
             TokenType nt = toks[*pos + 1].type;
             if (nt == TOK_EQ) {

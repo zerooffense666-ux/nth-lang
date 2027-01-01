@@ -3128,6 +3128,7 @@ static void ensure_win_runtime(void) {
      */
     rt_win_write_off = code_pos;
 
+    emit_push_reg(RBP);
     emit_push_reg(RAX);
     emit_push_reg(RBX);
     emit_push_reg(RDI);
@@ -3137,7 +3138,9 @@ static void ensure_win_runtime(void) {
     emit_push_reg(R14);
     emit_push_reg(R15);
 
-    // sub rsp, 48: 32 shadow space + 8 bytes_written + 8 pad
+    emit_mov_reg_reg(RBP, RSP);
+    emit_byte(0x48); emit_byte(0x83); emit_byte(0xE4); emit_byte(0xF0); // and rsp, -16
+    // sub rsp, 48: 32 shadow space + 8 bytes_written + 8 lpOverlapped (rsp % 16 == 0!)
     emit_byte(0x48); emit_byte(0x83); emit_byte(0xEC); emit_byte(48);
 
     // [rsp + 32] = 0 (bytes_written)
@@ -3161,8 +3164,8 @@ static void ensure_win_runtime(void) {
     // Call WriteFile
     emit_call_iat(WIN_IAT_WRITEFILE);
 
-    // Epilogue
-    emit_byte(0x48); emit_byte(0x83); emit_byte(0xC4); emit_byte(48); // add rsp, 48
+    // Epilogue: restore unaligned caller RSP
+    emit_mov_reg_reg(RSP, RBP);
     emit_pop_reg(R15);
     emit_pop_reg(R14);
     emit_pop_reg(R13);
@@ -3171,6 +3174,7 @@ static void ensure_win_runtime(void) {
     emit_pop_reg(RDI);
     emit_pop_reg(RBX);
     emit_pop_reg(RAX);
+    emit_pop_reg(RBP);
     emit_byte(0xC3);
 
     patch_i32(skip, code_pos - (skip + 4));
@@ -11889,8 +11893,8 @@ static void ensure_rt_file_read(void) {
         emit_call_iat(WIN_IAT_READFILE);
         emit_byte(0x48); emit_byte(0x83); emit_byte(0xC4); emit_byte(56);
 
-        // NUL terminate buffer: mov byte [r13 + r15], 0
-        emit_byte(0x43); emit_byte(0xC6); emit_byte(0x04); emit_byte(0x3D); emit_byte(0x00);
+        // NUL terminate buffer: mov byte [r13 + r15 + 0], 0
+        emit_byte(0x43); emit_byte(0xC6); emit_byte(0x44); emit_byte(0x3D); emit_byte(0x00); emit_byte(0x00);
 
         // CloseHandle(hFile)
         emit_byte(0x48); emit_byte(0x83); emit_byte(0xEC); emit_byte(40);
@@ -29602,8 +29606,9 @@ static int craft_pe32plus(const char *output_path, uint16_t subsystem) {
 
     // Windows Native PE32+ (x86_64) with KERNEL32.DLL IAT & 3 Sections
     // Clean process exit with ExitProcess(0)
+    emit_byte(0x48); emit_byte(0x83); emit_byte(0xE4); emit_byte(0xF0); // and rsp, -16
     emit_mov_reg_imm32(RCX, 0); // uExitCode = 0
-    emit_byte(0x48); emit_byte(0x83); emit_byte(0xEC); emit_byte(40);
+    emit_byte(0x48); emit_byte(0x83); emit_byte(0xEC); emit_byte(32);   // 32B shadow space
     emit_call_iat(WIN_IAT_EXITPROCESS);
 
     int opt_pass = run_x86_64_peephole_optimizer(code_buf, code_pos);
@@ -29684,7 +29689,7 @@ static int craft_pe32plus(const char *output_path, uint16_t subsystem) {
     uint16_t machine = 0x8664; // AMD64
     uint16_t num_sections = 3; // .text, .rdata, .data
     uint16_t opt_hdr_sz = 240;
-    uint16_t chars = 0x0222;   // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE | DEBUG_STRIPPED
+    uint16_t chars = 0x0223;   // RELOCS_STRIPPED | EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE | DEBUG_STRIPPED
     memcpy(&header[0x84], &machine, 2);
     memcpy(&header[0x86], &num_sections, 2);
     memcpy(&header[0x94], &opt_hdr_sz, 2);
@@ -29698,7 +29703,7 @@ static int craft_pe32plus(const char *output_path, uint16_t subsystem) {
     uint16_t os_ver = 6;
     uint16_t sub_ver = 6;
     uint32_t hdr_sz = 0x400;
-    uint16_t dll_chars = 0x8160; // HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT | TERMINAL_SERVER_AWARE
+    uint16_t dll_chars = 0x8100; // NX_COMPAT | TERMINAL_SERVER_AWARE (fixed ImageBase)
     uint64_t stack_res = 0x100000;
     uint64_t stack_com = 0x1000;
     uint64_t heap_res = 0x100000;
@@ -30269,6 +30274,7 @@ static int emit_arm64_program(uint32_t *arm_code, int max_words, int *out_arm_po
                               int is_darwin) {
     int arm_pos = 0;
     NthIRProgram *p = &global_ir_prog;
+    nth_ir_demote_phis(p);
     int num_funcs = 0;
     for (int i = 0; i < p->count; i++) {
         if (p->insts[i].op == IR_FUNC_BEGIN) num_funcs++;

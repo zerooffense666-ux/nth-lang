@@ -93,7 +93,7 @@ def main():
         assert qbytes[:4] == b"\x7fELF" and qbytes[4] == 1, "Expected 32-bit ELF wrapper"
         q_machine = struct.unpack_from("<H", qbytes, 18)[0]
         q_entry, q_phoff = struct.unpack_from("<II", qbytes, 24)
-        assert q_machine == 3 and q_entry == 0x00090010
+        assert q_machine == 3 and q_entry == 0x00300010
         mb1_magic, mb1_flags, mb1_chk = struct.unpack_from("<III", qbytes, 0x1000)
         assert mb1_magic == 0x1BADB002
         assert ((mb1_magic + mb1_flags + mb1_chk) & 0xFFFFFFFF) == 0
@@ -102,17 +102,17 @@ def main():
         tramp_bytes = qbytes[0x1010 : 0x1000 + p0_filesz]
         tramp_path = os.path.join(td, "tramp.bin")
         open(tramp_path, "wb").write(tramp_bytes)
-        od_tramp = run_cmd(["objdump", "-D", "-M", "intel", "-b", "binary", "-m", "i386", "--adjust-vma=0x90010", tramp_path])
+        od_tramp = run_cmd(["objdump", "-D", "-M", "intel", "-b", "binary", "-m", "i386", "--adjust-vma=0x300010", tramp_path])
         assert od_tramp.returncode == 0
         tdis = od_tramp.stdout.lower()
-        for pat in (r"mov\s+cr4,eax", r"mov\s+cr3,eax", r"\brdmsr\b", r"\bwrmsr\b", r"mov\s+cr0,eax", r"\blgdtd\b", r"jmp\s+0x8:0x900"):
+        for pat in (r"mov\s+cr4,eax", r"mov\s+cr3,eax", r"\brdmsr\b", r"\bwrmsr\b", r"mov\s+cr0,eax", r"\blgdtd\b", r"jmp\s+0x8:0x300"):
             assert re.search(pat, tdis), f"32->64 trampoline missing '{pat}':\n{tdis}"
 
         # Verify 64-bit jump stub and 64-bit GDT descriptors in trampoline
         m_lm = re.search(r"jmp\s+0x8:(0x[0-9a-f]+)", tdis)
         assert m_lm, "Could not locate far jump target in trampoline"
         lm64_addr = int(m_lm.group(1), 16)
-        lm64_off = lm64_addr - 0x00090010
+        lm64_off = lm64_addr - 0x00300010
         lm64_path = os.path.join(td, "lm64.bin")
         open(lm64_path, "wb").write(tramp_bytes[lm64_off : lm64_off + 36])
         od_lm = run_cmd(["objdump", "-D", "-M", "intel", "-b", "binary", "-m", "i386:x86-64", f"--adjust-vma={hex(lm64_addr)}", lm64_path])
@@ -123,10 +123,10 @@ def main():
         # Verify GDTR & GDT in trampoline
         m_gdtr = re.search(r"lgdtd\s+ds:(0x[0-9a-f]+)", tdis)
         assert m_gdtr
-        gdtr_off = int(m_gdtr.group(1), 16) - 0x00090010
+        gdtr_off = int(m_gdtr.group(1), 16) - 0x00300010
         gdt_lim, gdt_base = struct.unpack_from("<HI", tramp_bytes, gdtr_off)
         assert gdt_lim == 23
-        gdt_off = gdt_base - 0x00090010
+        gdt_off = gdt_base - 0x00300010
         g0, g1, g2 = struct.unpack_from("<QQQ", tramp_bytes, gdt_off)
         assert g0 == 0 and g1 == 0x00AF9A000000FFFF and g2 == 0x00AF92000000FFFF
 

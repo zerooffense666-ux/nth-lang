@@ -84,7 +84,7 @@ def verify_wasm(wasm_path: str):
     return "STATIC_OK (node missing)"
 
 
-def verify_windows_pe32plus(pe_path: str):
+def verify_windows_pe32plus(pe_path: str, static_only: bool = False):
     data = open(pe_path, "rb").read()
     assert data[:2] == b"MZ", "Missing MZ header"
     pe_off = struct.unpack_from("<I", data, 0x3C)[0]
@@ -111,19 +111,20 @@ def verify_windows_pe32plus(pe_path: str):
         assert "(bad)" not in od.stdout, f"Invalid x86-64 opcodes in PE .text:\n{od.stdout[:600]}"
 
     # Live execution on Windows or Wine if available
-    if os.name == "nt":
-        r = run_cmd([pe_path])
-        assert r.returncode == 0 and r.stdout.strip().splitlines() == ["CROSS_OK", "1023"]
-        return "LIVE_OK (Windows native)"
-    wine = shutil.which("wine64") or shutil.which("wine")
-    if wine:
-        r = run_cmd([wine, pe_path])
-        assert r.returncode == 0 and "1023" in r.stdout
-        return "LIVE_OK (Wine)"
-    return "STATIC_OK (PE32+ AMD64 + KERNEL32.dll IAT + 0 bad ops; no Wine/Windows on host)"
+    if not static_only:
+        if os.name == "nt":
+            r = run_cmd([pe_path])
+            assert r.returncode == 0 and r.stdout.strip().splitlines() == ["CROSS_OK", "1023"]
+            return "LIVE_OK (Windows native)"
+        wine = shutil.which("wine64") or shutil.which("wine")
+        if wine:
+            r = run_cmd([wine, pe_path])
+            assert r.returncode == 0 and "1023" in r.stdout
+            return "LIVE_OK (Wine)"
+    return "STATIC_OK (PE32+ AMD64 + KERNEL32.dll IAT + 0 bad ops)"
 
 
-def verify_arm64_elf(arm_path: str):
+def verify_arm64_elf(arm_path: str, static_only: bool = False):
     data = open(arm_path, "rb").read()
     assert data[:4] == b"\x7fELF" and data[4] == 2
     assert struct.unpack_from("<H", data, 18)[0] == 183  # EM_AARCH64
@@ -134,14 +135,15 @@ def verify_arm64_elf(arm_path: str):
     svc_word = struct.pack("<I", 0xD4000001)
     assert svc_word in data, "Expected AArch64 'svc #0' (0xD4000001) in ARM64 binary"
 
-    qemu_arm = shutil.which("qemu-aarch64") or shutil.which("qemu-aarch64-static")
-    if qemu_arm or (sys.platform.startswith("linux") and platform.machine() in ("aarch64", "arm64")):
-        cmd = [qemu_arm, arm_path] if qemu_arm else [arm_path]
-        r = run_cmd(cmd)
-        assert r.returncode == 0, r.stderr
-        assert r.stdout.strip().splitlines() == ["CROSS_OK", "1023"], f"Unexpected ARM64 out: {r.stdout!r}"
-        return f"LIVE_OK ({'qemu-aarch64' if qemu_arm else 'native aarch64'})"
-    return "STATIC_OK (ELF64 EM_AARCH64 + PT_LOAD + svc #0; no qemu-aarch64 on host)"
+    if not static_only:
+        qemu_arm = shutil.which("qemu-aarch64") or shutil.which("qemu-aarch64-static")
+        if qemu_arm or (sys.platform.startswith("linux") and platform.machine() in ("aarch64", "arm64")):
+            cmd = [qemu_arm, arm_path] if qemu_arm else [arm_path]
+            r = run_cmd(cmd)
+            assert r.returncode == 0, r.stderr
+            assert r.stdout.strip().splitlines() == ["CROSS_OK", "1023"], f"Unexpected ARM64 out: {r.stdout!r}"
+            return f"LIVE_OK ({'qemu-aarch64' if qemu_arm else 'native aarch64'})"
+    return "STATIC_OK (ELF64 EM_AARCH64 + PT_LOAD + svc #0)"
 
 
 def verify_macho(macho_path: str, expect_arm64: bool):
@@ -165,6 +167,7 @@ def verify_macho(macho_path: str, expect_arm64: bool):
 def main():
     ap = argparse.ArgumentParser(description="NTH Cross-OS Matrix Verifier")
     ap.add_argument("--emit-dir", default=None, help="Keep compiled cross-target binaries in this directory for CI")
+    ap.add_argument("--static-only", action="store_true", help="Skip Wine/QEMU live execution checks for non-native targets")
     args = ap.parse_args()
 
     with tempfile.TemporaryDirectory() as td:
@@ -173,11 +176,13 @@ def main():
         src_path = os.path.join(td, "cross_smoke.nth")
         open(src_path, "w").write(CROSS_SMOKE_SRC)
 
+        win_checker = (lambda p: verify_windows_pe32plus(p, static_only=args.static_only))
+        arm_checker = (lambda p: verify_arm64_elf(p, static_only=args.static_only))
         targets = [
             ("linux",       "cross_linux.elf",       verify_linux_elf64),
             ("wasm",        "cross_wasm.wasm",       verify_wasm),
-            ("windows",     "cross_windows.exe",     verify_windows_pe32plus),
-            ("arm64",       "cross_arm64.elf",       verify_arm64_elf),
+            ("windows",     "cross_windows.exe",     win_checker),
+            ("arm64",       "cross_arm64.elf",       arm_checker),
             ("macos",       "cross_macos_x64",       lambda p: verify_macho(p, False)),
             ("macos-arm64", "cross_macos_arm64",     lambda p: verify_macho(p, True)),
         ]

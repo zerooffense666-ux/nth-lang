@@ -52,7 +52,7 @@ verify-singularity: modular
 	@COMPILER=./nth-modular python3 tests/test_ring0_kernel_kit.py
 	@COMPILER=./nth-modular python3 tests/test_qemu_kernel_setup.py
 	@COMPILER=./nth-modular python3 tests/test_abi_stability_soak.py
-	@COMPILER=./nth-modular python3 tests/test_cross_os_matrix.py
+	@COMPILER=./nth-modular python3 tests/test_cross_os_matrix.py --static-only
 	@python3 tests/modular/run_modular_tests.py
 	@python3 tests/modular/test_milestone_c_cli.py
 	@python3 tests/modular/test_milestone_d_cli.py

@@ -160,20 +160,20 @@ def build_32to64_trampoline(base_addr: int, kernel_entry: int, pre_pm32: bytes =
 def build_multiboot1_qemu_elf(kernel: dict, out_path: str):
     """
     Build an ELF32 Multiboot1 wrapper loadable directly by `qemu-system-x86_64 -kernel`.
-    PT_LOAD[0] -> 0x00090000 (Multiboot1 header + 32->64 trampoline)
+    PT_LOAD[0] -> 0x00300000 (Multiboot1 header + 32->64 trampoline, >=1MiB for QEMU -kernel)
     PT_LOAD[1] -> kernel['base_vaddr'] (0x100000 NTH kernel ELF image)
     """
     mb1_magic = 0x1BADB002
     mb1_flags = 0x00000003
     mb1_chk = (0 - (mb1_magic + mb1_flags)) & 0xFFFFFFFF
 
-    tramp_vaddr = 0x00090000
-    entry_vaddr = 0x00090010
+    tramp_vaddr = 0x00300000
+    entry_vaddr = 0x00300010
     tramp_code = build_32to64_trampoline(entry_vaddr, kernel["entry"])
 
     seg0 = bytearray()
     seg0 += p32(mb1_magic) + p32(mb1_flags) + p32(mb1_chk)
-    seg0 += b"\x90" * 4  # align entry to 0x90010
+    seg0 += b"\x90" * 4  # align entry to 0x300010
     seg0 += tramp_code
 
     hdr_sz = 52 + 2 * 32  # ELF32 Ehdr + 2 x Phdr32
