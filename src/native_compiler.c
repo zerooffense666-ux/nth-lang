@@ -5138,7 +5138,17 @@ static void emit_gui_alloc(void) {
     emit_pop_reg(R12);
 }
 
+static int emit_gui_fb_null_guard(void) {
+    /* cmp rdi, 0x1000; jb rel32 -> skip framebuffer dereference on NULL/uninitialized fb */
+    emit_byte(0x48); emit_byte(0x81); emit_byte(0xFF); emit_i32(0x1000);
+    emit_byte(0x0F); emit_byte(0x82);
+    int jb_bad = code_pos;
+    emit_i32(0);
+    return jb_bad;
+}
+
 static void emit_gui_clear(void) {
+    int jb_bad = emit_gui_fb_null_guard();
     emit_push_reg(RDI);
     emit_push_reg(RCX);
     emit_mov_reg_reg(RCX, RSI);
@@ -5147,10 +5157,13 @@ static void emit_gui_clear(void) {
     emit_byte(0xF3); emit_byte(0xAB); // rep stosd
     emit_pop_reg(RCX);
     emit_pop_reg(RDI);
+    patch_i32(jb_bad, code_pos - (jb_bad + 4));
     emit_mov_reg_imm32(RAX, 0);
 }
 
 static void emit_gui_pixel(void) {
+    int jb_bad = emit_gui_fb_null_guard();
+
     // Unsigned bounds check: 0 <= x < w
     emit_byte(0x48); emit_byte(0x39); emit_byte(0xF2); // cmp rdx, rsi
     emit_byte(0x73); int jae_x = code_pos; emit_byte(0);
@@ -5169,6 +5182,7 @@ static void emit_gui_pixel(void) {
 
     code_buf[jae_x] = (uint8_t)(code_pos - (jae_x + 1));
     code_buf[jae_y] = (uint8_t)(code_pos - (jae_y + 1));
+    patch_i32(jb_bad, code_pos - (jb_bad + 4));
     emit_mov_reg_imm32(RAX, 0);
 }
 
@@ -5188,6 +5202,7 @@ static void emit_gui_rect(void) {
     emit_pop_reg(RDI);          // fb
 
     emit_push_reg(RBX);
+    int jb_bad = emit_gui_fb_null_guard();
     emit_xor_rax_rax(); // j = 0
     int row_loop = code_pos;
     emit_cmp_reg_reg(RAX, R14);
@@ -5230,6 +5245,7 @@ static void emit_gui_rect(void) {
     emit_byte(0xEB); emit_byte((uint8_t)((row_loop - (code_pos + 1)) & 0xFF));
     code_buf[jge_done] = (uint8_t)(code_pos - (jge_done + 1));
 
+    patch_i32(jb_bad, code_pos - (jb_bad + 4));
     emit_pop_reg(RBX);
     emit_pop_reg(R15);
     emit_pop_reg(R14);
