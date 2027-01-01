@@ -460,6 +460,55 @@ fn dwarf_add_function_full(ctx: DwarfContext, name: str, entry_off: int, end_off
     ctx.functions.append(f)
     return f
 
+fn dwarf_line_addr(e: DwarfLineEntry): int:
+    return e.address
+
+fn dwarf_line_num(e: DwarfLineEntry): int:
+    return e.line
+
+fn dwarf_line_col(e: DwarfLineEntry): int:
+    return e.column
+
+fn dwarf_line_file(e: DwarfLineEntry): int:
+    return e.file_id
+
+fn dwarf_line_pe(e: DwarfLineEntry): int:
+    return e.prologue_end
+
+fn dwarf_file_name(fe: DwarfFileEntry): str:
+    return fe.file_name
+
+fn dwarf_file_dir(fe: DwarfFileEntry): int:
+    return fe.dir_index
+
+fn dwarf_file_mtime(fe: DwarfFileEntry): int:
+    return fe.mtime
+
+fn dwarf_file_size(fe: DwarfFileEntry): int:
+    return fe.file_size
+
+fn dwarf_fn_name(f: DwarfFuncEntry): str:
+    return f.name
+
+fn dwarf_fn_entry_off(f: DwarfFuncEntry): int:
+    return f.entry_offset
+
+fn dwarf_fn_end_off(f: DwarfFuncEntry): int:
+    return f.end_offset
+
+fn dwarf_fn_decl_file(f: DwarfFuncEntry): int:
+    return f.decl_file
+
+fn dwarf_fn_decl_line(f: DwarfFuncEntry): int:
+    return f.decl_line
+
+fn dwarf_fn_params(f: DwarfFuncEntry): array:
+    return f.params
+
+fn dwarf_fn_vars(f: DwarfFuncEntry): array:
+    return f.vars
+
+
 fn dwarf_add_variable(ctx: DwarfContext, name: str, type_name: str, fbreg_offset: int):
     v = DwarfVarEntry(name, type_name, fbreg_offset, 0, 0, 1, 1)
     ctx.global_vars.append(v)
@@ -828,10 +877,10 @@ fn craft_dwarf_debug_line(ctx: DwarfContext): array:
     f_cnt = len(ctx.files)
     while f_idx < f_cnt:
         fe = ctx.files[f_idx]
-        dwarf_emit_string(buf, fe.file_name)
-        dwarf_emit_uleb128(buf, fe.dir_index)
-        dwarf_emit_uleb128(buf, fe.mtime)
-        dwarf_emit_uleb128(buf, fe.file_size)
+        dwarf_emit_string(buf, dwarf_file_name(fe))
+        dwarf_emit_uleb128(buf, dwarf_file_dir(fe))
+        dwarf_emit_uleb128(buf, dwarf_file_mtime(fe))
+        dwarf_emit_uleb128(buf, dwarf_file_size(fe))
         f_idx = f_idx + 1
     bb_append(buf, 0) // End of file names table
 
@@ -856,25 +905,28 @@ fn craft_dwarf_debug_line(ctx: DwarfContext): array:
         li = 0
         while li < l_cnt:
             entry = ctx.line_entries[li]
-            next_pc = entry.address
-            target_line = entry.line
+            next_pc = dwarf_line_addr(entry)
+            target_line = dwarf_line_num(entry)
+            entry_file = dwarf_line_file(entry)
+            entry_col = dwarf_line_col(entry)
+            entry_pe = dwarf_line_pe(entry)
             if target_line <= 0:
                 target_line = 1
 
             // Check file switch
-            if entry.file_id != cur_file and entry.file_id > 0:
+            if entry_file != cur_file and entry_file > 0:
                 bb_append(buf, DW_LNS_set_file)
-                dwarf_emit_uleb128(buf, entry.file_id)
-                cur_file = entry.file_id
+                dwarf_emit_uleb128(buf, entry_file)
+                cur_file = entry_file
 
             // Check column switch
-            if entry.column != cur_col and entry.column > 0:
+            if entry_col != cur_col and entry_col > 0:
                 bb_append(buf, DW_LNS_set_column)
-                dwarf_emit_uleb128(buf, entry.column)
-                cur_col = entry.column
+                dwarf_emit_uleb128(buf, entry_col)
+                cur_col = entry_col
 
             // Check prologue end
-            if entry.prologue_end == 1:
+            if entry_pe == 1:
                 bb_append(buf, DW_LNS_set_prologue_end)
 
             pc_delta = 0
@@ -1062,36 +1114,47 @@ fn craft_dwarf_debug_info(ctx: DwarfContext, entry_vaddr: int, code_size: int): 
         vi = vi + 1
 
     // 11. Subprograms DIEs (Functions)
-    // 11.1 Main function DIE
-    main_name_off = dwarf_strpool_add(ctx.str_pool, "main")
-    dwarf_emit_uleb128(buf, 3) // Abbrev 3: subprogram without children
-    dwarf_emit_u32(buf, main_name_off)
-    bb_append(buf, 1) // decl_file: 1
-    dwarf_emit_u16(buf, 1) // decl_line: 1
-    dwarf_emit_u64(buf, ctx.low_pc)
-    dwarf_emit_u64(buf, ctx.high_pc)
+    f_cnt = len(ctx.functions)
+    has_main = 0
+    m_i = 0
+    while m_i < f_cnt:
+        if dwarf_str_eq(dwarf_fn_name(ctx.functions[m_i]), "main") == 1:
+            has_main = 1
+        m_i = m_i + 1
+    if has_main == 0:
+        // Fallback Main function DIE for top-level entry when no explicit fn main() exists
+        main_name_off = dwarf_strpool_add(ctx.str_pool, "main")
+        dwarf_emit_uleb128(buf, 3) // Abbrev 3: subprogram without children
+        dwarf_emit_u32(buf, main_name_off)
+        bb_append(buf, 1) // decl_file: 1
+        dwarf_emit_u16(buf, 1) // decl_line: 1
+        dwarf_emit_u64(buf, ctx.low_pc)
+        dwarf_emit_u64(buf, ctx.high_pc)
 
     // 11.2 User functions from context
     fi = 0
-    f_cnt = len(ctx.functions)
     while fi < f_cnt:
         fn_entry = ctx.functions[fi]
-        fn_name_off = dwarf_strpool_add(ctx.str_pool, fn_entry.name)
-        fn_low = entry_vaddr + fn_entry.entry_offset
-        fn_high = entry_vaddr + fn_entry.end_offset
+        fn_name_off = dwarf_strpool_add(ctx.str_pool, dwarf_fn_name(fn_entry))
+        fn_low = entry_vaddr + dwarf_fn_entry_off(fn_entry)
+        fn_high = entry_vaddr + dwarf_fn_end_off(fn_entry)
+        fn_dfile = dwarf_fn_decl_file(fn_entry)
+        fn_dline = dwarf_fn_decl_line(fn_entry)
+        fn_params = dwarf_fn_params(fn_entry)
+        fn_vars = dwarf_fn_vars(fn_entry)
         if fn_high <= fn_low:
             fn_high = fn_low + 64
 
         has_locals = 0
-        if len(fn_entry.params) > 0 or len(fn_entry.vars) > 0:
+        if len(fn_params) > 0 or len(fn_vars) > 0:
             has_locals = 1
 
         if has_locals == 1:
             // Abbrev 2: subprogram with children
             dwarf_emit_uleb128(buf, 2)
             dwarf_emit_u32(buf, fn_name_off)
-            bb_append(buf, fn_entry.decl_file)
-            dwarf_emit_u16(buf, fn_entry.decl_line)
+            bb_append(buf, fn_dfile)
+            dwarf_emit_u16(buf, fn_dline)
             dwarf_emit_u64(buf, fn_low)
             dwarf_emit_u64(buf, fn_high)
             // Frame base: DW_OP_fbreg (0x91, 0)
@@ -1102,9 +1165,9 @@ fn craft_dwarf_debug_info(ctx: DwarfContext, entry_vaddr: int, code_size: int): 
 
             // Emit formal parameters (Abbrev 4)
             pi = 0
-            p_cnt = len(fn_entry.params)
+            p_cnt = len(fn_params)
             while pi < p_cnt:
-                param = fn_entry.params[pi]
+                param = fn_params[pi]
                 p_name_off = dwarf_strpool_add(ctx.str_pool, param.name)
                 dwarf_emit_uleb128(buf, 4)
                 dwarf_emit_u32(buf, p_name_off)
@@ -1119,9 +1182,9 @@ fn craft_dwarf_debug_info(ctx: DwarfContext, entry_vaddr: int, code_size: int): 
 
             // Emit local variables (Abbrev 5)
             lvi = 0
-            lv_cnt = len(fn_entry.vars)
+            lv_cnt = len(fn_vars)
             while lvi < lv_cnt:
-                lvar = fn_entry.vars[lvi]
+                lvar = fn_vars[lvi]
                 lv_name_off = dwarf_strpool_add(ctx.str_pool, lvar.name)
                 dwarf_emit_uleb128(buf, 5)
                 dwarf_emit_u32(buf, lv_name_off)
@@ -1139,8 +1202,8 @@ fn craft_dwarf_debug_info(ctx: DwarfContext, entry_vaddr: int, code_size: int): 
             // Abbrev 3: subprogram without children
             dwarf_emit_uleb128(buf, 3)
             dwarf_emit_u32(buf, fn_name_off)
-            bb_append(buf, fn_entry.decl_file)
-            dwarf_emit_u16(buf, fn_entry.decl_line)
+            bb_append(buf, fn_dfile)
+            dwarf_emit_u16(buf, fn_dline)
             dwarf_emit_u64(buf, fn_low)
             dwarf_emit_u64(buf, fn_high)
 

@@ -3765,10 +3765,11 @@ fn x86_emit_object(e: X86Emitter, prog: NthIRProgram): array:
     while i < prog.count:
         e.cur_inst_idx = i
         d_inst = prog.insts[i]
-        d_op = d_inst.op
+        d_op = ir_inst_get_op(d_inst)
+        d_line = ir_inst_get_line(d_inst)
         d_pc = len(e.code)
         if d_op == IR_FUNC_BEGIN:
-            dbg_cur_fn = d_inst.label
+            dbg_cur_fn = ir_inst_get_label(d_inst)
             dbg_cur_fn_off = d_pc
         elif d_op == IR_FUNC_END:
             if dbg_cur_fn != "" and dbg_cur_fn_off >= 0:
@@ -3777,11 +3778,11 @@ fn x86_emit_object(e: X86Emitter, prog: NthIRProgram): array:
                 g_x86_dbg_fn_ends.append(d_pc)
             dbg_cur_fn = ""
             dbg_cur_fn_off = -1
-        elif d_inst.line > 0 and d_op != IR_NOP and d_op != IR_LABEL and d_op != IR_JUMP and d_op != IR_PGO_PROBE:
-            if d_inst.line != dbg_last_line and d_pc >= dbg_last_pc:
+        elif d_line > 0 and d_op != IR_NOP and d_op != IR_LABEL and d_op != IR_JUMP and d_op != IR_PGO_PROBE:
+            if d_line != dbg_last_line and d_pc >= dbg_last_pc:
                 g_x86_dbg_line_pcs.append(d_pc)
-                g_x86_dbg_lines.append(d_inst.line)
-                dbg_last_line = d_inst.line
+                g_x86_dbg_lines.append(d_line)
+                dbg_last_line = d_line
                 dbg_last_pc = d_pc
         x86_emit_inst(e, d_inst)
         if d_op == IR_FUNC_END and len(g_x86_dbg_fn_ends) > 0:

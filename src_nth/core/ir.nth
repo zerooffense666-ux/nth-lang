@@ -190,6 +190,9 @@ fn ir_inst_get_label(inst: NthIRInst): str:
 fn ir_inst_get_args(inst: NthIRInst): array:
     return inst.args
 
+fn ir_inst_get_line(inst: NthIRInst): int:
+    return inst.line
+
 fn ir_pipe_get(tbl: str, want: int): str:
     n = len(tbl)
     idx = 0
