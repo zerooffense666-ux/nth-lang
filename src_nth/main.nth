@@ -199,6 +199,19 @@ fn compile_pipeline(source_path: str, output_path: str, target_name: str, opt_le
         x86_set_kernel_mode(0)
         code_bytes = x86_codegen_program(ir_prog)
         ctx = dwarf_context_new(source_path, base_dir)
+        d_lpcs = x86_get_dbg_line_pcs()
+        d_lnums = x86_get_dbg_lines()
+        d_li = 0
+        while d_li < len(d_lpcs):
+            dwarf_add_line_entry(ctx, 0x4000B0 + d_lpcs[d_li], d_lnums[d_li], 1)
+            d_li = d_li + 1
+        d_fnames = x86_get_dbg_fn_names()
+        d_fstarts = x86_get_dbg_fn_starts()
+        d_fends = x86_get_dbg_fn_ends()
+        d_fi = 0
+        while d_fi < len(d_fnames):
+            dwarf_add_function(ctx, d_fnames[d_fi], d_fstarts[d_fi], d_fends[d_fi])
+            d_fi = d_fi + 1
         secs = craft_dwarf_all_sections(ctx, 0x4000B0, len(code_bytes))
         craft_elf64_binary_with_dwarf(code_bytes, secs.info, secs.abbrev, secs.line, secs.str_pool, output_path)
     else:
@@ -209,6 +222,19 @@ fn compile_pipeline(source_path: str, output_path: str, target_name: str, opt_le
             craft_elf64_dynamic_binary(code_bytes, output_path)
         else:
             ctx = dwarf_context_new(source_path, base_dir)
+            d_lpcs2 = x86_get_dbg_line_pcs()
+            d_lnums2 = x86_get_dbg_lines()
+            d_li2 = 0
+            while d_li2 < len(d_lpcs2):
+                dwarf_add_line_entry(ctx, 0x4000B0 + d_lpcs2[d_li2], d_lnums2[d_li2], 1)
+                d_li2 = d_li2 + 1
+            d_fnames2 = x86_get_dbg_fn_names()
+            d_fstarts2 = x86_get_dbg_fn_starts()
+            d_fends2 = x86_get_dbg_fn_ends()
+            d_fi2 = 0
+            while d_fi2 < len(d_fnames2):
+                dwarf_add_function(ctx, d_fnames2[d_fi2], d_fstarts2[d_fi2], d_fends2[d_fi2])
+                d_fi2 = d_fi2 + 1
             secs = craft_dwarf_all_sections(ctx, 0x4000B0, len(code_bytes))
             craft_elf64_binary_with_dwarf(code_bytes, secs.info, secs.abbrev, secs.line, secs.str_pool, output_path)
 

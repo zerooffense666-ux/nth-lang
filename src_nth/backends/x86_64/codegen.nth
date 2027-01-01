@@ -3659,8 +3659,16 @@ fn x86_init_emitter(e: X86Emitter, prog: NthIRProgram):
         g_ra_remat_val.append(0)
         vi = vi + 1
 
+global g_x86_dbg_line_pcs = []
+global g_x86_dbg_lines = []
+global g_x86_dbg_fn_names = []
+global g_x86_dbg_fn_starts = []
+global g_x86_dbg_fn_ends = []
+
 fn x86_emit_object(e: X86Emitter, prog: NthIRProgram): array:
-    global g_ra, g_x86_kernel_mode, g_x86_exported_names, g_x86_exported_offs, g_x86_text_only_len, g_x86_needs_ffi, IR_FUNC_BEGIN, IR_FUNC_END, IR_STORE_VAR, IR_LOAD_VAR
+    global g_ra, g_x86_kernel_mode, g_x86_exported_names, g_x86_exported_offs, g_x86_text_only_len, g_x86_needs_ffi
+    global g_x86_dbg_line_pcs, g_x86_dbg_lines, g_x86_dbg_fn_names, g_x86_dbg_fn_starts, g_x86_dbg_fn_ends
+    global IR_FUNC_BEGIN, IR_FUNC_END, IR_STORE_VAR, IR_LOAD_VAR, IR_NOP, IR_LABEL, IR_JUMP, IR_PGO_PROBE
     x86_init_emitter(e, prog)
 
     // Register 'args' global early so argv array is always available
@@ -3749,10 +3757,35 @@ fn x86_emit_object(e: X86Emitter, prog: NthIRProgram): array:
         x86_emit_qword(e, args_gaddr)
         x86_emit_bytes(e, [0x48, 0x89, 0x03])                   // mov [rbx], rax
 
+    dbg_last_line = -1
+    dbg_last_pc = -1
+    dbg_cur_fn = ""
+    dbg_cur_fn_off = -1
     i = 0
     while i < prog.count:
         e.cur_inst_idx = i
-        x86_emit_inst(e, prog.insts[i])
+        d_inst = prog.insts[i]
+        d_op = d_inst.op
+        d_pc = len(e.code)
+        if d_op == IR_FUNC_BEGIN:
+            dbg_cur_fn = d_inst.label
+            dbg_cur_fn_off = d_pc
+        elif d_op == IR_FUNC_END:
+            if dbg_cur_fn != "" and dbg_cur_fn_off >= 0:
+                g_x86_dbg_fn_names.append(dbg_cur_fn)
+                g_x86_dbg_fn_starts.append(dbg_cur_fn_off)
+                g_x86_dbg_fn_ends.append(d_pc)
+            dbg_cur_fn = ""
+            dbg_cur_fn_off = -1
+        elif d_inst.line > 0 and d_op != IR_NOP and d_op != IR_LABEL and d_op != IR_JUMP and d_op != IR_PGO_PROBE:
+            if d_inst.line != dbg_last_line and d_pc >= dbg_last_pc:
+                g_x86_dbg_line_pcs.append(d_pc)
+                g_x86_dbg_lines.append(d_inst.line)
+                dbg_last_line = d_inst.line
+                dbg_last_pc = d_pc
+        x86_emit_inst(e, d_inst)
+        if d_op == IR_FUNC_END and len(g_x86_dbg_fn_ends) > 0:
+            g_x86_dbg_fn_ends[len(g_x86_dbg_fn_ends) - 1] = len(e.code)
         i = i + 1
 
     top_bytes = ((e.top_slot_cnt + 9) / 2) * 16
@@ -3819,7 +3852,33 @@ fn x86_emit_object(e: X86Emitter, prog: NthIRProgram): array:
 fn x86_finalize(e: X86Emitter): int:
     return len(e.code)
 
+fn x86_get_dbg_line_pcs(): array:
+    global g_x86_dbg_line_pcs
+    return g_x86_dbg_line_pcs
+
+fn x86_get_dbg_lines(): array:
+    global g_x86_dbg_lines
+    return g_x86_dbg_lines
+
+fn x86_get_dbg_fn_names(): array:
+    global g_x86_dbg_fn_names
+    return g_x86_dbg_fn_names
+
+fn x86_get_dbg_fn_starts(): array:
+    global g_x86_dbg_fn_starts
+    return g_x86_dbg_fn_starts
+
+fn x86_get_dbg_fn_ends(): array:
+    global g_x86_dbg_fn_ends
+    return g_x86_dbg_fn_ends
+
 fn x86_codegen_program(prog: NthIRProgram): array:
+    global g_x86_dbg_line_pcs, g_x86_dbg_lines, g_x86_dbg_fn_names, g_x86_dbg_fn_starts, g_x86_dbg_fn_ends
+    g_x86_dbg_line_pcs = []
+    g_x86_dbg_lines = []
+    g_x86_dbg_fn_names = []
+    g_x86_dbg_fn_starts = []
+    g_x86_dbg_fn_ends = []
     e = X86Emitter([], [], [], [], [], [], 0, [], hash_map_new(1024), [], [], hash_map_new(1024), [], [], [], hash_map_new(1024), [], [], [], 1, 0, [], [], 1, 0, 0, 0, [], [], [], 0, 0)
     return x86_emit_object(e, prog)
 
