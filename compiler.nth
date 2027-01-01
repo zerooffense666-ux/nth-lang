@@ -1808,6 +1808,7 @@ fn compile_file(input_path, output_path, target_mode):
                 scan_idx = scan_idx + 1
     src_idx = 0
     statements_compiled = 0
+    compile_err = 0
 
     // Parse source code statements
     while src_idx < bytes_read:
@@ -3295,32 +3296,26 @@ fn compile_file(input_path, output_path, target_mode):
                 statements_compiled = statements_compiled + 1
             else:
                 print_msg("[NTH Stage-2] Syntax Error: Invalid syntax after identifier.")
-                raw.free(src_buf)
-                raw.free(bin_buf)
-                raw.free(sym_names)
-                raw.free(sym_offsets)
-                raw.free(fn_names)
-                raw.free(fn_offsets)
-                raw.free(fn_param_counts)
-                raw.free(call_fixups)
-                raw.free(fixup_meta)
-                raw.free(defer_starts)
-                raw.free(defer_ends)
-                return -1
+                compile_err = 1
+                src_idx = bytes_read
         else:
             print_msg("[NTH Stage-2] Syntax Error: Unexpected token or statement.")
-            raw.free(src_buf)
-            raw.free(bin_buf)
-            raw.free(sym_names)
-            raw.free(sym_offsets)
-            raw.free(fn_names)
-            raw.free(fn_offsets)
-            raw.free(fn_param_counts)
-            raw.free(call_fixups)
-            raw.free(fixup_meta)
-            raw.free(defer_starts)
-            raw.free(defer_ends)
-            return -1
+            compile_err = 1
+            src_idx = bytes_read
+
+    if compile_err == 1:
+        raw.free(src_buf)
+        raw.free(bin_buf)
+        raw.free(sym_names)
+        raw.free(sym_offsets)
+        raw.free(fn_names)
+        raw.free(fn_offsets)
+        raw.free(fn_param_counts)
+        raw.free(call_fixups)
+        raw.free(fixup_meta)
+        raw.free(defer_starts)
+        raw.free(defer_ends)
+        return -1
 
     // Epilogue based on target
     if target_mode == 0:
