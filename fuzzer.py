@@ -23,7 +23,7 @@ def disable_core_dump():
     except Exception:
         pass
 
-DANGEROUS_TOKENS = ("syscall", "poke", "raw.", "file.", "os.", "exec", "system", "unlink", "rmdir")
+DANGEROUS_TOKENS = ("syscall", "poke", "raw.", "file.", "os.", "exec", "system", "unlink", "rmdir", "mmio.", "asm(")
 
 KEYWORDS = [
     "fn", "mk", "def", "if", "elif", "else", "while", "for", "in",
