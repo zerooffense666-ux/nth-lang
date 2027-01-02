@@ -56,6 +56,13 @@ global AST_EXPR_LAMBDA = 45
 global AST_EXPR_YIELD = 46
 global AST_EXPR_AWAIT = 47
 global AST_STMT_UNSAFE = 48
+global AST_STMT_TRANSACT = 49
+global AST_STMT_ROLLBACK = 50
+global AST_STMT_WITHIN = 51
+global AST_STMT_RETRY = 52
+global AST_STMT_FAIL = 53
+global AST_STMT_EPHEMERAL = 54
+global AST_STMT_PAR_FOR = 55
 
 struct AstNode:
     kind: int
@@ -83,50 +90,34 @@ struct AstProgram:
     decls: array
     stmts: array
 
+global g_ast_empty_arr = []
+
 fn ast_node_new(kind: int, line: int, col: int): AstNode:
     return AstNode(kind, line, col, 0, "", 0, 0, [], [], [], [], [], [], [], "", "", 0, [], [])
 
 fn ast_make_lit_int(val: int, line: int, col: int): AstNode:
-    global AST_EXPR_LIT_INT, TYPE_INT
-    n = ast_node_new(AST_EXPR_LIT_INT, line, col)
-    n.val_int = val
-    n.val_type = TYPE_INT
-    return n
+    global AST_EXPR_LIT_INT, TYPE_INT, g_ast_empty_arr
+    return AstNode(AST_EXPR_LIT_INT, line, col, val, "", TYPE_INT, 0, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, "", "", 0, g_ast_empty_arr, g_ast_empty_arr)
 
 fn ast_make_lit_str(s: str, line: int, col: int): AstNode:
-    global AST_EXPR_LIT_STR, TYPE_STR
-    n = ast_node_new(AST_EXPR_LIT_STR, line, col)
-    n.val_str = s
-    n.val_type = TYPE_STR
-    return n
+    global AST_EXPR_LIT_STR, TYPE_STR, g_ast_empty_arr
+    return AstNode(AST_EXPR_LIT_STR, line, col, 0, s, TYPE_STR, 0, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, "", "", 0, g_ast_empty_arr, g_ast_empty_arr)
 
 fn ast_make_ident(name: str, line: int, col: int): AstNode:
-    global AST_EXPR_IDENT
-    n = ast_node_new(AST_EXPR_IDENT, line, col)
-    n.name = name
-    return n
+    global AST_EXPR_IDENT, g_ast_empty_arr
+    return AstNode(AST_EXPR_IDENT, line, col, 0, "", 0, 0, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, name, "", 0, g_ast_empty_arr, g_ast_empty_arr)
 
 fn ast_make_binary(op: int, left: AstNode, right: AstNode, line: int, col: int): AstNode:
-    global AST_EXPR_BINARY
-    n = ast_node_new(AST_EXPR_BINARY, line, col)
-    n.op = op
-    n.left_node.append(left)
-    n.right_node.append(right)
-    return n
+    global AST_EXPR_BINARY, g_ast_empty_arr
+    return AstNode(AST_EXPR_BINARY, line, col, 0, "", 0, op, [left], [right], g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, "", "", 0, g_ast_empty_arr, g_ast_empty_arr)
 
 fn ast_make_unary(op: int, target: AstNode, line: int, col: int): AstNode:
-    global AST_EXPR_UNARY
-    n = ast_node_new(AST_EXPR_UNARY, line, col)
-    n.op = op
-    n.left_node.append(target)
-    return n
+    global AST_EXPR_UNARY, g_ast_empty_arr
+    return AstNode(AST_EXPR_UNARY, line, col, 0, "", 0, op, [target], g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, "", "", 0, g_ast_empty_arr, g_ast_empty_arr)
 
 fn ast_make_call(callee: str, args: array, line: int, col: int): AstNode:
-    global AST_EXPR_CALL
-    n = ast_node_new(AST_EXPR_CALL, line, col)
-    n.name = callee
-    n.args = args
-    return n
+    global AST_EXPR_CALL, g_ast_empty_arr
+    return AstNode(AST_EXPR_CALL, line, col, 0, "", 0, 0, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, args, callee, "", 0, g_ast_empty_arr, g_ast_empty_arr)
 
 fn ast_make_assign(target: str, expr: AstNode, line: int, col: int): AstNode:
     global AST_STMT_ASSIGN

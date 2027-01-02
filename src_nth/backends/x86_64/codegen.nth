@@ -77,6 +77,8 @@ global g_x86_colored_total = 0
 global g_x86_spilled_total = 0
 global g_ra_remat_ep = []
 global g_ra_remat_val = []
+global g_ra_def_ep = []
+global g_ra_def_cnt = []
 
 fn x86_needs_dynamic_ffi(): int:
     global g_x86_needs_ffi
@@ -158,6 +160,75 @@ fn x86_emit_bytes(e: X86Emitter, b_arr: array):
         e.code.append(b_arr[i] & 0xFF)
         i = i + 1
 
+fn x86_hex_nib(c: int): int:
+    if c >= 48 and c <= 57:
+        return c - 48
+    if c >= 65 and c <= 70:
+        return c - 55
+    if c >= 97 and c <= 102:
+        return c - 87
+    return 0
+
+fn x86_emit_hex(e: X86Emitter, hx: int):
+    i = 0
+    while 1 == 1:
+        c0 = peek(hx + i) & 255
+        if c0 == 0:
+            break
+        c1 = peek(hx + i + 1) & 255
+        if c1 == 0:
+            break
+        e.code.append((x86_hex_nib(c0) << 4) | x86_hex_nib(c1))
+        i = i + 2
+
+fn x86_emit_supercharger_simd(e: X86Emitter):
+    x86_add_label(e, "simd.fma_available")
+    x86_emit_hex(e, "53B80100000031C90FA2C1E90C89C883E0015BC3")
+    x86_add_label(e, "simd.avx512_available")
+    x86_emit_hex(e, "53B80700000031C90FA2C1EB1089D883E0015BC3")
+    x86_add_label(e, "simd.vnni_available")
+    x86_emit_hex(e, "53B80700000031C90FA2F7C1000800007517B807000000B9010000000FA2A910000000750431C05BC3B8010000005BC3")
+    x86_add_label(e, "simd.cores")
+    x86_emit_hex(e, "554889E54881EC800000004889E731C0B910000000F348ABB8CC00000031FFBE800000004889E20F054885C07E484989C34981FB800000007E0749C7C38000000031C94531C04539D87D1E4E0FB60C044D85C9740F4D89CA4983E2014C01D149D1E9EBEC41FFC0EBDD4885C974084889C84889EC5DC3B8010000004889EC5DC3")
+    x86_add_label(e, "simd.f32x4_dot")
+    x86_emit_hex(e, "0F10070F5906F20F7CC0F20F7CC0F30F5AC066480F7EC0C3")
+    x86_add_label(e, "simd.dot")
+    x86_emit_hex(e, "0F57C04831C94839D17D13F30F100C8FF30F590C8EF30F58C148FFC1EBE8F30F5AC066480F7EC0C3")
+    x86_add_label(e, "simd.f32x8_add")
+    x86_emit_hex(e, "C5FC1006C5FC5802C5FC1107C5F8774889F8C3")
+    x86_add_label(e, "simd.f32x8_sub")
+    x86_emit_hex(e, "C5FC1006C5FC5C02C5FC1107C5F8774889F8C3")
+    x86_add_label(e, "simd.f32x8_mul")
+    x86_emit_hex(e, "C5FC1006C5FC5902C5FC1107C5F8774889F8C3")
+    x86_add_label(e, "simd.f32x8_div")
+    x86_emit_hex(e, "C5FC1006C5FC5E02C5FC1107C5F8774889F8C3")
+    x86_add_label(e, "simd.f32x8_fma")
+    x86_emit_hex(e, "C5FC1001C5FC100EC4E275B802C5FC1107C5F8774889F8C3")
+    x86_add_label(e, "simd.f32x16_add")
+    x86_emit_hex(e, "535152B80700000031C90FA2F7C3000001005A595B741962F17C48100662F17C48580262F17C481107C5F8774889F8C3C5FC1006C5FC5802C5FC1107C5FC104620C5FC584220C5FC114720C5F8774889F8C3")
+    x86_add_label(e, "simd.f32x16_mul")
+    x86_emit_hex(e, "535152B80700000031C90FA2F7C3000001005A595B741962F17C48100662F17C48590262F17C481107C5F8774889F8C3C5FC1006C5FC5902C5FC1107C5FC104620C5FC594220C5FC114720C5F8774889F8C3")
+    x86_add_label(e, "simd.f32x16_fma")
+    x86_emit_hex(e, "535152B80700000031C90FA2F7C3000001005A595B741F62F17C48100162F17C48100E62F27548B80262F17C481107C5F8774889F8C3C5FC1001C5FC100EC4E275B802C5FC1107C5FC104120C5FC104E20C4E275B84220C5FC114720C5F8774889F8C3")
+    x86_add_label(e, "simd.i64x8_add")
+    x86_emit_hex(e, "535152B80700000031C90FA2F7C3000001005A595B741962F1FE486F0662F1FD48D40262F1FE487F07C5F8774889F8C3C5FE6F06C5FDD402C5FE7F07C5FE6F4620C5FDD44220C5FE7F4720C5F8774889F8C3")
+    x86_add_label(e, "simd.i8x32_add")
+    x86_emit_hex(e, "C5FE6F06C5FDFC02C5FE7F07C5F8774889F8C3")
+    x86_add_label(e, "simd.i8x32_sub")
+    x86_emit_hex(e, "C5FE6F06C5FDF802C5FE7F07C5F8774889F8C3")
+    x86_add_label(e, "simd.i8x32_dot")
+    x86_emit_hex(e, "C4E27D2007C4E27D200EC5FDF5C1C4E27D205710C4E27D205E10C5EDF5D3C5FDFEC2C4E37D39C101C5F9FEC1C4E27902C0C4E27902C0C5F97EC04863C0C5F877C3")
+    x86_add_label(e, "simd.i8x64_add")
+    x86_emit_hex(e, "535152B80700000031C90FA2F7C3000000405A595B741962F17F486F0662F17D48FC0262F17F487F07C5F8774889F8C3C5FE6F06C5FDFC02C5FE7F07C5FE6F4620C5FDFC4220C5FE7F4720C5F8774889F8C3")
+    x86_add_label(e, "simd.i8x64_dot")
+    x86_emit_hex(e, "C4E27D2007C4E27D200EC5FDF5C1C4E27D205710C4E27D205E10C5EDF5D3C5FDFEC2C4E27D205720C4E27D205E20C5EDF5D3C5FDFEC2C4E27D205730C4E27D205E30C5EDF5D3C5FDFEC2C4E37D39C101C5F9FEC1C4E27902C0C4E27902C0C5F97EC04863C0C5F877C3")
+    x86_add_label(e, "simd.i32x8_add")
+    x86_emit_hex(e, "C5FE6F06C5FDFE02C5FE7F07C5F8774889F8C3")
+    x86_add_label(e, "simd.i32x8_mul")
+    x86_emit_hex(e, "C5FE6F06C4E27D4002C5FE7F07C5F8774889F8C3")
+    x86_add_label(e, "simd.f32_dot_fma")
+    x86_emit_hex(e, "C5FC57C04831C94989D04983E0F84C39C17D11C5FC100C8FC4E275B8048E4883C108EBEAC4E37D19C101C5F858C1C5FB7CC0C5FB7CC04839D17D10C5FA100C8FC4E271B9048E48FFC1EBEBC5FA5AC0C4E1F97EC0C5F877C3")
+
 fn x86_emit_i32(e: X86Emitter, v: int):
     x86_emit_byte(e, v & 0xFF)
     x86_emit_byte(e, (v >> 8) & 0xFF)
@@ -225,7 +296,8 @@ fn x86_emit_load_str_rax(e: X86Emitter, msg: str):
 fn x86_emit_trap_if_overflow(e: X86Emitter):
     global g_checked_overflow
     if g_checked_overflow == 1:
-        x86_emit_bytes(e, [0x71, 0x05])
+        x86_emit_byte(e, 0x71)
+        x86_emit_byte(e, 0x05)
         x86_emit_byte(e, 0xE8)
         e.fixup_positions.append(len(e.code))
         e.fixup_labels.append("__nth_rt_overflow_trap")
@@ -573,7 +645,7 @@ fn x86_ra_iv_is_remat(iv: int, fn_ep: int): int:
     return 0
 
 fn x86_reg_alloc_func(e: X86Emitter, fn_beg: int, fn_end: int):
-    global g_ra, g_ra_remat_ep, g_ra_remat_val, g_x86_colored_total, g_x86_spilled_total, IR_FUNC_BEGIN, IR_FUNC_END, IR_LABEL, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT
+    global g_ra, g_ra_remat_ep, g_ra_remat_val, g_ra_def_ep, g_ra_def_cnt, g_x86_colored_total, g_x86_spilled_total, IR_FUNC_BEGIN, IR_FUNC_END, IR_LABEL, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT
     global IR_LOAD_VAR, IR_STORE_VAR, IR_ADDR_OF, IR_ARRAY_SET, IR_NOP, IR_CONST_INT
 
     g_ra.used_callee_mask = 0
@@ -651,11 +723,9 @@ fn x86_reg_alloc_func(e: X86Emitter, fn_beg: int, fn_end: int):
     while len(g_ra_remat_ep) <= max_vr:
         g_ra_remat_ep.append(0)
         g_ra_remat_val.append(0)
-    vr_def_cnt = []
-    vdi = 0
-    while vdi <= max_vr:
-        vr_def_cnt.append(0)
-        vdi = vdi + 1
+    while len(g_ra_def_ep) <= max_vr:
+        g_ra_def_ep.append(0)
+        g_ra_def_cnt.append(0)
 
     // Precompute O(1) barrier prefix sum over [fn_beg .. fn_end] reusing g_ra.bar_pref
     fn_len = fn_end - fn_beg + 1
@@ -723,8 +793,12 @@ fn x86_reg_alloc_func(e: X86Emitter, fn_beg: int, fn_end: int):
         // Record vreg refs at k (0 mmap allocations, 4-arg calls)
         if idest >= 0 and idest <= max_vr:
             if op != IR_ARRAY_SET:
-                vr_def_cnt[idest] = vr_def_cnt[idest] + 1
-                if op == IR_CONST_INT and vr_def_cnt[idest] == 1:
+                if g_ra_def_ep[idest] != e.fn_epoch:
+                    g_ra_def_ep[idest] = e.fn_epoch
+                    g_ra_def_cnt[idest] = 1
+                else:
+                    g_ra_def_cnt[idest] = g_ra_def_cnt[idest] + 1
+                if op == IR_CONST_INT and g_ra_def_cnt[idest] == 1:
                     g_ra_remat_ep[idest] = e.fn_epoch
                     g_ra_remat_val[idest] = ir_inst_get_imm(inst)
                 else:
@@ -1269,6 +1343,7 @@ fn x86_emit_runtime_routines(e: X86Emitter):
     x86_add_label(e, "simd.f32x4_div")
     simd_fdiv_bytes = [0x0F, 0x10, 0x06, 0x0F, 0x5E, 0x02, 0x0F, 0x11, 0x07, 0x48, 0x89, 0xF8, 0xC3]
     x86_emit_bytes(e, simd_fdiv_bytes)
+    x86_emit_supercharger_simd(e)
 
     // 31. __nth_rt_overflow_trap / __nth_rt_throw (unwinds active try/catch frame if present, else traps)
     x86_add_label2(e, "__nth_rt_overflow_trap", "__nth_rt_throw")
@@ -1764,7 +1839,7 @@ fn x86_emit_inst(e: X86Emitter, inst: NthIRInst):
         x86_load_vreg_rax(e, inst.src1)
         x86_load_vreg_rcx(e, inst.src2)
         if g_checked_overflow == 1:
-            x86_emit_bytes(e, [0x48, 0x85, 0xC9, 0x75, 0x05])
+            x86_emit_hex(e, "4885C97505")
             x86_emit_byte(e, 0xE8)
             e.fixup_positions.append(len(e.code))
             e.fixup_labels.append("__nth_rt_overflow_trap")
@@ -1780,7 +1855,7 @@ fn x86_emit_inst(e: X86Emitter, inst: NthIRInst):
         x86_load_vreg_rax(e, inst.src1)
         x86_load_vreg_rcx(e, inst.src2)
         if g_checked_overflow == 1:
-            x86_emit_bytes(e, [0x48, 0x85, 0xC9, 0x75, 0x05])
+            x86_emit_hex(e, "4885C97505")
             x86_emit_byte(e, 0xE8)
             e.fixup_positions.append(len(e.code))
             e.fixup_labels.append("__nth_rt_overflow_trap")
@@ -3606,7 +3681,7 @@ fn x86_emit_sys_exit_rax(e: X86Emitter):
     x86_emit_byte(e, 0x05)
 
 fn x86_init_emitter(e: X86Emitter, prog: NthIRProgram):
-    global g_ra, g_ra_remat_ep, g_ra_remat_val, g_x86_exported_names, g_x86_exported_offs, g_x86_text_only_len, g_x86_needs_ffi, g_x86_colored_total, g_x86_spilled_total
+    global g_ra, g_ra_remat_ep, g_ra_remat_val, g_ra_def_ep, g_ra_def_cnt, g_x86_exported_names, g_x86_exported_offs, g_x86_text_only_len, g_x86_needs_ffi, g_x86_colored_total, g_x86_spilled_total
     g_x86_exported_names = []
     g_x86_exported_offs = []
     g_x86_text_only_len = 0
@@ -3615,6 +3690,8 @@ fn x86_init_emitter(e: X86Emitter, prog: NthIRProgram):
     g_x86_spilled_total = 0
     g_ra_remat_ep = []
     g_ra_remat_val = []
+    g_ra_def_ep = []
+    g_ra_def_cnt = []
     e.code = []
     e.str_pool = []
     e.str_pool_texts = []
@@ -3660,6 +3737,8 @@ fn x86_init_emitter(e: X86Emitter, prog: NthIRProgram):
         g_ra.vr_stamp.append(0)
         g_ra_remat_ep.append(0)
         g_ra_remat_val.append(0)
+        g_ra_def_ep.append(0)
+        g_ra_def_cnt.append(0)
         vi = vi + 1
 
 global g_x86_dbg_line_pcs = []

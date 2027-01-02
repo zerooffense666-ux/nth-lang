@@ -134,6 +134,9 @@ fn parse_cli_args(args: array): CliConfig:
             cfg.command = "verify"
             cfg.verify_smt = 1
             idx = 1
+        elif first == "inspect":
+            cfg.command = "inspect"
+            idx = 1
         elif first == "run":
             cfg.command = "run"
             cfg.run_immediate = 1

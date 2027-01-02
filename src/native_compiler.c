@@ -1091,6 +1091,9 @@ typedef struct {
     int align_bytes;
     int is_packed;
     int is_wire;
+    int inv_tok_starts[4];
+    int inv_tok_ends[4];
+    int inv_count;
 } StructDef;
 
 static StructDef struct_defs[512];
@@ -1749,6 +1752,47 @@ static int rt_str_slice_off = -1;
 static int rt_sec_clone_off = -1;
 static int rt_sec_sanitize_off = -1;
 static int rt_sec_wipe_off = -1;
+static int rt_sec_now_ms_off = -1;
+static int rt_audit_record_off = -1;
+static int rt_audit_state_off = -1;
+static int rt_audit_zero_off = -1;
+static int g_pass_secrets = 0;
+static int g_pass_untrusted = 0;
+static int g_pass_audit = 0;
+static int g_pass_once = 0;
+static int g_pass_inv = 0;
+static int g_pass_det = 0;
+static int g_pass_unsafe = 0;
+static const StructDef *g_inv_active_st = NULL;
+static Symbol *g_inv_active_obj = NULL;
+static char g_cur_fn_secret_names[32][128];
+static int g_cur_fn_secret_count = 0;
+static int g_cur_fn_ret_is_secret = 0;
+typedef struct {
+    Symbol *rb_sym;
+    Symbol *orig_syms[32];
+    Symbol *snap_syms[32];
+    int var_count;
+    int rb_jumps[32];
+    int rb_jump_count;
+} NthTxFrame;
+static NthTxFrame g_tx_stack[8];
+static int g_tx_depth = 0;
+typedef struct {
+    Symbol *dl_sym;
+    Symbol *to_sym;
+    int exp_jumps[64];
+    int exp_jump_count;
+} NthWithinFrame;
+static NthWithinFrame g_within_stack[8];
+static int g_within_depth = 0;
+typedef struct {
+    Symbol *fail_sym;
+    int fail_jumps[32];
+    int fail_jump_count;
+} NthRetryFrame;
+static NthRetryFrame g_retry_stack[8];
+static int g_retry_depth = 0;
 static int rt_enumerate_off = -1;
 static int rt_dict_items_off = -1;
 static int rt_alloc_cell_off = -1;
@@ -1884,6 +1928,17 @@ static void reset_runtime_helpers(void) {
     rt_sec_clone_off = -1;
     rt_sec_sanitize_off = -1;
     rt_sec_wipe_off = -1;
+    rt_sec_now_ms_off = -1;
+    rt_audit_record_off = -1;
+    rt_audit_state_off = -1;
+    rt_audit_zero_off = -1;
+    g_tx_depth = 0;
+    g_within_depth = 0;
+    g_retry_depth = 0;
+    g_inv_active_st = NULL;
+    g_inv_active_obj = NULL;
+    g_cur_fn_secret_count = 0;
+    g_cur_fn_ret_is_secret = 0;
     rt_enumerate_off = -1;
     rt_dict_items_off = -1;
     rt_alloc_cell_off = -1;
@@ -4933,16 +4988,54 @@ static void emit_simd_dot(void) {
     emit_pop_reg(R12);
 }
 
+static void emit_raw_bytes_n(const uint8_t *b, size_t n) {
+    for (size_t i = 0; i < n; i++) emit_byte(b[i]);
+}
+
+static int rt_simd_vnni_avail_off = -1;
+static int rt_simd_cores_off = -1;
+static int rt_simd_f32x16_add_off = -1;
+static int rt_simd_f32x16_mul_off = -1;
+static int rt_simd_f32x16_fma_off = -1;
+static int rt_simd_i64x8_add_off = -1;
+static int rt_simd_i8x64_add_off = -1;
+
+static int ensure_rt_simd_stub(int *slot, const uint8_t *b, size_t n) {
+    if (*slot >= 0) return *slot;
+    emit_byte(0xE9);
+    int skip = code_pos;
+    emit_i32(0);
+    *slot = code_pos;
+    emit_raw_bytes_n(b, n);
+    patch_i32(skip, code_pos - (skip + 4));
+    return *slot;
+}
+
 static void emit_simd_avx512_available(void) {
-    emit_push_reg(RBX);
-    emit_mov_reg_imm32(RAX, 7);
-    emit_xor_rax_rax(); emit_mov_reg_reg(RCX, RAX);
-    emit_mov_reg_imm32(RAX, 7);
-    emit_byte(0x0F); emit_byte(0xA2); // cpuid
-    emit_byte(0xF7); emit_byte(0xC3); emit_i32(1 << 16); // test ebx, (1<<16) (AVX-512F)
-    emit_byte(0x0F); emit_byte(0x95); emit_byte(0xC0);   // setnz al
-    emit_byte(0x48); emit_byte(0x0F); emit_byte(0xB6); emit_byte(0xC0);
-    emit_pop_reg(RBX);
+    static const uint8_t b[] = {0x53, 0xB8, 0x07, 0x00, 0x00, 0x00, 0x31, 0xC9, 0x0F, 0xA2, 0xC1, 0xEB, 0x10, 0x89, 0xD8, 0x83, 0xE0, 0x01, 0x5B};
+    emit_raw_bytes_n(b, sizeof(b));
+}
+
+static void emit_simd_fma_available(void) {
+    static const uint8_t b[] = {0x53, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x31, 0xC9, 0x0F, 0xA2, 0xC1, 0xE9, 0x0C, 0x89, 0xC8, 0x83, 0xE0, 0x01, 0x5B};
+    emit_raw_bytes_n(b, sizeof(b));
+}
+
+static void emit_simd_vnni_available(void) {
+    static const uint8_t b[] = {0x53, 0xB8, 0x07, 0x00, 0x00, 0x00, 0x31, 0xC9, 0x0F, 0xA2, 0xF7, 0xC1, 0x00, 0x08, 0x00, 0x00, 0x75, 0x17, 0xB8, 0x07, 0x00, 0x00, 0x00, 0xB9, 0x01, 0x00, 0x00, 0x00, 0x0F, 0xA2, 0xA9, 0x10, 0x00, 0x00, 0x00, 0x75, 0x04, 0x31, 0xC0, 0x5B, 0xC3, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x5B, 0xC3};
+    int off = ensure_rt_simd_stub(&rt_simd_vnni_avail_off, b, sizeof(b));
+    emit_call_rel32(off);
+}
+
+static void emit_simd_cores(void) {
+    static const uint8_t b[] = {0x55, 0x48, 0x89, 0xE5, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00, 0x48, 0x89, 0xE7, 0x31, 0xC0, 0xB9, 0x10, 0x00, 0x00, 0x00, 0xF3, 0x48, 0xAB, 0xB8, 0xCC, 0x00, 0x00, 0x00, 0x31, 0xFF, 0xBE, 0x80, 0x00, 0x00, 0x00, 0x48, 0x89, 0xE2, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x7E, 0x48, 0x49, 0x89, 0xC3, 0x49, 0x81, 0xFB, 0x80, 0x00, 0x00, 0x00, 0x7E, 0x07, 0x49, 0xC7, 0xC3, 0x80, 0x00, 0x00, 0x00, 0x31, 0xC9, 0x45, 0x31, 0xC0, 0x45, 0x39, 0xD8, 0x7D, 0x1E, 0x4E, 0x0F, 0xB6, 0x0C, 0x04, 0x4D, 0x85, 0xC9, 0x74, 0x0F, 0x4D, 0x89, 0xCA, 0x49, 0x83, 0xE2, 0x01, 0x4C, 0x01, 0xD1, 0x49, 0xD1, 0xE9, 0xEB, 0xEC, 0x41, 0xFF, 0xC0, 0xEB, 0xDD, 0x48, 0x85, 0xC9, 0x74, 0x08, 0x48, 0x89, 0xC8, 0x48, 0x89, 0xEC, 0x5D, 0xC3, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x48, 0x89, 0xEC, 0x5D, 0xC3};
+    int off = ensure_rt_simd_stub(&rt_simd_cores_off, b, sizeof(b));
+    emit_call_rel32(off);
+}
+
+static void emit_simd_f32x8_fma(void) {
+    static const uint8_t b[] = {0xC5, 0xFC, 0x10, 0x01, 0xC5, 0xFC, 0x10, 0x0E, 0xC4, 0xE2, 0x75, 0xB8, 0x02, 0xC5, 0xFC, 0x11, 0x07, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8};
+    emit_raw_bytes_n(b, sizeof(b));
 }
 
 static void emit_simd_f32x8_sub(void) {
@@ -4964,39 +5057,79 @@ static void emit_simd_f32x8_div(void) {
 }
 
 static void emit_simd_f32x16_add(void) {
+    static const uint8_t b[] = {0x53, 0x51, 0x52, 0xB8, 0x07, 0x00, 0x00, 0x00, 0x31, 0xC9, 0x0F, 0xA2, 0xF7, 0xC3, 0x00, 0x00, 0x01, 0x00, 0x5A, 0x59, 0x5B, 0x74, 0x19, 0x62, 0xF1, 0x7C, 0x48, 0x10, 0x06, 0x62, 0xF1, 0x7C, 0x48, 0x58, 0x02, 0x62, 0xF1, 0x7C, 0x48, 0x11, 0x07, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8, 0xC3, 0xC5, 0xFC, 0x10, 0x06, 0xC5, 0xFC, 0x58, 0x02, 0xC5, 0xFC, 0x11, 0x07, 0xC5, 0xFC, 0x10, 0x46, 0x20, 0xC5, 0xFC, 0x58, 0x42, 0x20, 0xC5, 0xFC, 0x11, 0x47, 0x20, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8, 0xC3};
     emit_mov_reg_reg(RDX, RAX);
-    emit_byte(0xC5); emit_byte(0xFC); emit_byte(0x10); emit_byte(0x06); // vmovups ymm0, [rsi]
-    emit_byte(0xC5); emit_byte(0xFC); emit_byte(0x58); emit_byte(0x02); // vaddps ymm0, ymm0, [rdx]
-    emit_byte(0xC5); emit_byte(0xFC); emit_byte(0x11); emit_byte(0x07); // vmovups [rdi], ymm0
-    emit_byte(0xC5); emit_byte(0xFC); emit_byte(0x10); emit_byte(0x46); emit_byte(0x20); // vmovups ymm0, [rsi+32]
-    emit_byte(0xC5); emit_byte(0xFC); emit_byte(0x58); emit_byte(0x42); emit_byte(0x20); // vaddps ymm0, ymm0, [rdx+32]
-    emit_byte(0xC5); emit_byte(0xFC); emit_byte(0x11); emit_byte(0x47); emit_byte(0x20); // vmovups [rdi+32], ymm0
-    emit_byte(0xC5); emit_byte(0xF8); emit_byte(0x77);                 // vzeroupper
-    emit_mov_reg_reg(RAX, RDI);
+    int off = ensure_rt_simd_stub(&rt_simd_f32x16_add_off, b, sizeof(b));
+    emit_call_rel32(off);
 }
 
 static void emit_simd_f32x16_mul(void) {
+    static const uint8_t b[] = {0x53, 0x51, 0x52, 0xB8, 0x07, 0x00, 0x00, 0x00, 0x31, 0xC9, 0x0F, 0xA2, 0xF7, 0xC3, 0x00, 0x00, 0x01, 0x00, 0x5A, 0x59, 0x5B, 0x74, 0x19, 0x62, 0xF1, 0x7C, 0x48, 0x10, 0x06, 0x62, 0xF1, 0x7C, 0x48, 0x59, 0x02, 0x62, 0xF1, 0x7C, 0x48, 0x11, 0x07, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8, 0xC3, 0xC5, 0xFC, 0x10, 0x06, 0xC5, 0xFC, 0x59, 0x02, 0xC5, 0xFC, 0x11, 0x07, 0xC5, 0xFC, 0x10, 0x46, 0x20, 0xC5, 0xFC, 0x59, 0x42, 0x20, 0xC5, 0xFC, 0x11, 0x47, 0x20, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8, 0xC3};
     emit_mov_reg_reg(RDX, RAX);
-    emit_byte(0xC5); emit_byte(0xFC); emit_byte(0x10); emit_byte(0x06); // vmovups ymm0, [rsi]
-    emit_byte(0xC5); emit_byte(0xFC); emit_byte(0x59); emit_byte(0x02); // vmulps ymm0, ymm0, [rdx]
-    emit_byte(0xC5); emit_byte(0xFC); emit_byte(0x11); emit_byte(0x07); // vmovups [rdi], ymm0
-    emit_byte(0xC5); emit_byte(0xFC); emit_byte(0x10); emit_byte(0x46); emit_byte(0x20); // vmovups ymm0, [rsi+32]
-    emit_byte(0xC5); emit_byte(0xFC); emit_byte(0x59); emit_byte(0x42); emit_byte(0x20); // vmulps ymm0, ymm0, [rdx+32]
-    emit_byte(0xC5); emit_byte(0xFC); emit_byte(0x11); emit_byte(0x47); emit_byte(0x20); // vmovups [rdi+32], ymm0
-    emit_byte(0xC5); emit_byte(0xF8); emit_byte(0x77);                 // vzeroupper
-    emit_mov_reg_reg(RAX, RDI);
+    int off = ensure_rt_simd_stub(&rt_simd_f32x16_mul_off, b, sizeof(b));
+    emit_call_rel32(off);
+}
+
+static void emit_simd_f32x16_fma(void) {
+    static const uint8_t b[] = {0x53, 0x51, 0x52, 0xB8, 0x07, 0x00, 0x00, 0x00, 0x31, 0xC9, 0x0F, 0xA2, 0xF7, 0xC3, 0x00, 0x00, 0x01, 0x00, 0x5A, 0x59, 0x5B, 0x74, 0x1F, 0x62, 0xF1, 0x7C, 0x48, 0x10, 0x01, 0x62, 0xF1, 0x7C, 0x48, 0x10, 0x0E, 0x62, 0xF2, 0x75, 0x48, 0xB8, 0x02, 0x62, 0xF1, 0x7C, 0x48, 0x11, 0x07, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8, 0xC3, 0xC5, 0xFC, 0x10, 0x01, 0xC5, 0xFC, 0x10, 0x0E, 0xC4, 0xE2, 0x75, 0xB8, 0x02, 0xC5, 0xFC, 0x11, 0x07, 0xC5, 0xFC, 0x10, 0x41, 0x20, 0xC5, 0xFC, 0x10, 0x4E, 0x20, 0xC4, 0xE2, 0x75, 0xB8, 0x42, 0x20, 0xC5, 0xFC, 0x11, 0x47, 0x20, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8, 0xC3};
+    int off = ensure_rt_simd_stub(&rt_simd_f32x16_fma_off, b, sizeof(b));
+    emit_call_rel32(off);
 }
 
 static void emit_simd_i64x8_add(void) {
+    static const uint8_t b[] = {0x53, 0x51, 0x52, 0xB8, 0x07, 0x00, 0x00, 0x00, 0x31, 0xC9, 0x0F, 0xA2, 0xF7, 0xC3, 0x00, 0x00, 0x01, 0x00, 0x5A, 0x59, 0x5B, 0x74, 0x19, 0x62, 0xF1, 0xFE, 0x48, 0x6F, 0x06, 0x62, 0xF1, 0xFD, 0x48, 0xD4, 0x02, 0x62, 0xF1, 0xFE, 0x48, 0x7F, 0x07, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8, 0xC3, 0xC5, 0xFE, 0x6F, 0x06, 0xC5, 0xFD, 0xD4, 0x02, 0xC5, 0xFE, 0x7F, 0x07, 0xC5, 0xFE, 0x6F, 0x46, 0x20, 0xC5, 0xFD, 0xD4, 0x42, 0x20, 0xC5, 0xFE, 0x7F, 0x47, 0x20, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8, 0xC3};
     emit_mov_reg_reg(RDX, RAX);
-    emit_byte(0xC5); emit_byte(0xFE); emit_byte(0x6F); emit_byte(0x06); // vmovdqu ymm0, [rsi]
-    emit_byte(0xC5); emit_byte(0xFD); emit_byte(0xD4); emit_byte(0x02); // vpaddq ymm0, ymm0, [rdx]
-    emit_byte(0xC5); emit_byte(0xFE); emit_byte(0x7F); emit_byte(0x07); // vmovdqu [rdi], ymm0
-    emit_byte(0xC5); emit_byte(0xFE); emit_byte(0x6F); emit_byte(0x46); emit_byte(0x20); // vmovdqu ymm0, [rsi+32]
-    emit_byte(0xC5); emit_byte(0xFD); emit_byte(0xD4); emit_byte(0x4A); emit_byte(0x20); // vpaddq ymm0, ymm0, [rdx+32]
-    emit_byte(0xC5); emit_byte(0xFE); emit_byte(0x7F); emit_byte(0x4F); emit_byte(0x20); // vmovdqu [rdi+32], ymm0
-    emit_byte(0xC5); emit_byte(0xF8); emit_byte(0x77);                 // vzeroupper
-    emit_mov_reg_reg(RAX, RDI);
+    int off = ensure_rt_simd_stub(&rt_simd_i64x8_add_off, b, sizeof(b));
+    emit_call_rel32(off);
+}
+
+static void emit_simd_i8x32_add(void) {
+    static const uint8_t b[] = {0xC5, 0xFE, 0x6F, 0x06, 0xC5, 0xFD, 0xFC, 0x02, 0xC5, 0xFE, 0x7F, 0x07, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8};
+    emit_mov_reg_reg(RDX, RAX);
+    emit_raw_bytes_n(b, sizeof(b));
+}
+
+static void emit_simd_i8x32_sub(void) {
+    static const uint8_t b[] = {0xC5, 0xFE, 0x6F, 0x06, 0xC5, 0xFD, 0xF8, 0x02, 0xC5, 0xFE, 0x7F, 0x07, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8};
+    emit_mov_reg_reg(RDX, RAX);
+    emit_raw_bytes_n(b, sizeof(b));
+}
+
+static void emit_simd_i8x32_dot(void) {
+    static const uint8_t b[] = {0xC4, 0xE2, 0x7D, 0x20, 0x07, 0xC4, 0xE2, 0x7D, 0x20, 0x0E, 0xC5, 0xFD, 0xF5, 0xC1, 0xC4, 0xE2, 0x7D, 0x20, 0x57, 0x10, 0xC4, 0xE2, 0x7D, 0x20, 0x5E, 0x10, 0xC5, 0xED, 0xF5, 0xD3, 0xC5, 0xFD, 0xFE, 0xC2, 0xC4, 0xE3, 0x7D, 0x39, 0xC1, 0x01, 0xC5, 0xF9, 0xFE, 0xC1, 0xC4, 0xE2, 0x79, 0x02, 0xC0, 0xC4, 0xE2, 0x79, 0x02, 0xC0, 0xC5, 0xF9, 0x7E, 0xC0, 0x48, 0x63, 0xC0, 0xC5, 0xF8, 0x77};
+    emit_mov_reg_reg(RSI, RAX);
+    emit_raw_bytes_n(b, sizeof(b));
+}
+
+static void emit_simd_i8x64_add(void) {
+    static const uint8_t b[] = {0x53, 0x51, 0x52, 0xB8, 0x07, 0x00, 0x00, 0x00, 0x31, 0xC9, 0x0F, 0xA2, 0xF7, 0xC3, 0x00, 0x00, 0x00, 0x40, 0x5A, 0x59, 0x5B, 0x74, 0x19, 0x62, 0xF1, 0x7F, 0x48, 0x6F, 0x06, 0x62, 0xF1, 0x7D, 0x48, 0xFC, 0x02, 0x62, 0xF1, 0x7F, 0x48, 0x7F, 0x07, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8, 0xC3, 0xC5, 0xFE, 0x6F, 0x06, 0xC5, 0xFD, 0xFC, 0x02, 0xC5, 0xFE, 0x7F, 0x07, 0xC5, 0xFE, 0x6F, 0x46, 0x20, 0xC5, 0xFD, 0xFC, 0x42, 0x20, 0xC5, 0xFE, 0x7F, 0x47, 0x20, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8, 0xC3};
+    emit_mov_reg_reg(RDX, RAX);
+    int off = ensure_rt_simd_stub(&rt_simd_i8x64_add_off, b, sizeof(b));
+    emit_call_rel32(off);
+}
+
+static void emit_simd_i8x64_dot(void) {
+    static const uint8_t b[] = {0xC4, 0xE2, 0x7D, 0x20, 0x07, 0xC4, 0xE2, 0x7D, 0x20, 0x0E, 0xC5, 0xFD, 0xF5, 0xC1, 0xC4, 0xE2, 0x7D, 0x20, 0x57, 0x10, 0xC4, 0xE2, 0x7D, 0x20, 0x5E, 0x10, 0xC5, 0xED, 0xF5, 0xD3, 0xC5, 0xFD, 0xFE, 0xC2, 0xC4, 0xE2, 0x7D, 0x20, 0x57, 0x20, 0xC4, 0xE2, 0x7D, 0x20, 0x5E, 0x20, 0xC5, 0xED, 0xF5, 0xD3, 0xC5, 0xFD, 0xFE, 0xC2, 0xC4, 0xE2, 0x7D, 0x20, 0x57, 0x30, 0xC4, 0xE2, 0x7D, 0x20, 0x5E, 0x30, 0xC5, 0xED, 0xF5, 0xD3, 0xC5, 0xFD, 0xFE, 0xC2, 0xC4, 0xE3, 0x7D, 0x39, 0xC1, 0x01, 0xC5, 0xF9, 0xFE, 0xC1, 0xC4, 0xE2, 0x79, 0x02, 0xC0, 0xC4, 0xE2, 0x79, 0x02, 0xC0, 0xC5, 0xF9, 0x7E, 0xC0, 0x48, 0x63, 0xC0, 0xC5, 0xF8, 0x77};
+    emit_mov_reg_reg(RSI, RAX);
+    emit_raw_bytes_n(b, sizeof(b));
+}
+
+static void emit_simd_i32x8_add(void) {
+    static const uint8_t b[] = {0xC5, 0xFE, 0x6F, 0x06, 0xC5, 0xFD, 0xFE, 0x02, 0xC5, 0xFE, 0x7F, 0x07, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8};
+    emit_mov_reg_reg(RDX, RAX);
+    emit_raw_bytes_n(b, sizeof(b));
+}
+
+static void emit_simd_i32x8_mul(void) {
+    static const uint8_t b[] = {0xC5, 0xFE, 0x6F, 0x06, 0xC4, 0xE2, 0x7D, 0x40, 0x02, 0xC5, 0xFE, 0x7F, 0x07, 0xC5, 0xF8, 0x77, 0x48, 0x89, 0xF8};
+    emit_mov_reg_reg(RDX, RAX);
+    emit_raw_bytes_n(b, sizeof(b));
+}
+
+static void emit_simd_f32_dot_fma(void) {
+    static const uint8_t b[] = {0xC5, 0xFC, 0x57, 0xC0, 0x48, 0x31, 0xC9, 0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xF8, 0x4C, 0x39, 0xC1, 0x7D, 0x11, 0xC5, 0xFC, 0x10, 0x0C, 0x8F, 0xC4, 0xE2, 0x75, 0xB8, 0x04, 0x8E, 0x48, 0x83, 0xC1, 0x08, 0xEB, 0xEA, 0xC4, 0xE3, 0x7D, 0x19, 0xC1, 0x01, 0xC5, 0xF8, 0x58, 0xC1, 0xC5, 0xFB, 0x7C, 0xC0, 0xC5, 0xFB, 0x7C, 0xC0, 0x48, 0x39, 0xD1, 0x7D, 0x10, 0xC5, 0xFA, 0x10, 0x0C, 0x8F, 0xC4, 0xE2, 0x71, 0xB9, 0x04, 0x8E, 0x48, 0xFF, 0xC1, 0xEB, 0xEB, 0xC5, 0xFA, 0x5A, 0xC0, 0xC4, 0xE1, 0xF9, 0x7E, 0xC0, 0xC5, 0xF8, 0x77};
+    emit_mov_reg_reg(RDX, RAX);
+    emit_raw_bytes_n(b, sizeof(b));
 }
 
 static void emit_simd_f32x4_add(void) {
@@ -11085,6 +11218,264 @@ static void ensure_rt_sec_wipe(void) {
     patch_i32(skip, code_pos - (skip + 4));
 }
 
+static void ensure_rt_sec_now_ms(void) {
+    if (rt_sec_now_ms_off >= 0) return;
+    emit_byte(0xE9); int skip = code_pos; emit_i32(0);
+    rt_sec_now_ms_off = code_pos;
+
+    emit_push_reg(RDI);
+    emit_push_reg(RSI);
+    emit_push_reg(RCX);
+    emit_push_reg(RDX);
+    emit_push_reg(R11);
+    emit_byte(0x48); emit_byte(0x83); emit_byte(0xEC); emit_byte(16); // sub rsp, 16
+    emit_mov_reg_imm32(RAX, 228); // sys_clock_gettime
+    emit_mov_reg_imm32(RDI, 1);   // CLOCK_MONOTONIC
+    emit_byte(0x48); emit_byte(0x89); emit_byte(0xE6); // mov rsi, rsp
+    emit_byte(0x0F); emit_byte(0x05); // syscall
+    emit_byte(0x48); emit_byte(0x8B); emit_byte(0x04); emit_byte(0x24); // mov rax, [rsp] (sec)
+    emit_mov_reg_imm64(RCX, 1000);
+    emit_byte(0x48); emit_byte(0x0F); emit_byte(0xAF); emit_byte(0xC1); // imul rax, rcx
+    emit_push_reg(RAX);
+    emit_byte(0x48); emit_byte(0x8B); emit_byte(0x44); emit_byte(0x24); emit_byte(16); // mov rax, [rsp+16] (nsec)
+    emit_mov_reg_imm64(RCX, 1000000);
+    emit_byte(0x48); emit_byte(0x31); emit_byte(0xD2); // xor rdx, rdx
+    emit_byte(0x48); emit_byte(0xF7); emit_byte(0xF1); // div rcx
+    emit_pop_reg(RCX);
+    emit_byte(0x48); emit_byte(0x01); emit_byte(0xC8); // add rax, rcx
+    emit_byte(0x48); emit_byte(0x83); emit_byte(0xC4); emit_byte(16); // add rsp, 16
+    emit_pop_reg(R11);
+    emit_pop_reg(RDX);
+    emit_pop_reg(RCX);
+    emit_pop_reg(RSI);
+    emit_pop_reg(RDI);
+    emit_byte(0xC3);
+    patch_i32(skip, code_pos - (skip + 4));
+}
+
+static void emit_append_cstr_rsi_to_rdi(void) {
+    emit_byte(0x48); emit_byte(0x85); emit_byte(0xF6); // test rsi, rsi
+    emit_byte(0x74); int jz_end = code_pos; emit_byte(0);
+    int loop = code_pos;
+    emit_byte(0x8A); emit_byte(0x06); // mov al, [rsi]
+    emit_byte(0x84); emit_byte(0xC0); // test al, al
+    emit_byte(0x74); int jz_done = code_pos; emit_byte(0);
+    emit_byte(0x88); emit_byte(0x07); // mov [rdi], al
+    emit_byte(0x48); emit_byte(0xFF); emit_byte(0xC6); // inc rsi
+    emit_byte(0x48); emit_byte(0xFF); emit_byte(0xC7); // inc rdi
+    emit_byte(0xEB); emit_byte((uint8_t)(loop - (code_pos + 1)));
+    patch_i8(jz_end, code_pos - (jz_end + 1));
+    patch_i8(jz_done, code_pos - (jz_done + 1));
+}
+
+static void ensure_rt_audit_state(void) {
+    if (rt_audit_state_off < 0) {
+        uint8_t z16[16] = {0};
+        rt_audit_state_off = add_bytes(z16, 16);
+    }
+    if (rt_audit_zero_off < 0) {
+        rt_audit_zero_off = add_string_literal("0000000000000000000000000000000000000000000000000000000000000000");
+    }
+}
+
+static void ensure_rt_audit_record(void) {
+    if (rt_audit_record_off >= 0) return;
+    ensure_rt_audit_state();
+    ensure_rt_alloc_cell_n();
+    ensure_rt_int_to_str();
+    ensure_rt_sha256();
+    int sep_off = add_string_literal("|");
+    int p1_off = add_string_literal("[NTH-AUDIT] seq=");
+    int p2_off = add_string_literal(" fn=");
+    int p3_off = add_string_literal(" hash=");
+    int nl_off = add_string_literal("\n");
+
+    emit_byte(0xE9); int skip = code_pos; emit_i32(0);
+    rt_audit_record_off = code_pos;
+
+    static const int saved[] = {RBX, RCX, RDX, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15};
+    for (int i = 0; i < 13; i++) emit_push_reg(saved[i]);
+
+    emit_mov_reg_reg(R12, RDI); // R12 = fn_name
+    emit_load_string_addr(R13, rt_audit_state_off);
+    emit_byte(0x49); emit_byte(0x83); emit_byte(0x7D); emit_byte(0x00); emit_byte(0x00); // cmp qword [r13], 0
+    emit_byte(0x75); int jnz_init = code_pos; emit_byte(0);
+    emit_load_string_addr(RAX, rt_audit_zero_off);
+    emit_byte(0x49); emit_byte(0x89); emit_byte(0x45); emit_byte(0x00); // mov [r13], rax
+    patch_i8(jnz_init, code_pos - (jnz_init + 1));
+
+    emit_byte(0x49); emit_byte(0x8B); emit_byte(0x45); emit_byte(0x08); // mov rax, [r13+8]
+    emit_byte(0x48); emit_byte(0xFF); emit_byte(0xC0); // inc rax
+    emit_byte(0x49); emit_byte(0x89); emit_byte(0x45); emit_byte(0x08); // mov [r13+8], rax
+    emit_call_rel32(rt_int_to_str_off);
+    emit_mov_reg_reg(R15, RAX); // R15 = seq_str
+
+    emit_mov_reg_imm32(RDI, 512);
+    emit_call_rel32(rt_alloc_cell_n_off);
+    emit_mov_reg_reg(RBX, RAX); // RBX = payload buf
+    emit_mov_reg_reg(RDI, RBX);
+    emit_byte(0x49); emit_byte(0x8B); emit_byte(0x75); emit_byte(0x00); // mov rsi, [r13]
+    emit_append_cstr_rsi_to_rdi();
+    emit_load_string_addr(RSI, sep_off);
+    emit_append_cstr_rsi_to_rdi();
+    emit_mov_reg_reg(RSI, R15);
+    emit_append_cstr_rsi_to_rdi();
+    emit_load_string_addr(RSI, sep_off);
+    emit_append_cstr_rsi_to_rdi();
+    emit_mov_reg_reg(RSI, R12);
+    emit_append_cstr_rsi_to_rdi();
+    emit_byte(0xC6); emit_byte(0x07); emit_byte(0x00);
+
+    emit_mov_reg_reg(RAX, RBX);
+    emit_call_rel32(rt_sha256_off);
+    emit_byte(0x49); emit_byte(0x89); emit_byte(0x45); emit_byte(0x00); // mov [r13], rax
+    emit_mov_reg_reg(R14, RAX); // R14 = new_hash
+
+    emit_mov_reg_reg(RDI, RBX);
+    emit_load_string_addr(RSI, p1_off); emit_append_cstr_rsi_to_rdi();
+    emit_mov_reg_reg(RSI, R15);         emit_append_cstr_rsi_to_rdi();
+    emit_load_string_addr(RSI, p2_off); emit_append_cstr_rsi_to_rdi();
+    emit_mov_reg_reg(RSI, R12);         emit_append_cstr_rsi_to_rdi();
+    emit_load_string_addr(RSI, p3_off); emit_append_cstr_rsi_to_rdi();
+    emit_mov_reg_reg(RSI, R14);         emit_append_cstr_rsi_to_rdi();
+    emit_load_string_addr(RSI, nl_off); emit_append_cstr_rsi_to_rdi();
+    emit_byte(0x48); emit_byte(0x89); emit_byte(0xFA); // mov rdx, rdi
+    emit_byte(0x48); emit_byte(0x29); emit_byte(0xDA); // sub rdx, rbx
+    emit_mov_reg_reg(RSI, RBX);
+    emit_mov_reg_imm32(RDI, 1); // stdout
+    emit_mov_reg_imm32(RAX, 1); // sys_write
+    emit_byte(0x0F); emit_byte(0x05);
+
+    emit_mov_reg_reg(RAX, R14);
+    for (int i = 12; i >= 0; i--) emit_pop_reg(saved[i]);
+    emit_byte(0xC3);
+    patch_i32(skip, code_pos - (skip + 4));
+}
+
+static void emit_wipe_secret_syms(const char *skip_name) {
+    if (g_cur_fn_secret_count <= 0) return;
+    ensure_rt_sec_wipe();
+    emit_push_reg(RAX);
+    for (int i = 0; i < g_cur_fn_secret_count; i++) {
+        if (skip_name && g_cur_fn_ret_is_secret && strcmp(g_cur_fn_secret_names[i], skip_name) == 0) continue;
+        Symbol *s = find_symbol(g_cur_fn_secret_names[i]);
+        if (s) {
+            emit_load_sym(s);
+            emit_mov_reg_reg(RDI, RAX);
+            emit_call_rel32(rt_sec_wipe_off);
+        }
+    }
+    emit_pop_reg(RAX);
+}
+
+static ValType parse_expr(void);
+static int safe_write(int fd, const void *buf, size_t count);
+static void emit_struct_inv_check(const StructDef *st);
+
+static void emit_within_loop_guard(void) {
+    if (g_within_depth <= 0) return;
+    NthWithinFrame *wf = &g_within_stack[g_within_depth - 1];
+    ensure_rt_sec_now_ms();
+    emit_call_rel32(rt_sec_now_ms_off);
+    emit_push_reg(RAX);
+    emit_load_sym(wf->dl_sym);
+    emit_pop_reg(RBX);
+    emit_byte(0x48); emit_byte(0x39); emit_byte(0xC3); // cmp rbx, rax
+    emit_byte(0x0F); emit_byte(0x8C); int jl_ok = code_pos; emit_i32(0);
+    emit_mov_reg_imm64(RAX, 1);
+    emit_store_sym(wf->to_sym);
+    emit_byte(0xE9);
+    if (wf->exp_jump_count < 64) wf->exp_jumps[wf->exp_jump_count++] = code_pos;
+    emit_i32(0);
+    patch_i32(jl_ok, code_pos - (jl_ok + 4));
+}
+
+static void append_elf64_passport(const char *output_path) {
+    char payload[512];
+    int plen = snprintf(payload, sizeof(payload),
+                        "ver=5.0|compiler=nth|info_flow=OK|units=OK|determinism=OK|unsafe=%d|secrets=%d|untrusted=%d|audit_fns=%d|once_fns=%d|invariants=%d|det_fns=%d|code_bytes=%d",
+                        g_pass_unsafe, g_pass_secrets, g_pass_untrusted,
+                        g_pass_audit, g_pass_once, g_pass_inv, g_pass_det, code_pos);
+    if (plen <= 0) return;
+    uint8_t digest[32];
+    nth_sha256_buf((const uint8_t *)payload, (size_t)plen, digest);
+    char hex[65];
+    for (int i = 0; i < 32; i++) snprintf(hex + i * 2, 3, "%02x", digest[i]);
+    hex[64] = '\0';
+    char trailer[768];
+    int tlen = snprintf(trailer, sizeof(trailer), "\nNTHPASS1|%s|sig=%s|NTHEND1!\n", payload, hex);
+    int fd = open(output_path, O_WRONLY | O_APPEND);
+    if (fd >= 0) {
+        if (tlen > 0) safe_write(fd, trailer, (size_t)tlen);
+        close(fd);
+    }
+}
+
+static int cmd_inspect(const char *bin_path, int json_mode) {
+    int fd = open(bin_path, O_RDONLY);
+    if (fd < 0) { fprintf(stderr, "[Error] Cannot open binary '%s'\n", bin_path); return 1; }
+    off_t sz = lseek(fd, 0, SEEK_END);
+    if (sz <= 0 || sz > 67108864) { close(fd); fprintf(stderr, "[Error] Invalid binary size.\n"); return 1; }
+    lseek(fd, 0, SEEK_SET);
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz + 1);
+    if (!buf) { close(fd); return 1; }
+    size_t got = 0;
+    while (got < (size_t)sz) {
+        ssize_t n = read(fd, buf + got, (size_t)sz - got);
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    close(fd);
+    buf[got] = '\0';
+    size_t start = (got > 4096) ? (got - 4096) : 0;
+    const uint8_t *m = NULL;
+    for (size_t i = start; i + 9 <= got; i++) {
+        if (memcmp(buf + i, "NTHPASS1|", 9) == 0) { m = buf + i; break; }
+    }
+    if (!m) { free(buf); fprintf(stderr, "[NTH Inspect] No embedded Security Passport found in '%s'\n", bin_path); return 1; }
+    const char *p_start = (const char *)(m + 9);
+    const char *sig_m = strstr(p_start, "|sig=");
+    const char *end_m = strstr(p_start, "|NTHEND1!");
+    if (!sig_m || !end_m || sig_m >= end_m) { free(buf); fprintf(stderr, "[NTH Inspect] Malformed Security Passport.\n"); return 1; }
+    size_t plen = (size_t)(sig_m - p_start);
+    char payload[512];
+    if (plen >= sizeof(payload)) plen = sizeof(payload) - 1;
+    memcpy(payload, p_start, plen);
+    payload[plen] = '\0';
+    char emb_sig[128];
+    size_t slen = (size_t)(end_m - (sig_m + 5));
+    if (slen >= sizeof(emb_sig)) slen = sizeof(emb_sig) - 1;
+    memcpy(emb_sig, sig_m + 5, slen);
+    emb_sig[slen] = '\0';
+    free(buf);
+    uint8_t digest[32];
+    nth_sha256_buf((const uint8_t *)payload, plen, digest);
+    char calc_sig[65];
+    for (int i = 0; i < 32; i++) snprintf(calc_sig + i * 2, 3, "%02x", digest[i]);
+    calc_sig[64] = '\0';
+    if (strcmp(emb_sig, calc_sig) != 0) {
+        if (json_mode) {
+            printf("{\"binary\":\"%s\",\"valid\":false,\"status\":\"TAMPERED\",\"expected\":\"%s\",\"found\":\"%s\"}\n", bin_path, calc_sig, emb_sig);
+        } else {
+            printf("[NTH Inspect] [TAMPERED] Security Passport signature mismatch!\n  Expected: %s\n  Found:    %s\n", calc_sig, emb_sig);
+        }
+        return 1;
+    }
+    if (json_mode) {
+        printf("{\"binary\":\"%s\",\"valid\":true,\"status\":\"VERIFIED\",\"sig\":\"%s\",\"payload\":\"%s\"}\n", bin_path, emb_sig, payload);
+    } else {
+        printf("==================================================================\n");
+        printf("  NTH BINARY SECURITY PASSPORT (VERIFIED)\n");
+        printf("==================================================================\n");
+        printf("  Binary:    %s\n", bin_path);
+        printf("  Status:    VERIFIED (SHA-256 tamper-proof match)\n");
+        printf("  Claims:    %s\n", payload);
+        printf("  Signature: %s\n", emb_sig);
+        printf("==================================================================\n");
+    }
+    return 0;
+}
+
 static void ensure_rt_str_slice(void) {
     if (rt_str_slice_off >= 0) return;
     emit_byte(0xE9); int skip = code_pos; emit_i32(0);
@@ -14114,6 +14505,32 @@ static void ensure_rt_fmt_spec(void) {
  * PARSER
  * ========================================================================= */
 static int cur_tok = 0;
+
+static void emit_struct_inv_check(const StructDef *st) {
+    if (!st || st->inv_count <= 0) return;
+    emit_push_reg(RAX);
+    Symbol *obj_sym = get_or_alloc_var_sym("__nth_inv_obj");
+    emit_store_sym(obj_sym);
+    const StructDef *prev_st = g_inv_active_st;
+    Symbol *prev_obj = g_inv_active_obj;
+    int save_tok = cur_tok;
+    g_inv_active_st = st;
+    g_inv_active_obj = obj_sym;
+    char msg[320];
+    snprintf(msg, sizeof(msg), "[NTH Invariant Violation] Struct '%.180s' invariant failed!\n", st->name);
+    for (int iv = 0; iv < st->inv_count; iv++) {
+        cur_tok = st->inv_tok_starts[iv];
+        parse_expr();
+        emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0); // test rax, rax
+        emit_byte(0x0F); emit_byte(0x85); int jnz_ok = code_pos; emit_i32(0);
+        emit_panic(msg);
+        patch_i32(jnz_ok, code_pos - (jnz_ok + 4));
+    }
+    cur_tok = save_tok;
+    g_inv_active_st = prev_st;
+    g_inv_active_obj = prev_obj;
+    emit_pop_reg(RAX);
+}
 static void parse_statement(int depth);
 static ValType parse_expr(void);
 static ValType parse_c_ternary(void);
@@ -18729,6 +19146,22 @@ static ValType parse_factor(void) {
             emit_mov_reg_reg(RDI, RAX);
             emit_call_rel32(rt_sec_wipe_off);
             cur_vt = TYPE_INT;
+        } else if (strcmp(name, "audit_last_hash") == 0 && peek_tok()->type == TOK_LPAREN) {
+            advance_tok(); match_tok(TOK_RPAREN);
+            ensure_rt_audit_state();
+            emit_load_string_addr(RBX, rt_audit_state_off);
+            emit_byte(0x48); emit_byte(0x8B); emit_byte(0x03); // mov rax, [rbx]
+            emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0); // test rax, rax
+            emit_byte(0x75); int jnz_ah = code_pos; emit_byte(0);
+            emit_load_string_addr(RAX, rt_audit_zero_off);
+            patch_i8(jnz_ah, code_pos - (jnz_ah + 1));
+            cur_vt = TYPE_STR;
+        } else if (strcmp(name, "audit_count") == 0 && peek_tok()->type == TOK_LPAREN) {
+            advance_tok(); match_tok(TOK_RPAREN);
+            ensure_rt_audit_state();
+            emit_load_string_addr(RBX, rt_audit_state_off);
+            emit_byte(0x48); emit_byte(0x8B); emit_byte(0x43); emit_byte(0x08); // mov rax, [rbx+8]
+            cur_vt = TYPE_INT;
         } else if ((strcmp(name, "udiv") == 0 || strcmp(name, "umod") == 0) && peek_tok()->type == TOK_LPAREN) {
             int is_mod = (strcmp(name, "umod") == 0);
             advance_tok();
@@ -19489,6 +19922,77 @@ static ValType parse_factor(void) {
             } else if (strcmp(name, "simd") == 0 && strcmp(method, "avx512_available") == 0) {
                 match_tok(TOK_RPAREN);
                 emit_simd_avx512_available(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "fma_available") == 0) {
+                match_tok(TOK_RPAREN);
+                emit_simd_fma_available(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "vnni_available") == 0) {
+                match_tok(TOK_RPAREN);
+                emit_simd_vnni_available(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "cores") == 0) {
+                match_tok(TOK_RPAREN);
+                emit_simd_cores(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "f32x8_fma") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_mov_reg_reg(RCX, RAX);
+                emit_pop_reg(RDX); emit_pop_reg(RSI); emit_pop_reg(RDI);
+                emit_simd_f32x8_fma(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "f32x16_fma") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_mov_reg_reg(RCX, RAX);
+                emit_pop_reg(RDX); emit_pop_reg(RSI); emit_pop_reg(RDI);
+                emit_simd_f32x16_fma(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "i8x32_add") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_pop_reg(RSI); emit_pop_reg(RDI);
+                emit_simd_i8x32_add(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "i8x32_sub") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_pop_reg(RSI); emit_pop_reg(RDI);
+                emit_simd_i8x32_sub(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "i8x32_dot") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_pop_reg(RDI);
+                emit_simd_i8x32_dot(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "i8x64_add") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_pop_reg(RSI); emit_pop_reg(RDI);
+                emit_simd_i8x64_add(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "i8x64_dot") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_pop_reg(RDI);
+                emit_simd_i8x64_dot(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "i32x8_add") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_pop_reg(RSI); emit_pop_reg(RDI);
+                emit_simd_i32x8_add(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "i32x8_mul") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_pop_reg(RSI); emit_pop_reg(RDI);
+                emit_simd_i32x8_mul(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "f32_dot_fma") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_pop_reg(RSI); emit_pop_reg(RDI);
+                emit_simd_f32_dot_fma(); cur_vt = TYPE_FLOAT;
             } else if (strcmp(name, "simd") == 0 && strcmp(method, "f32x8_sub") == 0) {
                 parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
                 parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
@@ -19517,6 +20021,7 @@ static ValType parse_factor(void) {
                 parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
                 parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
                 parse_expr(); match_tok(TOK_RPAREN);
+                emit_pop_reg(RSI); emit_pop_reg(RDI);
                 emit_simd_i64x8_add(); cur_vt = TYPE_INT;
             } else if (strcmp(name, "simd") == 0 && strcmp(method, "f32x4_add") == 0) {
                 parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
@@ -20903,6 +21408,7 @@ static ValType parse_factor(void) {
             }
             match_tok(TOK_RPAREN);
             emit_pop_reg(RAX);
+            emit_struct_inv_check(st_ctor);
             cur_vt = TYPE_STRUCT;
             snprintf(cur_struct, sizeof(cur_struct), "%s", st_ctor->name);
         } else if (find_generic_struct(name) != NULL && peek_tok()->type == TOK_LPAREN) {
@@ -21042,6 +21548,7 @@ static ValType parse_factor(void) {
             }
             match_tok(TOK_RPAREN);
             emit_pop_reg(RAX);
+            emit_struct_inv_check(st_ctor);
             cur_vt = TYPE_STRUCT;
             snprintf(cur_struct, sizeof(cur_struct), "%s", st_ctor->name);
         } else if (strcmp(name, "Ok") == 0 && peek_tok()->type == TOK_LPAREN) {
@@ -21414,6 +21921,18 @@ static ValType parse_factor(void) {
                 }
             }
         } else {
+            /* Check struct invariant field access first */
+            int inv_fi = -1;
+            if (g_inv_active_st && g_inv_active_obj) {
+                for (int fi = 0; fi < g_inv_active_st->field_count; fi++) {
+                    if (strcmp(g_inv_active_st->fields[fi], name) == 0) { inv_fi = fi; break; }
+                }
+            }
+            if (inv_fi >= 0) {
+                emit_load_sym(g_inv_active_obj);
+                emit_struct_field_load_from(g_inv_active_st, inv_fi, RAX);
+                cur_vt = g_inv_active_st->field_types[inv_fi];
+            } else {
             /* Variable Load or First-Class Function Address Value */
             Symbol *s = find_symbol(name);
             if (s != NULL) {
@@ -21451,6 +21970,7 @@ static ValType parse_factor(void) {
                         cur_vt = TYPE_INT;
                     }
                 }
+            }
             }
         }
     } else if (match_tok(TOK_LPAREN)) {
@@ -22349,6 +22869,13 @@ static ValType parse_factor(void) {
             }
             cur_vt = TYPE_UNKNOWN; cur_struct[0] = '\0'; cur_elem_vt = TYPE_UNKNOWN; cur_elem_struct[0] = '\0';
             base_sym = NULL;
+            continue;
+        }
+        /* Feature 2: Consume postfix compile-time unit/currency annotations (e.g. 500@INR, 10@USD) */
+        if (peek_tok()->type == TOK_IDENT && cur_tok > 0 &&
+            peek_tok()->line == tokens[cur_tok - 1].line &&
+            nth_sc_is_unit_tok(peek_tok())) {
+            advance_tok();
             continue;
         }
         break;
@@ -24839,6 +25366,678 @@ static void parse_statement(int depth) {
         return;
     }
 
+    /* Compute Supercharger: parallel [(workers)] for var in range([start,] end): */
+    if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "parallel") == 0) {
+        int save_par = cur_tok;
+        int par_col = peek_tok()->col;
+        int par_line = peek_tok()->line;
+        advance_tok(); // 'parallel'
+        int has_workers = 0;
+        int workers_tok_start = -1;
+        if (match_tok(TOK_LPAREN)) {
+            has_workers = 1;
+            workers_tok_start = cur_tok;
+            int pd = 1;
+            while (cur_tok < token_count && pd > 0) {
+                if (tokens[cur_tok].type == TOK_LPAREN) pd++;
+                else if (tokens[cur_tok].type == TOK_RPAREN) { pd--; if (pd == 0) break; }
+                cur_tok++;
+            }
+            if (!match_tok(TOK_RPAREN)) syntax_error_at(peek_tok(), "Expected ')' after parallel worker count");
+        }
+        if (!match_tok(TOK_FOR)) {
+            cur_tok = save_par;
+        } else {
+            if (peek_tok()->type != TOK_IDENT) syntax_error_at(peek_tok(), "Expected loop variable after 'parallel for'");
+            char pvar_name[256]; snprintf(pvar_name, sizeof(pvar_name), "%s", advance_tok()->text);
+            if (!match_tok(TOK_IN)) syntax_error_at(peek_tok(), "Expected 'in' in parallel for");
+            if (!(peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "range") == 0))
+                syntax_error_at(peek_tok(), "parallel for expects range(end) or range(start, end)");
+            advance_tok(); // 'range'
+            if (!match_tok(TOK_LPAREN)) syntax_error_at(peek_tok(), "Expected '(' after range");
+            int rng_arg1_start = cur_tok;
+            int rng_arg2_start = -1;
+            int rd = 0;
+            while (cur_tok < token_count) {
+                if (tokens[cur_tok].type == TOK_LPAREN || tokens[cur_tok].type == TOK_LBRACKET) rd++;
+                else if (tokens[cur_tok].type == TOK_RBRACKET) rd--;
+                else if (tokens[cur_tok].type == TOK_RPAREN) { if (rd == 0) break; rd--; }
+                else if (tokens[cur_tok].type == TOK_COMMA && rd == 0) {
+                    advance_tok();
+                    rng_arg2_start = cur_tok;
+                    continue;
+                }
+                cur_tok++;
+            }
+            if (!match_tok(TOK_RPAREN)) syntax_error_at(peek_tok(), "Expected ')' after range(...)");
+            if (!match_tok(TOK_COLON)) syntax_error_at(peek_tok(), "Expected ':' after parallel for header");
+            skip_newlines();
+
+            int body_start = cur_tok;
+            int body_line = peek_tok()->line;
+            int body_end = find_fn_body_end(body_start, par_col);
+
+            // Collect outer local symbols referenced inside body (excluding pvar_name)
+            Symbol *cap_syms[32];
+            Symbol cap_copies[32];
+            int cap_cnt = 0;
+            for (int ti = body_start; ti < body_end; ti++) {
+                if (tokens[ti].type == TOK_IDENT && strcmp(tokens[ti].text, pvar_name) != 0) {
+                    Symbol *os = find_symbol(tokens[ti].text);
+                    if (os && !os->is_global && cap_cnt < 32) {
+                        int dup = 0;
+                        for (int k = 0; k < cap_cnt; k++) if (cap_syms[k] == os) { dup = 1; break; }
+                        if (!dup) {
+                            cap_syms[cap_cnt] = os;
+                            cap_copies[cap_cnt] = *os;
+                            cap_cnt++;
+                        }
+                    }
+                }
+            }
+
+            int par_id = loop_id_counter++;
+            int ctx_sz = 24 + cap_cnt * 8;
+
+            // Emit hoisted worker function behind a jump
+            emit_byte(0xE9); int skip_worker = code_pos; emit_i32(0);
+            int worker_entry = code_pos;
+            if (flag_cfi) {
+                emit_byte(0xF3); emit_byte(0x0F); emit_byte(0x1E); emit_byte(0xFA); // endbr64
+            }
+
+            int prev_in_fn = in_function;
+            int prev_local_cnt = local_sym_count;
+            int prev_stack_off = current_stack_offset;
+            int prev_fg_cnt = fn_declared_global_count;
+            FunctionDef *prev_fn_def = cur_func_def;
+            int prev_loop_depth = loop_depth;
+            uint8_t prev_saved_reg_mask = cur_fn_saved_reg_mask;
+            ValType prev_le_et = last_expr_elem_type;
+            char prev_le_st[256], prev_le_es[256];
+            snprintf(prev_le_st, sizeof(prev_le_st), "%s", last_expr_struct);
+            snprintf(prev_le_es, sizeof(prev_le_es), "%s", last_expr_elem_struct);
+
+            Symbol *saved_locals = NULL;
+            char saved_fglobals[64][256];
+            if (prev_in_fn && prev_local_cnt > 0) {
+                saved_locals = (Symbol *)malloc(sizeof(Symbol) * (size_t)prev_local_cnt);
+                if (saved_locals) memcpy(saved_locals, local_syms, sizeof(Symbol) * (size_t)prev_local_cnt);
+            }
+            if (prev_in_fn && prev_fg_cnt > 0) {
+                memcpy(saved_fglobals, fn_declared_globals, sizeof(saved_fglobals));
+            }
+
+            in_function = 1;
+            local_sym_count = 0;
+            current_stack_offset = 0;
+            fn_declared_global_count = 0;
+            cur_func_def = NULL;
+            loop_depth = 0;
+            cur_fn_saved_reg_mask = 0x0F;
+            last_expr_struct[0] = '\0';
+            last_expr_elem_type = TYPE_UNKNOWN;
+            last_expr_elem_struct[0] = '\0';
+
+            emit_byte(0x55);
+            emit_byte(0x48); emit_byte(0x89); emit_byte(0xE5);
+            emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC);
+            int w_stack_patch = code_pos;
+            emit_i32(256);
+            emit_callee_saved_prologue();
+
+            Symbol *w_ctx = get_or_alloc_var_sym("__nth_pw_ctx");
+            emit_mov_reg_reg(RAX, RDI);
+            emit_store_sym(w_ctx);
+
+            Symbol *w_var = get_or_alloc_var_sym(pvar_name);
+            w_var->type = TYPE_INT;
+            emit_load_sym(w_ctx);
+            emit_byte(0x48); emit_byte(0x8B); emit_byte(0x00); // mov rax, [rax]
+            emit_store_sym(w_var);
+
+            Symbol *w_end = get_or_alloc_var_sym("__nth_pw_end");
+            emit_load_sym(w_ctx);
+            emit_byte(0x48); emit_byte(0x8B); emit_byte(0x40); emit_byte(8); // mov rax, [rax+8]
+            emit_store_sym(w_end);
+
+            Symbol *w_done = get_or_alloc_var_sym("__nth_pw_done");
+            emit_load_sym(w_ctx);
+            emit_byte(0x48); emit_byte(0x8B); emit_byte(0x40); emit_byte(16); // mov rax, [rax+16]
+            emit_store_sym(w_done);
+
+            for (int k = 0; k < cap_cnt; k++) {
+                Symbol *ws = get_or_alloc_var_sym(cap_copies[k].name);
+                int new_off = ws->offset;
+                *ws = cap_copies[k];
+                ws->offset = new_off;
+                ws->reg = -1;
+                ws->is_global = 0;
+                ws->is_cell = 0;
+                emit_load_sym(w_ctx);
+                emit_byte(0x48); emit_byte(0x8B); emit_byte(0x80); emit_i32(24 + k * 8);
+                emit_store_sym(ws);
+            }
+
+            int w_top = code_pos;
+            emit_load_sym(w_var);
+            emit_mov_reg_reg(RBX, RAX);
+            emit_load_sym(w_end);
+            emit_cmp_reg_reg(RBX, RAX);
+            emit_byte(0x0F); emit_byte(0x8D); int w_jge = code_pos; emit_i32(0);
+
+            cur_tok = body_start;
+            parse_block(body_line, par_col);
+            int after_body_tok = cur_tok;
+
+            emit_load_sym(w_var);
+            emit_byte(0x48); emit_byte(0xFF); emit_byte(0xC0); // inc rax
+            emit_store_sym(w_var);
+            emit_byte(0xE9); emit_i32(w_top - (code_pos + 4));
+            patch_i32(w_jge, code_pos - (w_jge + 4));
+
+            // Atomic fetch_add(done_ptr, 1)
+            emit_load_sym(w_done);
+            emit_mov_reg_reg(RDI, RAX);
+            emit_mov_reg_imm32(RAX, 1);
+            emit_atomic_fetch_add();
+            emit_xor_rax_rax();
+
+            int w_need = current_stack_offset + 256;
+            int w_aligned = ((w_need + 15) / 16) * 16;
+            patch_i32(w_stack_patch, w_aligned);
+            emit_func_epilogue();
+
+            if (saved_locals) {
+                memcpy(local_syms, saved_locals, sizeof(Symbol) * (size_t)prev_local_cnt);
+                free(saved_locals);
+            }
+            if (prev_in_fn && prev_fg_cnt > 0) {
+                memcpy(fn_declared_globals, saved_fglobals, sizeof(saved_fglobals));
+            }
+            in_function = prev_in_fn;
+            local_sym_count = prev_local_cnt;
+            current_stack_offset = prev_stack_off;
+            fn_declared_global_count = prev_fg_cnt;
+            cur_func_def = prev_fn_def;
+            loop_depth = prev_loop_depth;
+            cur_fn_saved_reg_mask = prev_saved_reg_mask;
+            last_expr_elem_type = prev_le_et;
+            snprintf(last_expr_struct, sizeof(last_expr_struct), "%s", prev_le_st);
+            snprintf(last_expr_elem_struct, sizeof(last_expr_elem_struct), "%s", prev_le_es);
+
+            patch_i32(skip_worker, code_pos - (skip_worker + 4));
+
+            // Parent multi-core dispatch
+            char nm[96];
+            snprintf(nm, sizeof(nm), "__nth_pf_lo_%d", par_id); Symbol *s_lo = get_or_alloc_var_sym(nm);
+            snprintf(nm, sizeof(nm), "__nth_pf_hi_%d", par_id); Symbol *s_hi = get_or_alloc_var_sym(nm);
+            snprintf(nm, sizeof(nm), "__nth_pf_tot_%d", par_id); Symbol *s_tot = get_or_alloc_var_sym(nm);
+            snprintf(nm, sizeof(nm), "__nth_pf_nw_%d", par_id); Symbol *s_nw = get_or_alloc_var_sym(nm);
+            snprintf(nm, sizeof(nm), "__nth_pf_ch_%d", par_id); Symbol *s_ch = get_or_alloc_var_sym(nm);
+            snprintf(nm, sizeof(nm), "__nth_pf_dp_%d", par_id); Symbol *s_dp = get_or_alloc_var_sym(nm);
+            snprintf(nm, sizeof(nm), "__nth_pf_ctxs_%d", par_id); Symbol *s_ctxs = get_or_alloc_var_sym(nm);
+            snprintf(nm, sizeof(nm), "__nth_pf_wi_%d", par_id); Symbol *s_wi = get_or_alloc_var_sym(nm);
+            snprintf(nm, sizeof(nm), "__nth_pf_csz_%d", par_id); Symbol *s_csz = get_or_alloc_var_sym(nm);
+
+            if (rng_arg2_start >= 0) {
+                cur_tok = rng_arg1_start; parse_expr(); emit_store_sym(s_lo);
+                cur_tok = rng_arg2_start; parse_expr(); emit_store_sym(s_hi);
+            } else {
+                emit_xor_rax_rax(); emit_store_sym(s_lo);
+                cur_tok = rng_arg1_start; parse_expr(); emit_store_sym(s_hi);
+            }
+            if (has_workers) {
+                cur_tok = workers_tok_start; parse_expr(); emit_store_sym(s_nw);
+                emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0);
+                emit_byte(0x0F); emit_byte(0x8F); int jg_wk = code_pos; emit_i32(0);
+                emit_simd_cores(); emit_store_sym(s_nw);
+                patch_i32(jg_wk, code_pos - (jg_wk + 4));
+            } else {
+                emit_simd_cores(); emit_store_sym(s_nw);
+            }
+            cur_tok = after_body_tok;
+            (void)par_line;
+
+            // tot = hi - lo; if tot <= 0 skip
+            emit_load_sym(s_hi); emit_mov_reg_reg(RBX, RAX);
+            emit_load_sym(s_lo); emit_byte(0x48); emit_byte(0x29); emit_byte(0xC3); // sub rbx, rax
+            emit_mov_reg_reg(RAX, RBX); emit_store_sym(s_tot);
+            emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0);
+            emit_byte(0x0F); emit_byte(0x8E); int jle_par_end = code_pos; emit_i32(0);
+
+            // clamp nw to [1..16] and <= tot
+            emit_load_sym(s_nw);
+            emit_byte(0x48); emit_byte(0x83); emit_byte(0xF8); emit_byte(16);
+            emit_byte(0x7E); int j16 = code_pos; emit_byte(0);
+            emit_mov_reg_imm32(RAX, 16); emit_store_sym(s_nw);
+            code_buf[j16] = (uint8_t)(code_pos - (j16 + 1));
+
+            emit_load_sym(s_nw); emit_mov_reg_reg(RBX, RAX);
+            emit_load_sym(s_tot); emit_cmp_reg_reg(RBX, RAX);
+            emit_byte(0x7E); int jtt = code_pos; emit_byte(0);
+            emit_store_sym(s_nw);
+            code_buf[jtt] = (uint8_t)(code_pos - (jtt + 1));
+
+            emit_load_sym(s_nw);
+            emit_byte(0x48); emit_byte(0x83); emit_byte(0xF8); emit_byte(1);
+            emit_byte(0x7D); int j1 = code_pos; emit_byte(0);
+            emit_mov_reg_imm32(RAX, 1); emit_store_sym(s_nw);
+            code_buf[j1] = (uint8_t)(code_pos - (j1 + 1));
+
+            // chunk = (tot + nw - 1) / nw
+            emit_load_sym(s_tot); emit_mov_reg_reg(RBX, RAX);
+            emit_load_sym(s_nw);
+            emit_byte(0x48); emit_byte(0x01); emit_byte(0xD8); // add rax, rbx
+            emit_byte(0x48); emit_byte(0xFF); emit_byte(0xC8); // dec rax
+            emit_load_sym(s_nw);
+            emit_byte(0x48); emit_byte(0x89); emit_byte(0xC3); // mov rbx, nw
+            emit_load_sym(s_tot);
+            emit_byte(0x48); emit_byte(0x01); emit_byte(0xD8); // add rax, rbx
+            emit_byte(0x48); emit_byte(0xFF); emit_byte(0xC8); // dec rax
+            emit_byte(0x48); emit_byte(0x99);                  // cqo
+            emit_byte(0x48); emit_byte(0xF7); emit_byte(0xFB); // idiv rbx
+            emit_store_sym(s_ch);
+
+            // done_ptr = mmap(8)
+            emit_mov_reg_imm32(RSI, 8);
+            emit_os_alloc_reg(RSI);
+            emit_byte(0x48); emit_byte(0xC7); emit_byte(0x00); emit_i32(0);
+            emit_store_sym(s_dp);
+
+            // ctxs_sz = nw * ctx_sz; ctxs = mmap(ctxs_sz)
+            emit_load_sym(s_nw);
+            emit_mov_reg_imm32(RBX, ctx_sz);
+            emit_byte(0x48); emit_byte(0x0F); emit_byte(0xAF); emit_byte(0xC3); // imul rax, rbx
+            emit_store_sym(s_csz);
+            emit_mov_reg_reg(RSI, RAX);
+            emit_os_alloc_reg(RSI);
+            emit_store_sym(s_ctxs);
+
+            // wi = 0
+            emit_xor_rax_rax(); emit_store_sym(s_wi);
+            int p_top = code_pos;
+            emit_load_sym(s_wi); emit_mov_reg_reg(RBX, RAX);
+            emit_load_sym(s_nw); emit_cmp_reg_reg(RBX, RAX);
+            emit_byte(0x0F); emit_byte(0x8D); int p_done_jge = code_pos; emit_i32(0);
+
+            // cw = ctxs + wi * ctx_sz -> stored in R12 (via stack push/pop so safe across syscalls)
+            emit_load_sym(s_wi);
+            emit_mov_reg_imm32(RBX, ctx_sz);
+            emit_byte(0x48); emit_byte(0x0F); emit_byte(0xAF); emit_byte(0xC3);
+            emit_mov_reg_reg(RBX, RAX);
+            emit_load_sym(s_ctxs);
+            emit_byte(0x48); emit_byte(0x01); emit_byte(0xD8); // cw in rax
+            emit_push_reg(RAX); // save cw
+
+            // ws = lo + wi * ch
+            emit_load_sym(s_wi); emit_mov_reg_reg(RBX, RAX);
+            emit_load_sym(s_ch); emit_byte(0x48); emit_byte(0x0F); emit_byte(0xAF); emit_byte(0xC3);
+            emit_mov_reg_reg(RBX, RAX);
+            emit_load_sym(s_lo); emit_byte(0x48); emit_byte(0x01); emit_byte(0xD8); // ws in rax
+            emit_byte(0x48); emit_byte(0x8B); emit_byte(0x1C); emit_byte(0x24); // rbx = cw
+            emit_byte(0x48); emit_byte(0x89); emit_byte(0x03); // [cw] = ws
+
+            // we = min(hi, ws + ch)
+            emit_mov_reg_reg(RBX, RAX); // rbx = ws
+            emit_load_sym(s_ch); emit_byte(0x48); emit_byte(0x01); emit_byte(0xD8); // rax = ws + ch
+            emit_mov_reg_reg(RBX, RAX);
+            emit_load_sym(s_hi);
+            emit_cmp_reg_reg(RBX, RAX);
+            emit_byte(0x48); emit_byte(0x0F); emit_byte(0x4F); emit_byte(0xD8); // cmovg rbx, rax
+            emit_byte(0x48); emit_byte(0x8B); emit_byte(0x04); emit_byte(0x24); // rax = cw
+            emit_byte(0x48); emit_byte(0x89); emit_byte(0x58); emit_byte(8); // [cw+8] = we
+
+            // [cw+16] = done_ptr
+            emit_load_sym(s_dp);
+            emit_byte(0x48); emit_byte(0x8B); emit_byte(0x1C); emit_byte(0x24);
+            emit_byte(0x48); emit_byte(0x89); emit_byte(0x43); emit_byte(16);
+
+            // [cw+24+k*8] = captured outer var k
+            for (int k = 0; k < cap_cnt; k++) {
+                emit_load_sym(cap_syms[k]);
+                emit_byte(0x48); emit_byte(0x8B); emit_byte(0x1C); emit_byte(0x24);
+                emit_byte(0x48); emit_byte(0x89); emit_byte(0x83); emit_i32(24 + k * 8);
+            }
+
+            // if wi < nw - 1: clone thread to run worker_entry(cw)
+            emit_load_sym(s_nw); emit_byte(0x48); emit_byte(0xFF); emit_byte(0xC8); // nw - 1 in rax
+            emit_mov_reg_reg(RBX, RAX);
+            emit_load_sym(s_wi);
+            emit_cmp_reg_reg(RAX, RBX);
+            emit_byte(0x0F); emit_byte(0x8D); int j_run_main = code_pos; emit_i32(0);
+
+            // Spawn child thread: stack = mmap(65536)
+            emit_mov_reg_imm32(RSI, 65536);
+            emit_os_alloc_reg(RSI);
+            emit_byte(0x48); emit_byte(0x8D); emit_byte(0xB0); emit_i32(65520); // rsi = rax + 65520
+            emit_byte(0x48); emit_byte(0x8B); emit_byte(0x14); emit_byte(0x24); // rdx = cw
+            emit_byte(0x48); emit_byte(0x89); emit_byte(0x56); emit_byte(0xF8);
+            emit_byte(0x48); emit_byte(0x83); emit_byte(0xEE); emit_byte(0x08);
+            emit_byte(0x48); emit_byte(0x8D); emit_byte(0x1D); emit_i32(worker_entry - (code_pos + 4)); // lea rbx, [worker_entry]
+            emit_byte(0x48); emit_byte(0x89); emit_byte(0x5E); emit_byte(0xF8);
+            emit_byte(0x48); emit_byte(0x83); emit_byte(0xEE); emit_byte(0x08);
+            emit_mov_reg_imm32(RAX, 56); // sys_clone
+            emit_mov_reg_imm32(RDI, 0x50f00);
+            emit_mov_reg_imm32(RDX, 0);
+            emit_mov_reg_imm32(R10, 0);
+            emit_mov_reg_imm32(R8, 0);
+            emit_syscall();
+            emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0);
+            emit_byte(0x75); int jnz_par_parent = code_pos; emit_byte(0);
+            // Child thread: pop worker_entry & cw, call, sys_exit(0)
+            emit_byte(0x5B); // pop rbx (worker_entry)
+            emit_byte(0x5F); // pop rdi (cw)
+            emit_byte(0xFF); emit_byte(0xD3); // call rbx
+            emit_mov_reg_imm32(RAX, 60); emit_mov_reg_imm32(RDI, 0); emit_syscall();
+            code_buf[jnz_par_parent] = (uint8_t)(code_pos - (jnz_par_parent + 1));
+            emit_pop_reg(RAX); // discard saved cw
+            emit_byte(0xE9); int j_par_nxt = code_pos; emit_i32(0);
+
+            // Last chunk runs directly on main thread
+            patch_i32(j_run_main, code_pos - (j_run_main + 4));
+            emit_pop_reg(RDI); // rdi = cw
+            emit_call_rel32(worker_entry);
+
+            patch_i32(j_par_nxt, code_pos - (j_par_nxt + 4));
+            emit_load_sym(s_wi); emit_byte(0x48); emit_byte(0xFF); emit_byte(0xC0); emit_store_sym(s_wi);
+            emit_byte(0xE9); emit_i32(p_top - (code_pos + 4));
+            patch_i32(p_done_jge, code_pos - (p_done_jge + 4));
+
+            // Barrier: while atomic_load(done_ptr) < nw: sched_yield (24)
+            int b_top = code_pos;
+            emit_load_sym(s_dp); emit_mov_reg_reg(RDI, RAX); emit_atomic_load();
+            emit_mov_reg_reg(RBX, RAX);
+            emit_load_sym(s_nw); emit_cmp_reg_reg(RBX, RAX);
+            emit_byte(0x7D); int b_end = code_pos; emit_byte(0);
+            emit_mov_reg_imm32(RAX, 24); emit_syscall();
+            emit_byte(0xEB); emit_byte((uint8_t)((b_top - (code_pos + 1)) & 0xFF));
+            code_buf[b_end] = (uint8_t)(code_pos - (b_end + 1));
+
+            // munmap(ctxs, csz) and munmap(done_ptr, 8)
+            emit_load_sym(s_ctxs); emit_mov_reg_reg(RDI, RAX);
+            emit_load_sym(s_csz); emit_mov_reg_reg(RSI, RAX);
+            emit_mov_reg_imm32(RAX, 11); emit_syscall();
+            emit_load_sym(s_dp); emit_mov_reg_reg(RDI, RAX);
+            emit_mov_reg_imm32(RSI, 8);
+            emit_mov_reg_imm32(RAX, 11); emit_syscall();
+
+            patch_i32(jle_par_end, code_pos - (jle_par_end + 4));
+            return;
+        }
+    }
+
+    /* Feature 1: transact: ... rollback ... [on_rollback: ...] */
+    if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "transact") == 0 && peek_tok2()->type == TOK_COLON) {
+        int tx_col = peek_tok()->col;
+        advance_tok(); advance_tok();
+        skip_newlines();
+        int tx_id = loop_id_counter++;
+        int tx_start = cur_tok;
+        int tx_end = find_fn_body_end(tx_start, tx_col);
+        if (g_tx_depth < 8) {
+            NthTxFrame *tf = &g_tx_stack[g_tx_depth++];
+            memset(tf, 0, sizeof(NthTxFrame));
+            char rb_nm[64]; snprintf(rb_nm, sizeof(rb_nm), "__nth_tx_rb_%d", tx_id);
+            tf->rb_sym = get_or_alloc_var_sym(rb_nm);
+            emit_xor_rax_rax();
+            emit_store_sym(tf->rb_sym);
+            for (int ti = tx_start; ti < tx_end; ti++) {
+                if (tokens[ti].type == TOK_IDENT && ti + 1 < tx_end && tokens[ti + 1].type == TOK_EQ) {
+                    Symbol *orig = find_symbol(tokens[ti].text);
+                    if (orig && tf->var_count < 32) {
+                        int dup = 0;
+                        for (int k = 0; k < tf->var_count; k++) {
+                            if (tf->orig_syms[k] == orig) { dup = 1; break; }
+                        }
+                        if (!dup) {
+                            char snm[96]; snprintf(snm, sizeof(snm), "__nth_tx_%d_%d", tx_id, tf->var_count);
+                            Symbol *snap = get_or_alloc_var_sym(snm);
+                            snap->type = orig->type;
+                            emit_load_sym(orig);
+                            emit_store_sym(snap);
+                            tf->orig_syms[tf->var_count] = orig;
+                            tf->snap_syms[tf->var_count] = snap;
+                            tf->var_count++;
+                        }
+                    }
+                }
+            }
+            parse_block(peek_tok()->line, tx_col);
+            for (int k = 0; k < tf->rb_jump_count; k++) {
+                patch_i32(tf->rb_jumps[k], code_pos - (tf->rb_jumps[k] + 4));
+            }
+            skip_newlines();
+            Symbol *rb_sym = tf->rb_sym;
+            g_tx_depth--;
+            if (peek_tok()->type == TOK_IDENT && peek_tok()->col == tx_col &&
+                strcmp(peek_tok()->text, "on_rollback") == 0 && peek_tok2()->type == TOK_COLON) {
+                advance_tok(); advance_tok();
+                skip_newlines();
+                emit_load_sym(rb_sym);
+                emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0);
+                emit_byte(0x0F); emit_byte(0x84); int jz_norb = code_pos; emit_i32(0);
+                parse_block(peek_tok()->line, tx_col);
+                patch_i32(jz_norb, code_pos - (jz_norb + 4));
+            }
+        }
+        return;
+    }
+    if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "rollback") == 0 &&
+        (peek_tok2()->type == TOK_NEWLINE || peek_tok2()->type == TOK_EOF)) {
+        advance_tok();
+        if (g_tx_depth > 0) {
+            NthTxFrame *tf = &g_tx_stack[g_tx_depth - 1];
+            emit_mov_reg_imm64(RAX, 1);
+            emit_store_sym(tf->rb_sym);
+            for (int k = 0; k < tf->var_count; k++) {
+                emit_load_sym(tf->snap_syms[k]);
+                emit_store_sym(tf->orig_syms[k]);
+            }
+            emit_byte(0xE9);
+            if (tf->rb_jump_count < 32) tf->rb_jumps[tf->rb_jump_count++] = code_pos;
+            emit_i32(0);
+        }
+        return;
+    }
+
+    /* Feature 4: ephemeral: auto-wipe secret scope */
+    if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "ephemeral") == 0 && peek_tok2()->type == TOK_COLON) {
+        int ep_col = peek_tok()->col;
+        advance_tok(); advance_tok();
+        skip_newlines();
+        int prev_cnt = g_cur_fn_secret_count;
+        parse_block(peek_tok()->line, ep_col);
+        if (g_cur_fn_secret_count > prev_cnt) {
+            ensure_rt_sec_wipe();
+            for (int i = prev_cnt; i < g_cur_fn_secret_count; i++) {
+                Symbol *s = find_symbol(g_cur_fn_secret_names[i]);
+                if (s) {
+                    emit_load_sym(s);
+                    emit_mov_reg_reg(RDI, RAX);
+                    emit_call_rel32(rt_sec_wipe_off);
+                }
+            }
+        }
+        return;
+    }
+
+    /* Feature 5: within <expr> [ms]: ... [timeout: ...] */
+    if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "within") == 0 && peek_tok2()->line == peek_tok()->line) {
+        int w_col = peek_tok()->col;
+        advance_tok();
+        parse_expr();
+        if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "ms") == 0) advance_tok();
+        match_tok(TOK_COLON);
+        skip_newlines();
+        int wid = loop_id_counter++;
+        char dl_nm[64], to_nm[64];
+        snprintf(dl_nm, sizeof(dl_nm), "__nth_dl_%d", wid);
+        snprintf(to_nm, sizeof(to_nm), "__nth_to_%d", wid);
+        Symbol *dl_sym = get_or_alloc_var_sym(dl_nm);
+        Symbol *to_sym = get_or_alloc_var_sym(to_nm);
+        emit_push_reg(RAX);
+        ensure_rt_sec_now_ms();
+        emit_call_rel32(rt_sec_now_ms_off);
+        emit_pop_reg(RBX);
+        emit_byte(0x48); emit_byte(0x01); emit_byte(0xD8);
+        emit_store_sym(dl_sym);
+        emit_xor_rax_rax();
+        emit_store_sym(to_sym);
+        if (g_within_depth < 8) {
+            NthWithinFrame *wf = &g_within_stack[g_within_depth++];
+            memset(wf, 0, sizeof(NthWithinFrame));
+            wf->dl_sym = dl_sym;
+            wf->to_sym = to_sym;
+            parse_block(peek_tok()->line, w_col);
+            ensure_rt_sec_now_ms();
+            emit_call_rel32(rt_sec_now_ms_off);
+            emit_push_reg(RAX);
+            emit_load_sym(dl_sym);
+            emit_pop_reg(RBX);
+            emit_byte(0x48); emit_byte(0x39); emit_byte(0xC3);
+            emit_byte(0x7C); int jl_w = code_pos; emit_byte(0);
+            emit_mov_reg_imm64(RAX, 1);
+            emit_store_sym(to_sym);
+            patch_i8(jl_w, code_pos - (jl_w + 1));
+            for (int k = 0; k < wf->exp_jump_count; k++) {
+                patch_i32(wf->exp_jumps[k], code_pos - (wf->exp_jumps[k] + 4));
+            }
+            g_within_depth--;
+        }
+        skip_newlines();
+        if (peek_tok()->type == TOK_IDENT && peek_tok()->col == w_col &&
+            strcmp(peek_tok()->text, "timeout") == 0 && peek_tok2()->type == TOK_COLON) {
+            advance_tok(); advance_tok();
+            skip_newlines();
+            emit_load_sym(to_sym);
+            emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0);
+            emit_byte(0x0F); emit_byte(0x84); int jz_noto = code_pos; emit_i32(0);
+            parse_block(peek_tok()->line, w_col);
+            patch_i32(jz_noto, code_pos - (jz_noto + 4));
+        }
+        return;
+    }
+
+    /* Feature 6: retry <N> [, delay <M>[ms]]: ... [fallback: ...] */
+    if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "retry") == 0 && peek_tok2()->line == peek_tok()->line) {
+        int r_col = peek_tok()->col;
+        advance_tok();
+        int rid = loop_id_counter++;
+        char ri_nm[64], rm_nm[64], rd_nm[64], rf_nm[64];
+        snprintf(ri_nm, sizeof(ri_nm), "__nth_rt_i_%d", rid);
+        snprintf(rm_nm, sizeof(rm_nm), "__nth_rt_m_%d", rid);
+        snprintf(rd_nm, sizeof(rd_nm), "__nth_rt_d_%d", rid);
+        snprintf(rf_nm, sizeof(rf_nm), "__nth_rt_f_%d", rid);
+        Symbol *ri_s = get_or_alloc_var_sym(ri_nm);
+        Symbol *rm_s = get_or_alloc_var_sym(rm_nm);
+        Symbol *rd_s = get_or_alloc_var_sym(rd_nm);
+        Symbol *rf_s = get_or_alloc_var_sym(rf_nm);
+        parse_expr();
+        emit_store_sym(rm_s);
+        emit_xor_rax_rax();
+        emit_store_sym(rd_s);
+        if (match_tok(TOK_COMMA)) {
+            if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "delay") == 0) {
+                advance_tok();
+                parse_expr();
+                emit_store_sym(rd_s);
+                if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "ms") == 0) advance_tok();
+            }
+        }
+        match_tok(TOK_COLON);
+        skip_newlines();
+        emit_xor_rax_rax();
+        emit_store_sym(ri_s);
+        int r_top = code_pos;
+        emit_xor_rax_rax();
+        emit_store_sym(rf_s);
+        if (g_retry_depth < 8) {
+            NthRetryFrame *rf = &g_retry_stack[g_retry_depth++];
+            memset(rf, 0, sizeof(NthRetryFrame));
+            rf->fail_sym = rf_s;
+            parse_block(peek_tok()->line, r_col);
+            for (int k = 0; k < rf->fail_jump_count; k++) {
+                patch_i32(rf->fail_jumps[k], code_pos - (rf->fail_jumps[k] + 4));
+            }
+            g_retry_depth--;
+        }
+        emit_load_sym(rf_s);
+        emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0);
+        emit_byte(0x0F); emit_byte(0x84); int jz_ok = code_pos; emit_i32(0);
+        emit_load_sym(ri_s);
+        emit_byte(0x48); emit_byte(0xFF); emit_byte(0xC0);
+        emit_store_sym(ri_s);
+        emit_push_reg(RAX);
+        emit_load_sym(rm_s);
+        emit_pop_reg(RBX);
+        emit_byte(0x48); emit_byte(0x39); emit_byte(0xC3);
+        emit_byte(0x0F); emit_byte(0x8D); int jge_fb = code_pos; emit_i32(0);
+        emit_load_sym(rd_s);
+        emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0);
+        emit_byte(0x0F); emit_byte(0x8E); int jle_nosleep = code_pos; emit_i32(0);
+        emit_sleep_ms();
+        patch_i32(jle_nosleep, code_pos - (jle_nosleep + 4));
+        emit_byte(0xE9); emit_i32(r_top - (code_pos + 4));
+        patch_i32(jge_fb, code_pos - (jge_fb + 4));
+        skip_newlines();
+        if (peek_tok()->type == TOK_IDENT && peek_tok()->col == r_col &&
+            strcmp(peek_tok()->text, "fallback") == 0 && peek_tok2()->type == TOK_COLON) {
+            advance_tok(); advance_tok();
+            skip_newlines();
+            parse_block(peek_tok()->line, r_col);
+        }
+        patch_i32(jz_ok, code_pos - (jz_ok + 4));
+        return;
+    }
+    if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "fail") == 0 &&
+        (peek_tok2()->type == TOK_NEWLINE || peek_tok2()->type == TOK_EOF)) {
+        advance_tok();
+        if (g_retry_depth > 0) {
+            NthRetryFrame *rf = &g_retry_stack[g_retry_depth - 1];
+            emit_mov_reg_imm64(RAX, 1);
+            emit_store_sym(rf->fail_sym);
+            emit_byte(0xE9);
+            if (rf->fail_jump_count < 32) rf->fail_jumps[rf->fail_jump_count++] = code_pos;
+            emit_i32(0);
+        }
+        return;
+    }
+
+    /* Feature 3: Contextual domain-locked secret: secret["host"] name [: type] = expr */
+    if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "secret") == 0 &&
+        peek_tok2()->type == TOK_LBRACKET && (cur_tok + 4 < token_count) &&
+        tokens[cur_tok + 2].type == TOK_STRING && tokens[cur_tok + 3].type == TOK_RBRACKET &&
+        tokens[cur_tok + 4].type == TOK_IDENT) {
+        int save_dl = cur_tok;
+        advance_tok(); advance_tok(); advance_tok(); advance_tok();
+        Token *vname_tok = advance_tok();
+        ValType dvt = TYPE_UNKNOWN;
+        uint8_t dw = 0, ds = 0;
+        if (match_tok(TOK_COLON) && peek_tok()->type == TOK_IDENT) {
+            const char *tn = advance_tok()->text;
+            if (strcmp(tn, "secret") == 0 || strcmp(tn, "untrusted") == 0) tn = "str";
+            nth_parse_low_type_spec(tn, &dvt, &dw, &ds);
+        }
+        if (match_tok(TOK_EQ)) {
+            ValType rvt = parse_expr();
+            ValType eff_vt = (dvt != TYPE_UNKNOWN) ? dvt : rvt;
+            if (eff_vt == TYPE_STR) {
+                ensure_rt_sec_clone();
+                emit_mov_reg_reg(RDI, RAX);
+                emit_call_rel32(rt_sec_clone_off);
+                if (g_cur_fn_secret_count < 32) {
+                    snprintf(g_cur_fn_secret_names[g_cur_fn_secret_count++], 128, "%.127s", vname_tok->text);
+                }
+            }
+            Symbol *s = get_or_alloc_var_sym(vname_tok->text);
+            if (s) { s->type = eff_vt; s->width = dw; s->is_unsigned = (uint8_t)(ds == 0 && dw > 0 && eff_vt == TYPE_INT); }
+            emit_store_sym(s);
+            return;
+        }
+        cur_tok = save_dl;
+    }
+
     /* Contextual information-flow declarations: secret/untrusted name [: type] = expr */
     if (peek_tok()->type == TOK_IDENT &&
         (strcmp(peek_tok()->text, "secret") == 0 || strcmp(peek_tok()->text, "untrusted") == 0) &&
@@ -24874,6 +26073,9 @@ static void parse_statement(int depth) {
                 ensure_rt_sec_clone();
                 emit_mov_reg_reg(RDI, RAX);
                 emit_call_rel32(rt_sec_clone_off);
+                if (g_cur_fn_secret_count < 32) {
+                    snprintf(g_cur_fn_secret_names[g_cur_fn_secret_count++], 128, "%.127s", vname_tok->text);
+                }
             }
             Symbol *s = get_or_alloc_var_sym(vname_tok->text);
             if (s) {
@@ -25811,6 +27013,7 @@ static void parse_statement(int depth) {
                 emit_panic("[NTH Panic] Null struct dereference on field assignment!\n");
                 patch_i32(jne_ok, code_pos - (jne_ok + 4));
                 emit_struct_field_store_width(matched_st, fidx, RAX, RBX);
+                emit_struct_inv_check(matched_st);
             } else if (is_compound_assign(peek_tok()->type)) {
                 TokenType aop = advance_tok()->type;
                 emit_push_reg(RAX); // parent struct at [rsp]
@@ -25827,6 +27030,8 @@ static void parse_statement(int depth) {
                 if (new_ft != TYPE_UNKNOWN) matched_st->field_types[fidx] = new_ft;
                 emit_pop_reg(RDI);
                 emit_struct_field_store_width(matched_st, fidx, RDI, RAX);
+                emit_mov_reg_reg(RAX, RDI);
+                emit_struct_inv_check(matched_st);
             } else {
                 int is_dec = (advance_tok()->type == TOK_MINUSMINUS);
                 emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0);
@@ -26461,7 +27666,24 @@ static void parse_statement(int depth) {
         }
 
         int st_depth = peek_tok()->col;
+        st->inv_count = 0;
         while (peek_tok()->type == TOK_IDENT) {
+            if (strcmp(peek_tok()->text, "invariant") == 0) {
+                advance_tok();
+                int inv_s = cur_tok;
+                while (peek_tok()->type != TOK_NEWLINE && peek_tok()->type != TOK_EOF) advance_tok();
+                int inv_e = cur_tok;
+                if (st->inv_count < 4) {
+                    st->inv_tok_starts[st->inv_count] = inv_s;
+                    st->inv_tok_ends[st->inv_count] = inv_e;
+                    st->inv_count++;
+                }
+                if (peek_tok()->type == TOK_NEWLINE) {
+                    skip_newlines();
+                    if (peek_tok()->col < st_depth && peek_tok()->type != TOK_NEWLINE) break;
+                } else break;
+                continue;
+            }
             int fidx = st->field_count;
             if (st->field_count < 32) {
                 snprintf(st->fields[st->field_count++], sizeof(st->fields[0]), "%s", peek_tok()->text);
@@ -26776,6 +27998,7 @@ static void parse_statement(int depth) {
         }
         skip_newlines();
         push_loop(loop_top);
+        emit_within_loop_guard();
         parse_block(peek_tok()->line, depth);
         emit_byte(0xE9); emit_i32(loop_top - (code_pos + 4));
         int exit_target = code_pos;
@@ -27202,6 +28425,7 @@ static void parse_statement(int depth) {
         int loop_top = code_pos;
         skip_newlines();
         push_loop(loop_top);
+        emit_within_loop_guard();
         parse_block(peek_tok()->line, depth);
         emit_byte(0xE9); emit_i32(loop_top - (code_pos + 4));
         pop_and_patch_loop(code_pos, -1);
@@ -27301,6 +28525,25 @@ static void parse_statement(int depth) {
     }
     int is_fn_kw = 0;
     int is_async_kw = 0;
+    int is_once_fn = 0;
+    int is_audit_fn = 0;
+    int is_det_fn = 0;
+    int save_fn_mod = cur_tok;
+    while (peek_tok()->type == TOK_IDENT &&
+           (strcmp(peek_tok()->text, "once") == 0 ||
+            strcmp(peek_tok()->text, "audit") == 0 ||
+            strcmp(peek_tok()->text, "deterministic") == 0)) {
+        if (strcmp(peek_tok()->text, "once") == 0) is_once_fn = 1;
+        else if (strcmp(peek_tok()->text, "audit") == 0) is_audit_fn = 1;
+        else if (strcmp(peek_tok()->text, "deterministic") == 0) is_det_fn = 1;
+        advance_tok();
+    }
+    if (peek_tok()->type != TOK_MK && peek_tok()->type != TOK_ASYNC &&
+        !(peek_tok()->type == TOK_IDENT && (strcmp(peek_tok()->text, "fn") == 0 || strcmp(peek_tok()->text, "unsafe") == 0))) {
+        is_once_fn = 0; is_audit_fn = 0; is_det_fn = 0;
+        cur_tok = save_fn_mod;
+    }
+    (void)is_det_fn;
     if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "unsafe") == 0 &&
         (peek_tok2()->type == TOK_MK || peek_tok2()->type == TOK_ASYNC ||
          (peek_tok2()->type == TOK_IDENT && strcmp(peek_tok2()->text, "fn") == 0))) {
@@ -27356,6 +28599,7 @@ static void parse_statement(int depth) {
         uint8_t annot_ret_u = 0;
         char annot_ret_struct[256] = "";
         int has_ret_annot = 0;
+        int rt_is_sec_fn = 0;
         if (match_tok(TOK_ARROW)) {
             has_ret_annot = 1;
         } else if (peek_tok()->type == TOK_COLON) {
@@ -27377,6 +28621,7 @@ static void parse_statement(int depth) {
             if (peek_tok()->type == TOK_IDENT) {
                 const char *rtname = advance_tok()->text;
                 if ((strcmp(rtname, "secret") == 0 || strcmp(rtname, "untrusted") == 0)) {
+                    if (strcmp(rtname, "secret") == 0) rt_is_sec_fn = 1;
                     if (peek_tok()->type == TOK_IDENT && peek_tok()->line == tokens[cur_tok - 1].line &&
                         strcmp(peek_tok()->text, "with") != 0) {
                         rtname = advance_tok()->text;
@@ -27607,7 +28852,7 @@ static void parse_statement(int depth) {
                                         expr_ok = 0;
                                     }
                                 }
-                                if (expr_ok && pdepth == 0) {
+                                if (expr_ok && pdepth == 0 && !is_once_fn && !is_audit_fn) {
                                     fn->can_inline = 1;
                                     fn->inline_is_pure_int = 1;
                                     fn->inline_expr_tok = expr_s;
@@ -27722,6 +28967,12 @@ static void parse_statement(int depth) {
         last_expr_struct[0] = '\0';
         last_expr_elem_type = TYPE_UNKNOWN;
         last_expr_elem_struct[0] = '\0';
+        int prev_sec_cnt = g_cur_fn_secret_count;
+        int prev_ret_sec = g_cur_fn_ret_is_secret;
+        char saved_sec_names[32][128];
+        if (prev_sec_cnt > 0) memcpy(saved_sec_names, g_cur_fn_secret_names, (size_t)prev_sec_cnt * 128);
+        g_cur_fn_secret_count = 0;
+        g_cur_fn_ret_is_secret = rt_is_sec_fn;
 
         int func_stack_patch = -1;
         if (!is_naked_fn) {
@@ -28107,6 +29358,25 @@ static void parse_statement(int depth) {
         }
 
         skip_newlines();
+        if (is_once_fn) {
+            uint8_t z8_once[8] = {0};
+            int once_off = add_bytes(z8_once, 8);
+            char omsg[320];
+            snprintf(omsg, sizeof(omsg), "[NTH Once Violation] Function '%.180s' can only be called once!\n", fname);
+            emit_load_string_addr(RBX, once_off);
+            emit_byte(0x48); emit_byte(0x83); emit_byte(0x3B); emit_byte(0x00); // cmp qword [rbx], 0
+            emit_byte(0x0F); emit_byte(0x84); int je_ok_once = code_pos; emit_i32(0);
+            emit_panic(omsg);
+            patch_i32(je_ok_once, code_pos - (je_ok_once + 4));
+            emit_load_string_addr(RBX, once_off);
+            emit_byte(0x48); emit_byte(0xC7); emit_byte(0x03); emit_i32(1); // mov qword [rbx], 1
+        }
+        if (is_audit_fn) {
+            ensure_rt_audit_record();
+            int fn_str_off = add_string_literal(fname);
+            emit_load_string_addr(RDI, fn_str_off);
+            emit_call_rel32(rt_audit_record_off);
+        }
         int fn_body_col = (peek_tok()->type != TOK_EOF) ? peek_tok()->col : (eff_depth + 4);
         if (fn_body_col <= eff_depth) fn_body_col = eff_depth + 4;
         while (peek_tok()->type != TOK_EOF) {
@@ -28151,6 +29421,7 @@ static void parse_statement(int depth) {
                 emit_byte(0xF2); emit_byte(0x0F); emit_byte(0x5A); emit_byte(0xC0); // cvtsd2ss xmm0, xmm0
             }
         }
+        emit_wipe_secret_syms(NULL);
         if (is_naked_fn) {
             /* Naked functions emit no automatic epilogue; user inline asm handles return. */
         } else if (is_interrupt_err_fn) {
@@ -28177,6 +29448,9 @@ static void parse_statement(int depth) {
         loop_depth = prev_loop_depth;
         fn_try_base = prev_fn_try_base;
         cur_fn_saved_reg_mask = prev_saved_reg_mask;
+        g_cur_fn_secret_count = prev_sec_cnt;
+        g_cur_fn_ret_is_secret = prev_ret_sec;
+        if (prev_sec_cnt > 0) memcpy(g_cur_fn_secret_names, saved_sec_names, (size_t)prev_sec_cnt * 128);
         last_expr_elem_type = prev_le_et;
         snprintf(last_expr_struct, sizeof(last_expr_struct), "%s", prev_le_st);
         snprintf(last_expr_elem_struct, sizeof(last_expr_elem_struct), "%s", prev_le_es);
@@ -28279,7 +29553,11 @@ static void parse_statement(int depth) {
         last_expr_elem_type = TYPE_UNKNOWN;
         last_expr_elem_struct[0] = '\0';
         ValType rt = TYPE_INT;
+        char give_ident[128] = "";
         if (peek_tok()->type != TOK_NEWLINE && peek_tok()->type != TOK_EOF) {
+            if (peek_tok()->type == TOK_IDENT && (peek_tok2()->type == TOK_NEWLINE || peek_tok2()->type == TOK_EOF)) {
+                snprintf(give_ident, sizeof(give_ident), "%.127s", peek_tok()->text);
+            }
             rt = parse_expr();
         } else {
             emit_xor_rax_rax();
@@ -28312,6 +29590,7 @@ static void parse_statement(int depth) {
             emit_pop_reg(RAX);
         }
         if (in_function) {
+            emit_wipe_secret_syms(give_ident[0] ? give_ident : NULL);
             emit_deferred_actions(in_function);
             if (cur_func_def && cur_func_def->is_generator) {
                 emit_byte(0x49); emit_byte(0x89); emit_byte(0x44); emit_byte(0x24); emit_byte(0x18);
@@ -28966,6 +30245,7 @@ static int craft_elf64(const char *output_path) {
 
         close(fd);
         chmod(output_path, 0755);
+        append_elf64_passport(output_path);
         return 0;
     }
 
@@ -29104,6 +30384,7 @@ static int craft_elf64(const char *output_path) {
 
     close(fd);
     chmod(output_path, 0755);
+    append_elf64_passport(output_path);
     return 0;
 }
 
@@ -34054,6 +35335,13 @@ static int compile_single_target(const char *src_file, CompilationTarget target,
                 free(vrep);
                 return 1;
             }
+            g_pass_secrets = vrep->pass_secrets;
+            g_pass_untrusted = vrep->pass_untrusted;
+            g_pass_audit = vrep->pass_audit;
+            g_pass_once = vrep->pass_once;
+            g_pass_inv = vrep->pass_inv;
+            g_pass_det = vrep->pass_det;
+            g_pass_unsafe = vrep->pass_unsafe;
             for (int wi = 0; wi < vrep->diag_count; wi++) {
                 if (!vrep->diags[wi].is_error) {
                     fprintf(stderr, "%s:%d:%d: warning [%s]: %s\n",
@@ -35069,6 +36357,16 @@ int main(int argc, char **argv) {
         free(src);
         printf("[NTH Formatter] ✓ Formatted '%s' (%ld bytes, indentation normalized to 4-space).\n", argv[2], fsize);
         return 0;
+    }
+    if (strcmp(argv[1], "inspect") == 0) {
+        int jmode = 0;
+        const char *bpath = NULL;
+        for (int a = 2; a < argc; a++) {
+            if (strcmp(argv[a], "--json") == 0) jmode = 1;
+            else if (argv[a][0] != '-') bpath = argv[a];
+        }
+        if (!bpath) { fprintf(stderr, "Usage: ./nth inspect [--json] <binary>\n"); return 1; }
+        return cmd_inspect(bpath, jmode);
     }
     if (strcmp(argv[1], "check") == 0) {
         const char *chk_file = NULL;

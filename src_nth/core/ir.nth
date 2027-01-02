@@ -166,8 +166,11 @@ struct NthIRInst:
     param_names: array
     line: int
 
+global g_ir_empty_arr = []
+
 fn ir_inst_new(op: int, dest: int, src1: int, src2: int, imm: int, label: str, comment: str, line: int): NthIRInst:
-    return NthIRInst(op, dest, src1, src2, [], imm, label, comment, [], line)
+    global g_ir_empty_arr
+    return NthIRInst(op, dest, src1, src2, g_ir_empty_arr, imm, label, comment, g_ir_empty_arr, line)
 
 fn ir_inst_get_op(inst: NthIRInst): int:
     return inst.op

@@ -165,18 +165,23 @@ fn opt_inst_set_label(inst: NthIRInst, s: str):
     inst.label = s
 
 fn opt_clone_inst(inst: NthIRInst): NthIRInst:
-    nargs = []
-    ai = 0
+    global g_ir_empty_arr
     acnt = len(inst.args)
-    while ai < acnt:
-        nargs.append(inst.args[ai])
-        ai = ai + 1
-    npnames = []
-    pi = 0
+    nargs = g_ir_empty_arr
+    if acnt > 0:
+        nargs = []
+        ai = 0
+        while ai < acnt:
+            nargs.append(inst.args[ai])
+            ai = ai + 1
     pcnt = len(inst.param_names)
-    while pi < pcnt:
-        npnames.append(inst.param_names[pi])
-        pi = pi + 1
+    npnames = g_ir_empty_arr
+    if pcnt > 0:
+        npnames = []
+        pi = 0
+        while pi < pcnt:
+            npnames.append(inst.param_names[pi])
+            pi = pi + 1
     return NthIRInst(inst.op, inst.dest, inst.src1, inst.src2, nargs, inst.imm, inst.label, inst.comment, npnames, inst.line)
 
 fn opt_inst_writes_dest(op: int): int:
@@ -553,6 +558,14 @@ fn cse_match_entry(e: CseExpr, iop: int, is1: int, is2: int, iimm: int, ilbl: st
         return -1
     return -1
 
+fn cse_set_entry(e: CseExpr, iop: int, idest: int, is1: int, is2: int, iimm: int, ilbl: str):
+    e.op = iop
+    e.dest = idest
+    e.src1 = is1
+    e.src2 = is2
+    e.cse_imm = iimm
+    e.str_val = ilbl
+
 fn cse_keep_after_call(e: CseExpr, call_dest: int): int:
     global IR_LOAD_VAR
     if e.op == IR_LOAD_VAR:
@@ -626,14 +639,14 @@ fn opt_pass_cse(prog: NthIRProgram): int:
                 ci2 = ci2 + 1
             if is1 >= 0 and ilbl != "":
                 if c_cnt < 64:
-                    cached[c_cnt] = CseExpr(IR_LOAD_VAR, is1, -1, -1, 0, ilbl)
+                    cse_set_entry(cached[c_cnt], IR_LOAD_VAR, is1, -1, -1, 0, ilbl)
                     c_valid[c_cnt] = 1
                     c_cnt = c_cnt + 1
                 else:
                     ci_f = 0
                     while ci_f < c_cnt:
                         if c_valid[ci_f] == 0:
-                            cached[ci_f] = CseExpr(IR_LOAD_VAR, is1, -1, -1, 0, ilbl)
+                            cse_set_entry(cached[ci_f], IR_LOAD_VAR, is1, -1, -1, 0, ilbl)
                             c_valid[ci_f] = 1
                             break
                         ci_f = ci_f + 1
@@ -679,14 +692,14 @@ fn opt_pass_cse(prog: NthIRProgram): int:
                 can_add = 1
             if can_add == 1:
                 if c_cnt < 64:
-                    cached[c_cnt] = CseExpr(iop, idest, is1, is2, iimm, ilbl)
+                    cse_set_entry(cached[c_cnt], iop, idest, is1, is2, iimm, ilbl)
                     c_valid[c_cnt] = 1
                     c_cnt = c_cnt + 1
                 else:
                     ci_f2 = 0
                     while ci_f2 < c_cnt:
                         if c_valid[ci_f2] == 0:
-                            cached[ci_f2] = CseExpr(iop, idest, is1, is2, iimm, ilbl)
+                            cse_set_entry(cached[ci_f2], iop, idest, is1, is2, iimm, ilbl)
                             c_valid[ci_f2] = 1
                             break
                         ci_f2 = ci_f2 + 1

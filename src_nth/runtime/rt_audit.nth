@@ -1,0 +1,21 @@
+// Pure-NTH on-demand runtime: Cryptographic SHA-256 Hash-Chained Audit Log
+global g_nth_audit_prev = "0000000000000000000000000000000000000000000000000000000000000000"
+global g_nth_audit_seq = 0
+
+fn __nth_rt_audit_record(fn_name: str): str:
+    global g_nth_audit_prev, g_nth_audit_seq
+    g_nth_audit_seq = g_nth_audit_seq + 1
+    payload = g_nth_audit_prev + "|" + str(g_nth_audit_seq) + "|" + fn_name
+    h = crypto__sha256(payload)
+    g_nth_audit_prev = h
+    line = "[NTH-AUDIT] seq=" + str(g_nth_audit_seq) + " fn=" + fn_name + " hash=" + h
+    print(line)
+    return h
+
+fn __nth_rt_audit_last_hash(): str:
+    global g_nth_audit_prev
+    return g_nth_audit_prev
+
+fn __nth_rt_audit_count(): int:
+    global g_nth_audit_seq
+    return g_nth_audit_seq

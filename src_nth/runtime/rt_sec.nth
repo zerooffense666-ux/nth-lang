@@ -43,3 +43,35 @@ fn __nth_rt_sec_wipe(s: int): int:
         poke(s + i, 0)
         i = i + 1
     return 0
+
+fn __nth_rt_sec_now_ms(): int:
+    ts = raw.alloc(16)
+    syscall(228, 1, ts)
+    sec = peek64(ts)
+    nsec = peek64(ts + 8)
+    raw.free(ts, 16)
+    return (sec * 1000) + (nsec / 1000000)
+
+fn __nth_rt_sec_sleep_ms(ms: int): int:
+    if ms <= 0:
+        return 0
+    ts = raw.alloc(16)
+    sec = ms / 1000
+    nsec = (ms % 1000) * 1000000
+    poke64(ts, sec)
+    poke64(ts + 8, nsec)
+    syscall(35, ts, 0)
+    raw.free(ts, 16)
+    return 0
+
+global g_nth_once_ids = []
+
+fn __nth_rt_once_check(fid: int): int:
+    global g_nth_once_ids
+    i = 0
+    while i < len(g_nth_once_ids):
+        if g_nth_once_ids[i] == fid:
+            return 1
+        i = i + 1
+    g_nth_once_ids.append(fid)
+    return 0

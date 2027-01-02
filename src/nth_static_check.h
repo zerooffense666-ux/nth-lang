@@ -120,6 +120,13 @@ typedef struct {
     int verified_null_safe;
     int verified_calls;
     int verified_info_flow;
+    int pass_secrets;
+    int pass_untrusted;
+    int pass_audit;
+    int pass_once;
+    int pass_inv;
+    int pass_det;
+    int pass_unsafe;
     NthStaticDiag diags[NTH_SC_MAX_DIAGS];
     int diag_count;
 } NthVerifyReport;
@@ -2264,6 +2271,8 @@ typedef struct {
     char name[128];
     int flow;
     unsigned int pmask;
+    char host[128];
+    char sval[128];
 } NthFlowVar;
 
 typedef struct {
@@ -2313,12 +2322,25 @@ static inline unsigned int nth_flow_get_pmask(const NthFlowEnv *env, const char 
     return (i >= 0) ? env->vars[i].pmask : 0U;
 }
 
-static inline void nth_flow_set(NthFlowEnv *env, const char *name, int flow, unsigned int pmask) {
+static inline const char *nth_flow_get_host(const NthFlowEnv *env, const char *name) {
+    int i = nth_flow_find_var(env, name);
+    return (i >= 0) ? env->vars[i].host : "";
+}
+
+static inline const char *nth_flow_get_sval(const NthFlowEnv *env, const char *name) {
+    int i = nth_flow_find_var(env, name);
+    return (i >= 0) ? env->vars[i].sval : "";
+}
+
+static inline void nth_flow_set_full(NthFlowEnv *env, const char *name, int flow, unsigned int pmask,
+                                     const char *host, const char *sval) {
     if (!name || !name[0]) return;
     int i = nth_flow_find_var(env, name);
     if (i >= 0) {
         env->vars[i].flow = flow;
         env->vars[i].pmask = pmask;
+        snprintf(env->vars[i].host, sizeof(env->vars[i].host), "%.127s", host ? host : "");
+        snprintf(env->vars[i].sval, sizeof(env->vars[i].sval), "%.127s", sval ? sval : "");
         return;
     }
     if (env->count < NTH_SC_MAX_VARS) {
@@ -2326,7 +2348,19 @@ static inline void nth_flow_set(NthFlowEnv *env, const char *name, int flow, uns
         snprintf(v->name, sizeof(v->name), "%.127s", name);
         v->flow = flow;
         v->pmask = pmask;
+        snprintf(v->host, sizeof(v->host), "%.127s", host ? host : "");
+        snprintf(v->sval, sizeof(v->sval), "%.127s", sval ? sval : "");
     }
+}
+
+static inline void nth_flow_set(NthFlowEnv *env, const char *name, int flow, unsigned int pmask) {
+    nth_flow_set_full(env, name, flow, pmask, "", "");
+}
+
+static inline int nth_flow_is_net_host_sink(const char *cname) {
+    return (strcmp(cname, "http_get") == 0 || strcmp(cname, "http_post") == 0 ||
+            strcmp(cname, "http_post_json") == 0 || strcmp(cname, "http_client_request") == 0 ||
+            strcmp(cname, "net.connect") == 0);
 }
 
 static inline void nth_flow_join_into(NthFlowEnv *dst, const NthFlowEnv *src) {
@@ -2335,8 +2369,15 @@ static inline void nth_flow_join_into(NthFlowEnv *dst, const NthFlowEnv *src) {
         if (di >= 0) {
             dst->vars[di].flow |= src->vars[i].flow;
             dst->vars[di].pmask |= src->vars[i].pmask;
+            if (!dst->vars[di].host[0] && src->vars[i].host[0]) {
+                snprintf(dst->vars[di].host, sizeof(dst->vars[di].host), "%.127s", src->vars[i].host);
+            } else if (dst->vars[di].host[0] && src->vars[i].host[0] &&
+                       strcmp(dst->vars[di].host, src->vars[i].host) != 0) {
+                snprintf(dst->vars[di].host, sizeof(dst->vars[di].host), "__CONFLICT__");
+            }
+            dst->vars[di].sval[0] = '\0';
         } else {
-            nth_flow_set(dst, src->vars[i].name, src->vars[i].flow, src->vars[i].pmask);
+            nth_flow_set_full(dst, src->vars[i].name, src->vars[i].flow, src->vars[i].pmask, src->vars[i].host, "");
         }
     }
 }
@@ -2445,6 +2486,13 @@ static inline int nth_flow_eval_span(const Token *toks, int start, int end,
                 int is_sha = (strcmp(full, "crypto.sha256") == 0);
                 int is_ss = nth_flow_is_secret_sink(full);
                 int is_us = nth_flow_is_untrusted_sink(full);
+                int is_hs = nth_flow_is_net_host_sink(full);
+                const char *target_url = "";
+                if (is_hs && lp + 1 < end) {
+                    if (toks[lp + 1].type == TOK_STRING) target_url = toks[lp + 1].text;
+                    else if (toks[lp + 1].type == TOK_IDENT) target_url = nth_flow_get_sval(env, toks[lp + 1].text);
+                }
+                int arg_idx = 0;
                 while (j < end && depth > 0) {
                     if (toks[j].type == TOK_LPAREN || toks[j].type == TOK_LBRACKET || toks[j].type == TOK_LBRACE) depth++;
                     else if (toks[j].type == TOK_RPAREN || toks[j].type == TOK_RBRACKET || toks[j].type == TOK_RBRACE) {
@@ -2453,7 +2501,22 @@ static inline int nth_flow_eval_span(const Token *toks, int start, int end,
                             if (j > arg_start) {
                                 unsigned int am = 0;
                                 int af = nth_flow_eval_span(toks, arg_start, j, env, ctx, &am);
-                                if (is_ss || is_us) nth_flow_check_sink(ctx, full, af, am, t->line, t->col, is_ss, is_us);
+                                const char *ahost = (arg_start < j && toks[arg_start].type == TOK_IDENT) ? nth_flow_get_host(env, toks[arg_start].text) : "";
+                                if (is_hs && arg_idx > 0 && (af & 1) != 0 && ahost[0] && strcmp(ahost, "__CONFLICT__") != 0) {
+                                    if (target_url[0] && strstr(target_url, ahost) != NULL) {
+                                        if (ctx->enforce && ctx->rep) ctx->rep->verified_info_flow++;
+                                    } else if (ctx->enforce && !ctx->has_err) {
+                                        char msg[512];
+                                        snprintf(msg, sizeof(msg),
+                                                 "[NTH Information-Flow Violation] Line %d: Domain-locked secret (allowed host '%.127s') cannot flow to unauthorized target '%.127s'.",
+                                                 t->line, ahost, target_url);
+                                        nth_vr_add(ctx->rep, t->line, t->col, 1, "info_flow", msg);
+                                        if (ctx->err_buf && ctx->err_sz > 0) snprintf(ctx->err_buf, ctx->err_sz, "%s", msg);
+                                        ctx->has_err = 1;
+                                    }
+                                } else if (is_ss || is_us) {
+                                    nth_flow_check_sink(ctx, full, af, am, t->line, t->col, is_ss, is_us);
+                                }
                                 call_f |= af;
                                 call_m |= am;
                             }
@@ -2462,9 +2525,25 @@ static inline int nth_flow_eval_span(const Token *toks, int start, int end,
                     } else if (toks[j].type == TOK_COMMA && depth == 1) {
                         unsigned int am = 0;
                         int af = nth_flow_eval_span(toks, arg_start, j, env, ctx, &am);
-                        if (is_ss || is_us) nth_flow_check_sink(ctx, full, af, am, t->line, t->col, is_ss, is_us);
+                        const char *ahost = (arg_start < j && toks[arg_start].type == TOK_IDENT) ? nth_flow_get_host(env, toks[arg_start].text) : "";
+                        if (is_hs && arg_idx > 0 && (af & 1) != 0 && ahost[0] && strcmp(ahost, "__CONFLICT__") != 0) {
+                            if (target_url[0] && strstr(target_url, ahost) != NULL) {
+                                if (ctx->enforce && ctx->rep) ctx->rep->verified_info_flow++;
+                            } else if (ctx->enforce && !ctx->has_err) {
+                                char msg[512];
+                                snprintf(msg, sizeof(msg),
+                                         "[NTH Information-Flow Violation] Line %d: Domain-locked secret (allowed host '%.127s') cannot flow to unauthorized target '%.127s'.",
+                                         t->line, ahost, target_url);
+                                nth_vr_add(ctx->rep, t->line, t->col, 1, "info_flow", msg);
+                                if (ctx->err_buf && ctx->err_sz > 0) snprintf(ctx->err_buf, ctx->err_sz, "%s", msg);
+                                ctx->has_err = 1;
+                            }
+                        } else if (is_ss || is_us) {
+                            nth_flow_check_sink(ctx, full, af, am, t->line, t->col, is_ss, is_us);
+                        }
                         call_f |= af;
                         call_m |= am;
+                        arg_idx++;
                         arg_start = j + 1;
                     }
                     j++;
@@ -2484,8 +2563,14 @@ static inline int nth_flow_eval_span(const Token *toks, int start, int end,
                 int is_declass = (strcmp(cname, "declassify") == 0);
                 int is_ss = nth_flow_is_secret_sink(cname);
                 int is_us = nth_flow_is_untrusted_sink(cname);
+                int is_hs = nth_flow_is_net_host_sink(cname);
                 int fidx = nth_flow_find_fn(ctx, cname);
                 int lp = i + 1;
+                const char *target_url = "";
+                if (is_hs && lp + 1 < end) {
+                    if (toks[lp + 1].type == TOK_STRING) target_url = toks[lp + 1].text;
+                    else if (toks[lp + 1].type == TOK_IDENT) target_url = nth_flow_get_sval(env, toks[lp + 1].text);
+                }
                 int depth = 1;
                 int j = lp + 1;
                 int arg_start = lp + 1;
@@ -2502,7 +2587,22 @@ static inline int nth_flow_eval_span(const Token *toks, int start, int end,
                             if (j > arg_start) {
                                 unsigned int am = 0;
                                 int af = nth_flow_eval_span(toks, arg_start, j, env, ctx, &am);
-                                if (is_ss || is_us) nth_flow_check_sink(ctx, cname, af, am, t->line, t->col, is_ss, is_us);
+                                const char *ahost = (arg_start < j && toks[arg_start].type == TOK_IDENT) ? nth_flow_get_host(env, toks[arg_start].text) : "";
+                                if (is_hs && arg_idx > 0 && (af & 1) != 0 && ahost[0] && strcmp(ahost, "__CONFLICT__") != 0) {
+                                    if (target_url[0] && strstr(target_url, ahost) != NULL) {
+                                        if (ctx->enforce && ctx->rep) ctx->rep->verified_info_flow++;
+                                    } else if (ctx->enforce && !ctx->has_err) {
+                                        char msg[512];
+                                        snprintf(msg, sizeof(msg),
+                                                 "[NTH Information-Flow Violation] Line %d: Domain-locked secret (allowed host '%.127s') cannot flow to unauthorized target '%.127s'.",
+                                                 t->line, ahost, target_url);
+                                        nth_vr_add(ctx->rep, t->line, t->col, 1, "info_flow", msg);
+                                        if (ctx->err_buf && ctx->err_sz > 0) snprintf(ctx->err_buf, ctx->err_sz, "%s", msg);
+                                        ctx->has_err = 1;
+                                    }
+                                } else if (is_ss || is_us) {
+                                    nth_flow_check_sink(ctx, cname, af, am, t->line, t->col, is_ss, is_us);
+                                }
                                 if (fidx >= 0 && arg_idx < 16) {
                                     unsigned int bit = 1U << arg_idx;
                                     int u_ss = (ctx->fns[fidx].sec_sink & bit) != 0;
@@ -2518,7 +2618,22 @@ static inline int nth_flow_eval_span(const Token *toks, int start, int end,
                     } else if (toks[j].type == TOK_COMMA && depth == 1) {
                         unsigned int am = 0;
                         int af = nth_flow_eval_span(toks, arg_start, j, env, ctx, &am);
-                        if (is_ss || is_us) nth_flow_check_sink(ctx, cname, af, am, t->line, t->col, is_ss, is_us);
+                        const char *ahost = (arg_start < j && toks[arg_start].type == TOK_IDENT) ? nth_flow_get_host(env, toks[arg_start].text) : "";
+                        if (is_hs && arg_idx > 0 && (af & 1) != 0 && ahost[0] && strcmp(ahost, "__CONFLICT__") != 0) {
+                            if (target_url[0] && strstr(target_url, ahost) != NULL) {
+                                if (ctx->enforce && ctx->rep) ctx->rep->verified_info_flow++;
+                            } else if (ctx->enforce && !ctx->has_err) {
+                                char msg[512];
+                                snprintf(msg, sizeof(msg),
+                                         "[NTH Information-Flow Violation] Line %d: Domain-locked secret (allowed host '%.127s') cannot flow to unauthorized target '%.127s'.",
+                                         t->line, ahost, target_url);
+                                nth_vr_add(ctx->rep, t->line, t->col, 1, "info_flow", msg);
+                                if (ctx->err_buf && ctx->err_sz > 0) snprintf(ctx->err_buf, ctx->err_sz, "%s", msg);
+                                ctx->has_err = 1;
+                            }
+                        } else if (is_ss || is_us) {
+                            nth_flow_check_sink(ctx, cname, af, am, t->line, t->col, is_ss, is_us);
+                        }
                         if (fidx >= 0 && arg_idx < 16) {
                             unsigned int bit = 1U << arg_idx;
                             int u_ss = (ctx->fns[fidx].sec_sink & bit) != 0;
@@ -2635,10 +2750,18 @@ static inline void nth_flow_scan_block(const Token *toks, int b_start, int b_end
             continue;
         }
 
-        /* Assignment (with optional contextual secret / untrusted prefix) */
+        /* Assignment (with optional contextual secret / secret["host"] / untrusted prefix) */
         int p = line_start;
         int decl_f = 0;
-        if (p + 2 < line_end && toks[p].type == TOK_IDENT &&
+        const char *decl_host = "";
+        if (p + 4 < line_end && toks[p].type == TOK_IDENT &&
+            strcmp(toks[p].text, "secret") == 0 &&
+            toks[p + 1].type == TOK_LBRACKET && toks[p + 2].type == TOK_STRING &&
+            toks[p + 3].type == TOK_RBRACKET && toks[p + 4].type == TOK_IDENT) {
+            decl_f = 1;
+            decl_host = toks[p + 2].text;
+            p += 4;
+        } else if (p + 2 < line_end && toks[p].type == TOK_IDENT &&
             (strcmp(toks[p].text, "secret") == 0 || strcmp(toks[p].text, "untrusted") == 0) &&
             toks[p + 1].type == TOK_IDENT && toks[p + 1].line == toks[p].line &&
             toks[p + 2].line == toks[p].line &&
@@ -2670,13 +2793,27 @@ static inline void nth_flow_scan_block(const Token *toks, int b_start, int b_end
             unsigned int rm = 0;
             int rf = nth_flow_eval_span(toks, eq_pos + 1, line_end, env, ctx, &rm);
             int eff_f = rf | decl_f;
+            const char *eff_host = decl_host;
+            const char *rhs_sval = "";
+            if (eq_pos + 1 < line_end && eq_pos + 2 == line_end) {
+                if (toks[eq_pos + 1].type == TOK_STRING) rhs_sval = toks[eq_pos + 1].text;
+                else if (toks[eq_pos + 1].type == TOK_IDENT) {
+                    if (!eff_host[0]) eff_host = nth_flow_get_host(env, toks[eq_pos + 1].text);
+                    rhs_sval = nth_flow_get_sval(env, toks[eq_pos + 1].text);
+                }
+            }
             if (p + 1 < eq_pos && (toks[p + 1].type == TOK_LBRACKET || toks[p + 1].type == TOK_DOT)) {
                 /* Container element/field assignment: join into base var */
-                nth_flow_set(env, lhs_name, nth_flow_get(env, lhs_name) | eff_f,
-                             nth_flow_get_pmask(env, lhs_name) | rm);
+                nth_flow_set_full(env, lhs_name, nth_flow_get(env, lhs_name) | eff_f,
+                                  nth_flow_get_pmask(env, lhs_name) | rm,
+                                  nth_flow_get_host(env, lhs_name), "");
             } else {
-                nth_flow_set(env, lhs_name, eff_f, rm);
-                if (decl_f != 0 && ctx->enforce && ctx->rep) ctx->rep->verified_info_flow++;
+                nth_flow_set_full(env, lhs_name, eff_f, rm, eff_host, rhs_sval);
+                if (decl_f != 0 && ctx->enforce && ctx->rep) {
+                    ctx->rep->verified_info_flow++;
+                    if (decl_f == 1) ctx->rep->pass_secrets++;
+                    else if (decl_f == 2) ctx->rep->pass_untrusted++;
+                }
             }
             i = line_end + 1;
             continue;
@@ -2719,6 +2856,12 @@ static inline int nth_run_info_flow_verifier(const Token *toks, int count,
             memset(f, 0, sizeof(NthFlowFn));
             snprintf(f->name, sizeof(f->name), "%.127s", toks[i + 1].text);
             f->def_col = toks[i].col;
+            for (int k = i - 1; k >= 0 && toks[k].line == toks[i].line; k--) {
+                if (toks[k].type == TOK_IDENT &&
+                    (strcmp(toks[k].text, "deterministic") == 0 || strcmp(toks[k].text, "audit") == 0 || strcmp(toks[k].text, "once") == 0)) {
+                    f->def_col = toks[k].col;
+                } else break;
+            }
             int p = i + 3;
             while (p < count && toks[p].type != TOK_RPAREN && toks[p].type != TOK_EOF) {
                 if (toks[p].type == TOK_IDENT && f->param_count < 16) {
@@ -2802,6 +2945,231 @@ static inline int nth_run_info_flow_verifier(const Token *toks, int count,
     return failed ? 1 : 0;
 }
 
+static inline int nth_sc_is_unit_tok(const Token *t) {
+    if (t->type != TOK_IDENT || strncmp(t->text, "__attr_", 7) != 0 || t->text[7] == '\0') return 0;
+    if (strcmp(t->text, "__attr_c_abi") == 0 || strcmp(t->text, "__attr_naked") == 0 ||
+        strcmp(t->text, "__attr_interrupt") == 0 || strcmp(t->text, "__attr_interrupt_err") == 0 ||
+        strcmp(t->text, "__attr_packed") == 0 || strcmp(t->text, "__attr_no_std") == 0) return 0;
+    return 1;
+}
+
+static inline int nth_run_unit_verifier(const Token *toks, int count,
+                                        NthVerifyReport *rep, char *err_buf, size_t err_sz) {
+    typedef struct { char name[64]; char unit[32]; int depth; } UVar;
+    UVar *uv = (UVar *)calloc(256, sizeof(UVar));
+    if (!uv) return 0;
+    int ucnt = 0;
+    int i = 0;
+    int fn_depth = 0;
+    while (i < count) {
+        if (toks[i].type == TOK_NEWLINE || toks[i].type == TOK_EOF) { i++; continue; }
+        int ls = i, le = i, pd = 0;
+        while (le < count) {
+            TokenType tt = toks[le].type;
+            if (tt == TOK_LPAREN || tt == TOK_LBRACKET || tt == TOK_LBRACE) pd++;
+            else if (tt == TOK_RPAREN || tt == TOK_RBRACKET || tt == TOK_RBRACE) { if (pd > 0) pd--; }
+            else if (tt == TOK_NEWLINE && pd == 0) break;
+            le++;
+        }
+        if (nth_flow_is_fn_kw(&toks[ls])) { ucnt = 0; fn_depth++; i = le + 1; continue; }
+        /* Evaluate unit of simple expressions & binary ops */
+        int eq = -1;
+        for (int k = ls; k < le; k++) { if (toks[k].type == TOK_EQ) { eq = k; break; } }
+        int es = (eq >= 0) ? eq + 1 : ls;
+        char cur_u[32] = "";
+        int prev_op = 0;
+        for (int k = es; k < le; k++) {
+            TokenType tt = toks[k].type;
+            if (tt == TOK_PLUS || tt == TOK_MINUS || tt == TOK_EQEQ || tt == TOK_NEQ ||
+                tt == TOK_LT || tt == TOK_LTE || tt == TOK_GT || tt == TOK_GTE) {
+                prev_op = 1;
+                continue;
+            }
+            if (tt == TOK_STAR || tt == TOK_SLASH) { prev_op = 2; continue; }
+            char tu[32] = "";
+            if ((tt == TOK_NUMBER || tt == TOK_FLOAT || tt == TOK_IDENT) && k + 1 < le && nth_sc_is_unit_tok(&toks[k + 1])) {
+                snprintf(tu, sizeof(tu), "%.31s", toks[k + 1].text + 7);
+                k++;
+            } else if (tt == TOK_IDENT) {
+                for (int u = ucnt - 1; u >= 0; u--) {
+                    if (strcmp(uv[u].name, toks[k].text) == 0) {
+                        snprintf(tu, sizeof(tu), "%.31s", uv[u].unit);
+                        break;
+                    }
+                }
+            }
+            if (tu[0]) {
+                if (prev_op == 1 && cur_u[0] && strcmp(cur_u, tu) != 0) {
+                    char msg[512];
+                    snprintf(msg, sizeof(msg),
+                             "[NTH Unit Violation] Line %d: Incompatible units '@%.31s' and '@%.31s' in binary operation.",
+                             toks[k].line, cur_u, tu);
+                    nth_vr_add(rep, toks[k].line, toks[k].col, 1, "units", msg);
+                    if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "%s", msg);
+                    free(uv);
+                    return 1;
+                }
+                if (prev_op == 2 && cur_u[0] && strcmp(cur_u, tu) == 0) {
+                    cur_u[0] = '\0';
+                } else if (!cur_u[0]) {
+                    snprintf(cur_u, sizeof(cur_u), "%.31s", tu);
+                }
+            }
+            prev_op = 0;
+        }
+        if (eq > ls) {
+            int p = ls;
+            if (p + 1 < eq && toks[p].type == TOK_IDENT &&
+                (strcmp(toks[p].text, "secret") == 0 || strcmp(toks[p].text, "untrusted") == 0 ||
+                 strcmp(toks[p].text, "var") == 0 || strcmp(toks[p].text, "let") == 0)) p++;
+            if (p < eq && toks[p].type == TOK_IDENT) {
+                int found = -1;
+                for (int u = 0; u < ucnt; u++) { if (strcmp(uv[u].name, toks[p].text) == 0) { found = u; break; } }
+                if (found >= 0) snprintf(uv[found].unit, sizeof(uv[found].unit), "%.31s", cur_u);
+                else if (ucnt < 256) {
+                    snprintf(uv[ucnt].name, sizeof(uv[ucnt].name), "%.63s", toks[p].text);
+                    snprintf(uv[ucnt].unit, sizeof(uv[ucnt].unit), "%.31s", cur_u);
+                    uv[ucnt].depth = fn_depth;
+                    ucnt++;
+                }
+            }
+        }
+        i = le + 1;
+    }
+    free(uv);
+    return 0;
+}
+
+static inline int nth_sc_is_nondet(const char *cname) {
+    if (strncmp(cname, "time.", 5) == 0 || strncmp(cname, "net.", 4) == 0 ||
+        strncmp(cname, "http.", 5) == 0 || strncmp(cname, "file.", 5) == 0 ||
+        strncmp(cname, "dir.", 4) == 0 || strncmp(cname, "os.", 3) == 0 ||
+        strncmp(cname, "os_", 3) == 0 || strncmp(cname, "sys.", 4) == 0 ||
+        strncmp(cname, "ffi.", 4) == 0) return 1;
+    if (strcmp(cname, "math.random") == 0 || strcmp(cname, "random") == 0 ||
+        strcmp(cname, "http_get") == 0 || strcmp(cname, "http_post") == 0 ||
+        strcmp(cname, "http_post_json") == 0 || strcmp(cname, "http_client_request") == 0 ||
+        strcmp(cname, "syscall") == 0 || strcmp(cname, "ask") == 0 ||
+        strcmp(cname, "asm") == 0 || strcmp(cname, "env_get") == 0) return 1;
+    return 0;
+}
+
+static inline int nth_run_deterministic_verifier(const Token *toks, int count,
+                                                 NthVerifyReport *rep, char *err_buf, size_t err_sz) {
+    typedef struct {
+        char name[128];
+        int is_det;
+        char bad_op[128];
+        int bad_line;
+        char callees[16][64];
+        int callee_cnt;
+    } DFn;
+    DFn *fns = (DFn *)calloc(128, sizeof(DFn));
+    if (!fns) return 0;
+    int fcnt = 0;
+
+    for (int i = 0; i < count; i++) {
+        if (toks[i].type == TOK_IDENT && strcmp(toks[i].text, "invariant") == 0 && rep) {
+            rep->pass_inv++;
+        }
+        if (toks[i].type == TOK_IDENT && strcmp(toks[i].text, "unsafe") == 0 && rep) {
+            rep->pass_unsafe++;
+        }
+        if (nth_flow_is_fn_kw(&toks[i]) && i + 2 < count && toks[i + 1].type == TOK_IDENT && toks[i + 2].type == TOK_LPAREN) {
+            int is_det = 0, is_aud = 0, is_once = 0;
+            for (int k = i - 1; k >= 0 && toks[k].line == toks[i].line; k--) {
+                if (toks[k].type == TOK_IDENT) {
+                    if (strcmp(toks[k].text, "deterministic") == 0) is_det = 1;
+                    else if (strcmp(toks[k].text, "audit") == 0) is_aud = 1;
+                    else if (strcmp(toks[k].text, "once") == 0) is_once = 1;
+                    else break;
+                } else break;
+            }
+            if (rep) {
+                if (is_det) rep->pass_det++;
+                if (is_aud) rep->pass_audit++;
+                if (is_once) rep->pass_once++;
+            }
+            if (fcnt >= 128) continue;
+            DFn *f = &fns[fcnt++];
+            snprintf(f->name, sizeof(f->name), "%.127s", toks[i + 1].text);
+            f->is_det = is_det;
+            int fcol = toks[i].col;
+            for (int k = i - 1; k >= 0 && toks[k].line == toks[i].line; k--) {
+                if (toks[k].type == TOK_IDENT &&
+                    (strcmp(toks[k].text, "deterministic") == 0 || strcmp(toks[k].text, "audit") == 0 || strcmp(toks[k].text, "once") == 0)) {
+                    fcol = toks[k].col;
+                } else break;
+            }
+            int p = i;
+            while (p < count && toks[p].type != TOK_NEWLINE) p++;
+            if (p < count) p++;
+            while (p < count) {
+                if (toks[p].type != TOK_NEWLINE && toks[p].type != TOK_EOF && toks[p].col <= fcol) break;
+                if (toks[p].type == TOK_IDENT && strcmp(toks[p].text, "parallel") == 0 &&
+                    p + 1 < count && (toks[p + 1].type == TOK_FOR || toks[p + 1].type == TOK_LPAREN)) {
+                    if (!f->bad_op[0]) {
+                        snprintf(f->bad_op, sizeof(f->bad_op), "parallel for");
+                        f->bad_line = toks[p].line;
+                    }
+                }
+                if (p + 3 < count && toks[p].type == TOK_IDENT && toks[p + 1].type == TOK_DOT &&
+                    toks[p + 2].type == TOK_IDENT && toks[p + 3].type == TOK_LPAREN) {
+                    char full[192];
+                    snprintf(full, sizeof(full), "%.90s.%.90s", toks[p].text, toks[p + 2].text);
+                    if (nth_sc_is_nondet(full) && !f->bad_op[0]) {
+                        snprintf(f->bad_op, sizeof(f->bad_op), "%.127s", full);
+                        f->bad_line = toks[p].line;
+                    }
+                    p += 3;
+                } else if (p + 1 < count && (toks[p].type == TOK_IDENT || toks[p].type == TOK_SYSCALL || toks[p].type == TOK_ASM) && toks[p + 1].type == TOK_LPAREN) {
+                    if (nth_sc_is_nondet(toks[p].text) && !f->bad_op[0]) {
+                        snprintf(f->bad_op, sizeof(f->bad_op), "%.127s", toks[p].text);
+                        f->bad_line = toks[p].line;
+                    } else if (f->callee_cnt < 16) {
+                        snprintf(f->callees[f->callee_cnt++], sizeof(f->callees[0]), "%.63s", toks[p].text);
+                    }
+                }
+                p++;
+            }
+        }
+    }
+
+    int changed = 1;
+    for (int it = 0; changed && it <= fcnt; it++) {
+        changed = 0;
+        for (int u = 0; u < fcnt; u++) {
+            if (fns[u].bad_op[0]) continue;
+            for (int e = 0; e < fns[u].callee_cnt; e++) {
+                for (int v = 0; v < fcnt; v++) {
+                    if (u != v && strcmp(fns[v].name, fns[u].callees[e]) == 0 && fns[v].bad_op[0]) {
+                        memcpy(fns[u].bad_op, fns[v].bad_op, sizeof(fns[u].bad_op));
+                        fns[u].bad_line = fns[v].bad_line;
+                        changed = 1;
+                        break;
+                    }
+                }
+                if (fns[u].bad_op[0]) break;
+            }
+        }
+    }
+
+    for (int u = 0; u < fcnt; u++) {
+        if (fns[u].is_det && fns[u].bad_op[0]) {
+            char msg[512];
+            snprintf(msg, sizeof(msg),
+                     "[NTH Determinism Violation] Line %d: Deterministic function '%.127s' cannot perform non-deterministic operation '%.127s'.",
+                     fns[u].bad_line, fns[u].name, fns[u].bad_op);
+            nth_vr_add(rep, fns[u].bad_line, 1, 1, "determinism", msg);
+            if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "%s", msg);
+            free(fns);
+            return 1;
+        }
+    }
+    free(fns);
+    return 0;
+}
+
 static inline int nth_run_smt_formal_verifier_ex(const Token *toks, int count, const char *src_file,
                                                  int strict_mode, int emit_report,
                                                  NthVerifyReport *out_rep, char *err_buf, size_t err_sz) {
@@ -2816,6 +3184,12 @@ static inline int nth_run_smt_formal_verifier_ex(const Token *toks, int count, c
         return 1;
     }
     int rc = nth_run_info_flow_verifier(toks, count, rep, err_buf, err_sz);
+    if (rc == 0) {
+        rc = nth_run_unit_verifier(toks, count, rep, err_buf, err_sz);
+    }
+    if (rc == 0) {
+        rc = nth_run_deterministic_verifier(toks, count, rep, err_buf, err_sz);
+    }
     if (rc == 0) {
         rc = nth_run_smt_formal_verifier_impl(toks, count, src_file, strict_mode, emit_report,
                                               vars, contracts, scopes, rep, err_buf, err_sz);

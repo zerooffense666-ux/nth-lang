@@ -101,6 +101,43 @@ global g_sec_bounds_check = 0
 global g_sec_proof_bounds = 0
 global g_sec_proof_divs = 0
 global g_sec_proof_infoflow = 0
+global g_sec_proof_units = 0
+global g_sec_proof_det = 0
+global g_sec_pass_secrets = 0
+global g_sec_pass_untrusted = 0
+global g_sec_pass_audit = 0
+global g_sec_pass_once = 0
+global g_sec_pass_inv = 0
+global g_sec_pass_det = 0
+global g_sec_pass_unsafe = 0
+
+fn sec_pass_get_secrets(): int:
+    global g_sec_pass_secrets
+    return g_sec_pass_secrets
+
+fn sec_pass_get_untrusted(): int:
+    global g_sec_pass_untrusted
+    return g_sec_pass_untrusted
+
+fn sec_pass_get_audit(): int:
+    global g_sec_pass_audit
+    return g_sec_pass_audit
+
+fn sec_pass_get_once(): int:
+    global g_sec_pass_once
+    return g_sec_pass_once
+
+fn sec_pass_get_inv(): int:
+    global g_sec_pass_inv
+    return g_sec_pass_inv
+
+fn sec_pass_get_det(): int:
+    global g_sec_pass_det
+    return g_sec_pass_det
+
+fn sec_pass_get_unsafe(): int:
+    global g_sec_pass_unsafe
+    return g_sec_pass_unsafe
 global g_sec_diag_lines = []
 global g_sec_diag_cols = []
 global g_sec_diag_cats = []
@@ -407,7 +444,7 @@ fn sec_find_fn_idx(fn_names: array, name: str): int:
 
 fn sec_record_cap_func(fnode: AstNode, full_name: str, ctx: SecCapCtx):
     global CAP_ALL, CAP_NONE
-    if sec_str_starts_with(full_name, "__nth_rt_sec_") == 1:
+    if sec_str_starts_with(full_name, "__nth_rt_sec_") == 1 or sec_str_starts_with(full_name, "__nth_rt_audit_") == 1 or sec_str_starts_with(full_name, "crypto__") == 1 or sec_str_starts_with(full_name, "__sha_") == 1:
         return
     caps = CAP_ALL
     expl = 0
@@ -511,6 +548,8 @@ global FLOW_UNTRUSTED = 2
 struct SecFlowEnv:
     names: array
     flows: array
+    hosts: array
+    str_vals: array
 
 struct SecFlowCtx:
     fn_names: array
@@ -530,15 +569,17 @@ struct SecFlowCtx:
     changed: int
 
 fn sec_fenv_new(): SecFlowEnv:
-    return SecFlowEnv([], [])
+    return SecFlowEnv([], [], [], [])
 
 fn sec_fenv_clone(env: SecFlowEnv): SecFlowEnv:
-    res = SecFlowEnv([], [])
+    res = SecFlowEnv([], [], [], [])
     i = 0
     n = len(env.names)
     while i < n:
         res.names.append(env.names[i])
         res.flows.append(env.flows[i])
+        res.hosts.append(env.hosts[i])
+        res.str_vals.append(env.str_vals[i])
         i = i + 1
     return res
 
@@ -551,16 +592,41 @@ fn sec_fenv_get(env: SecFlowEnv, name: str): int:
         i = i + 1
     return 0
 
-fn sec_fenv_set(env: SecFlowEnv, name: str, fl: int):
+fn sec_fenv_get_host(env: SecFlowEnv, name: str): str:
+    i = 0
+    n = len(env.names)
+    while i < n:
+        if nth_str_eq(env.names[i], name) == 1:
+            return env.hosts[i]
+        i = i + 1
+    return ""
+
+fn sec_fenv_get_strval(env: SecFlowEnv, name: str): str:
+    i = 0
+    n = len(env.names)
+    while i < n:
+        if nth_str_eq(env.names[i], name) == 1:
+            return env.str_vals[i]
+        i = i + 1
+    return ""
+
+fn sec_fenv_set_full(env: SecFlowEnv, name: str, fl: int, host: str, sval: str):
     i = 0
     n = len(env.names)
     while i < n:
         if nth_str_eq(env.names[i], name) == 1:
             env.flows[i] = fl
+            env.hosts[i] = host
+            env.str_vals[i] = sval
             return
         i = i + 1
     env.names.append(name)
     env.flows.append(fl)
+    env.hosts.append(host)
+    env.str_vals.append(sval)
+
+fn sec_fenv_set(env: SecFlowEnv, name: str, fl: int):
+    sec_fenv_set_full(env, name, fl, "", "")
 
 fn sec_fenv_join(a: SecFlowEnv, b: SecFlowEnv): SecFlowEnv:
     res = sec_fenv_clone(a)
@@ -569,10 +635,46 @@ fn sec_fenv_join(a: SecFlowEnv, b: SecFlowEnv): SecFlowEnv:
     while i < nb:
         bn = b.names[i]
         bf = b.flows[i]
+        bh = b.hosts[i]
         af = sec_fenv_get(res, bn)
-        sec_fenv_set(res, bn, af | bf)
+        ah = sec_fenv_get_host(res, bn)
+        jh = ah
+        if jh == "":
+            jh = bh
+        elif bh != "" and nth_str_eq(ah, bh) == 0:
+            jh = "__CONFLICT__"
+        sec_fenv_set_full(res, bn, af | bf, jh, "")
         i = i + 1
     return res
+
+fn sec_str_contains(hay: int, needle: int): int:
+    if hay == 0 or needle == 0:
+        return 0
+    hlen = nth_str_len(hay)
+    nlen = nth_str_len(needle)
+    if nlen == 0:
+        return 1
+    if nlen > hlen:
+        return 0
+    lim = hlen - nlen
+    i = 0
+    while i <= lim:
+        ok = 1
+        j = 0
+        while j < nlen:
+            if (peek(hay + i + j) & 255) != (peek(needle + j) & 255):
+                ok = 0
+                break
+            j = j + 1
+        if ok == 1:
+            return 1
+        i = i + 1
+    return 0
+
+fn sec_is_net_host_sink(cname: str): int:
+    if nth_str_eq(cname, "http_get") == 1 or nth_str_eq(cname, "http_post") == 1 or nth_str_eq(cname, "http_post_json") == 1 or nth_str_eq(cname, "http_client_request") == 1 or nth_str_eq(cname, "net.connect") == 1:
+        return 1
+    return 0
 
 fn sec_flow_from_type(tname: str): int:
     if tname == "":
@@ -639,7 +741,7 @@ fn sec_flow_check_sink(ctx: SecFlowCtx, cname: str, arg_flow: int, arg_pmask: in
                 ctx.cur_unt_sink = ctx.cur_unt_sink | arg_pmask
 
 fn sec_flow_eval_expr(node: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: SecFlowCtx, out_pmask: array): int:
-    global AST_EXPR_IDENT, AST_EXPR_BINARY, AST_EXPR_UNARY, AST_EXPR_CALL, AST_EXPR_METHOD_CALL, AST_EXPR_MEMBER, AST_EXPR_INDEX, AST_EXPR_SLICE, AST_EXPR_ARRAY, AST_EXPR_DICT, AST_EXPR_TUPLE, AST_EXPR_AWAIT
+    global AST_EXPR_IDENT, AST_EXPR_LIT_STR, AST_EXPR_BINARY, AST_EXPR_UNARY, AST_EXPR_CALL, AST_EXPR_METHOD_CALL, AST_EXPR_MEMBER, AST_EXPR_INDEX, AST_EXPR_SLICE, AST_EXPR_ARRAY, AST_EXPR_DICT, AST_EXPR_TUPLE, AST_EXPR_AWAIT, g_sec_proof_infoflow
     if node == 0:
         out_pmask[0] = 0
         return 0
@@ -762,6 +864,14 @@ fn sec_flow_eval_expr(node: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: Se
             return tot_f & 2
         is_ss = sec_is_secret_sink_name(cname)
         is_us = sec_is_untrusted_sink_name(cname)
+        is_hs = sec_is_net_host_sink(cname)
+        target_url = ""
+        if is_hs == 1 and len(args) > 0:
+            a0 = args[0]
+            if sec_n_kind(a0) == AST_EXPR_LIT_STR:
+                target_url = sec_n_val_str(a0)
+            elif sec_n_kind(a0) == AST_EXPR_IDENT:
+                target_url = sec_fenv_get_strval(fenv, sec_n_name(a0))
         fidx = sec_find_fn_idx(ctx.fn_names, cname)
         tot_f = 0
         tot_m = 0
@@ -775,8 +885,18 @@ fn sec_flow_eval_expr(node: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: Se
             af = sec_flow_eval_expr(args[ai], fenv, penv, ctx, am)
             tot_f = tot_f | af
             tot_m = tot_m | am[0]
+            ahost = ""
+            if sec_n_kind(args[ai]) == AST_EXPR_IDENT:
+                ahost = sec_fenv_get_host(fenv, sec_n_name(args[ai]))
             if is_ss == 1 or is_us == 1:
-                sec_flow_check_sink(ctx, cname, af, am[0], ln, cl, is_ss, is_us)
+                if is_hs == 1 and ai > 0 and (af & 1) != 0 and ahost != "" and nth_str_eq(ahost, "__CONFLICT__") == 0:
+                    if target_url != "" and sec_str_contains(target_url, ahost) == 1:
+                        g_sec_proof_infoflow = g_sec_proof_infoflow + 1
+                    else:
+                        if ctx.enforce == 1:
+                            sec_flow_set_err(ctx, ln, cl, "[NTH Information-Flow Violation] Line " + str(ln) + ": Domain-locked secret (allowed host '" + ahost + "') cannot flow to unauthorized target '" + target_url + "'.")
+                else:
+                    sec_flow_check_sink(ctx, cname, af, am[0], ln, cl, is_ss, is_us)
             if fidx >= 0 and ai < 30:
                 bit = 1 << ai
                 u_ss = 0
@@ -827,6 +947,14 @@ fn sec_flow_eval_expr(node: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: Se
             return tot_f & 2
         is_ss = sec_is_secret_sink_name(full_name)
         is_us = sec_is_untrusted_sink_name(full_name)
+        is_hs = sec_is_net_host_sink(full_name)
+        target_url = ""
+        if is_hs == 1 and len(args) > 0:
+            a0 = args[0]
+            if sec_n_kind(a0) == AST_EXPR_LIT_STR:
+                target_url = sec_n_val_str(a0)
+            elif sec_n_kind(a0) == AST_EXPR_IDENT:
+                target_url = sec_fenv_get_strval(fenv, sec_n_name(a0))
         tot_f = recv_f
         tot_m = recv_m
         ai = 0
@@ -835,8 +963,18 @@ fn sec_flow_eval_expr(node: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: Se
             af = sec_flow_eval_expr(args[ai], fenv, penv, ctx, am)
             tot_f = tot_f | af
             tot_m = tot_m | am[0]
+            ahost = ""
+            if sec_n_kind(args[ai]) == AST_EXPR_IDENT:
+                ahost = sec_fenv_get_host(fenv, sec_n_name(args[ai]))
             if is_ss == 1 or is_us == 1:
-                sec_flow_check_sink(ctx, full_name, af, am[0], ln, cl, is_ss, is_us)
+                if is_hs == 1 and ai > 0 and (af & 1) != 0 and ahost != "" and nth_str_eq(ahost, "__CONFLICT__") == 0:
+                    if target_url != "" and sec_str_contains(target_url, ahost) == 1:
+                        g_sec_proof_infoflow = g_sec_proof_infoflow + 1
+                    else:
+                        if ctx.enforce == 1:
+                            sec_flow_set_err(ctx, ln, cl, "[NTH Information-Flow Violation] Line " + str(ln) + ": Domain-locked secret (allowed host '" + ahost + "') cannot flow to unauthorized target '" + target_url + "'.")
+                else:
+                    sec_flow_check_sink(ctx, full_name, af, am[0], ln, cl, is_ss, is_us)
             ai = ai + 1
         out_pmask[0] = tot_m
         return tot_f
@@ -855,24 +993,36 @@ fn sec_flow_eval_stmt_list(stmts: array, fenv: SecFlowEnv, penv: SecFlowEnv, ctx
         i = i + 1
 
 fn sec_flow_eval_stmt(stmt: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: SecFlowCtx):
-    global AST_STMT_ASSIGN, AST_STMT_IF, AST_STMT_WHILE, AST_STMT_FOR, AST_STMT_RETURN, AST_STMT_MATCH, AST_STMT_TRY, AST_STMT_DEFER, AST_STMT_EXPR, AST_STMT_PRINT, AST_STMT_UNSAFE, AST_EXPR_INDEX, AST_EXPR_MEMBER, AST_EXPR_IDENT, g_sec_proof_infoflow
+    global AST_STMT_ASSIGN, AST_STMT_IF, AST_STMT_WHILE, AST_STMT_FOR, AST_STMT_PAR_FOR, AST_STMT_RETURN, AST_STMT_MATCH, AST_STMT_TRY, AST_STMT_DEFER, AST_STMT_EXPR, AST_STMT_PRINT, AST_STMT_UNSAFE, AST_STMT_TRANSACT, AST_STMT_WITHIN, AST_STMT_RETRY, AST_STMT_EPHEMERAL, AST_EXPR_INDEX, AST_EXPR_MEMBER, AST_EXPR_IDENT, AST_EXPR_LIT_STR, g_sec_proof_infoflow, g_sec_pass_secrets, g_sec_pass_untrusted, g_sec_pass_unsafe
     if stmt == 0:
         return
     sk = sec_n_kind(stmt)
     if sk == AST_STMT_ASSIGN:
         rhs_f = 0
         rhs_m = 0
+        rhs_host = ""
+        rhs_sval = ""
         ra = sec_n_right(stmt)
         if len(ra) > 0:
             rm = [0]
             rhs_f = sec_flow_eval_expr(ra[0], fenv, penv, ctx, rm)
             rhs_m = rm[0]
+            rk = sec_n_kind(ra[0])
+            if rk == AST_EXPR_IDENT:
+                rhs_host = sec_fenv_get_host(fenv, sec_n_name(ra[0]))
+                rhs_sval = sec_fenv_get_strval(fenv, sec_n_name(ra[0]))
+            elif rk == AST_EXPR_LIT_STR:
+                rhs_sval = sec_n_val_str(ra[0])
         decl_f = sec_n_val_int(stmt)
+        decl_host = sec_n_val_str(stmt)
         if decl_f == 0:
             decl_f = sec_flow_from_type(sec_n_tname(stmt))
         if decl_f != 1 and decl_f != 2:
             decl_f = 0
         eff_f = rhs_f | decl_f
+        eff_host = decl_host
+        if eff_host == "":
+            eff_host = rhs_host
         tname = sec_n_name(stmt)
         la = sec_n_left(stmt)
         if len(la) > 0:
@@ -881,16 +1031,20 @@ fn sec_flow_eval_stmt(stmt: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: Se
                 lla = sec_n_left(la[0])
                 if len(lla) > 0 and sec_n_kind(lla[0]) == AST_EXPR_IDENT:
                     bnm = sec_n_name(lla[0])
-                    sec_fenv_set(fenv, bnm, sec_fenv_get(fenv, bnm) | eff_f)
-                    sec_fenv_set(penv, bnm, sec_fenv_get(penv, bnm) | rhs_m)
+                    sec_fenv_set_full(fenv, bnm, sec_fenv_get(fenv, bnm) | eff_f, sec_fenv_get_host(fenv, bnm), "")
+                    sec_fenv_set_full(penv, bnm, sec_fenv_get(penv, bnm) | rhs_m, "", "")
                 return
             if tname == "":
                 tname = sec_n_name(la[0])
         if tname != "":
-            sec_fenv_set(fenv, tname, eff_f)
-            sec_fenv_set(penv, tname, rhs_m)
+            sec_fenv_set_full(fenv, tname, eff_f, eff_host, rhs_sval)
+            sec_fenv_set_full(penv, tname, rhs_m, "", "")
             if decl_f != 0 and ctx.enforce == 1:
                 g_sec_proof_infoflow = g_sec_proof_infoflow + 1
+                if decl_f == 1:
+                    g_sec_pass_secrets = g_sec_pass_secrets + 1
+                elif decl_f == 2:
+                    g_sec_pass_untrusted = g_sec_pass_untrusted + 1
     elif sk == AST_STMT_RETURN:
         ra = sec_n_right(stmt)
         if len(ra) > 0:
@@ -929,9 +1083,13 @@ fn sec_flow_eval_stmt(stmt: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: Se
         jpe = sec_fenv_join(then_pe, else_pe)
         fenv.names = jfe.names
         fenv.flows = jfe.flows
+        fenv.hosts = jfe.hosts
+        fenv.str_vals = jfe.str_vals
         penv.names = jpe.names
         penv.flows = jpe.flows
-    elif sk == AST_STMT_WHILE or sk == AST_STMT_FOR:
+        penv.hosts = jpe.hosts
+        penv.str_vals = jpe.str_vals
+    elif sk == AST_STMT_WHILE or sk == AST_STMT_FOR or sk == AST_STMT_PAR_FOR:
         ca = sec_n_cond(stmt)
         if len(ca) > 0:
             cm = [0]
@@ -943,8 +1101,12 @@ fn sec_flow_eval_stmt(stmt: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: Se
         jpe = sec_fenv_join(penv, l_pe)
         fenv.names = jfe.names
         fenv.flows = jfe.flows
+        fenv.hosts = jfe.hosts
+        fenv.str_vals = jfe.str_vals
         penv.names = jpe.names
         penv.flows = jpe.flows
+        penv.hosts = jpe.hosts
+        penv.str_vals = jpe.str_vals
     elif sk == AST_STMT_MATCH:
         ca = sec_n_cond(stmt)
         if len(ca) > 0:
@@ -963,8 +1125,12 @@ fn sec_flow_eval_stmt(stmt: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: Se
             ci = ci + 1
         fenv.names = jfe.names
         fenv.flows = jfe.flows
+        fenv.hosts = jfe.hosts
+        fenv.str_vals = jfe.str_vals
         penv.names = jpe.names
         penv.flows = jpe.flows
+        penv.hosts = jpe.hosts
+        penv.str_vals = jpe.str_vals
     elif sk == AST_STMT_TRY:
         t_fe = sec_fenv_clone(fenv)
         t_pe = sec_fenv_clone(penv)
@@ -979,17 +1145,40 @@ fn sec_flow_eval_stmt(stmt: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: Se
         jpe = sec_fenv_join(sec_fenv_join(t_pe, c_pe), f_pe)
         fenv.names = jfe.names
         fenv.flows = jfe.flows
+        fenv.hosts = jfe.hosts
+        fenv.str_vals = jfe.str_vals
         penv.names = jpe.names
         penv.flows = jpe.flows
-    elif sk == AST_STMT_DEFER or sk == AST_STMT_UNSAFE:
+        penv.hosts = jpe.hosts
+        penv.str_vals = jpe.str_vals
+    elif sk == AST_STMT_DEFER or sk == AST_STMT_UNSAFE or sk == AST_STMT_EPHEMERAL:
+        if sk == AST_STMT_UNSAFE and ctx.enforce == 1:
+            g_sec_pass_unsafe = g_sec_pass_unsafe + 1
         sec_flow_eval_stmt_list(sec_n_children(stmt), fenv, penv, ctx)
+    elif sk == AST_STMT_TRANSACT or sk == AST_STMT_WITHIN or sk == AST_STMT_RETRY:
+        t_fe = sec_fenv_clone(fenv)
+        t_pe = sec_fenv_clone(penv)
+        sec_flow_eval_stmt_list(sec_n_then(stmt), t_fe, t_pe, ctx)
+        e_fe = sec_fenv_clone(fenv)
+        e_pe = sec_fenv_clone(penv)
+        sec_flow_eval_stmt_list(sec_n_else(stmt), e_fe, e_pe, ctx)
+        jfe = sec_fenv_join(t_fe, e_fe)
+        jpe = sec_fenv_join(t_pe, e_pe)
+        fenv.names = jfe.names
+        fenv.flows = jfe.flows
+        fenv.hosts = jfe.hosts
+        fenv.str_vals = jfe.str_vals
+        penv.names = jpe.names
+        penv.flows = jpe.flows
+        penv.hosts = jpe.hosts
+        penv.str_vals = jpe.str_vals
 
 fn sec_flow_register_decl(d: AstNode, ctx: SecFlowCtx):
     global AST_DECL_FUNC, AST_DECL_IMPL
     dk = sec_n_kind(d)
     if dk == AST_DECL_FUNC:
         nm = sec_n_name(d)
-        if sec_str_starts_with(nm, "__nth_rt_sec_") == 1:
+        if sec_str_starts_with(nm, "__nth_rt_sec_") == 1 or sec_str_starts_with(nm, "__nth_rt_audit_") == 1 or sec_str_starts_with(nm, "crypto__") == 1 or sec_str_starts_with(nm, "__sha_") == 1:
             return
         ctx.fn_names.append(nm)
         ctx.fn_nodes.append(d)
@@ -1028,7 +1217,77 @@ fn sec_flow_seed_params(fn_node: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, se
             sec_fenv_set(penv, pn, 0)
         pi = pi + 1
 
+fn sec_node_has_flow(node: AstNode): int:
+    global AST_STMT_ASSIGN, AST_STMT_UNSAFE, g_sec_pass_unsafe
+    if node == 0:
+        return 0
+    nk = sec_n_kind(node)
+    if nk == AST_STMT_UNSAFE:
+        g_sec_pass_unsafe = g_sec_pass_unsafe + 1
+    if nk == AST_STMT_ASSIGN:
+        vi = sec_n_val_int(node)
+        if vi == 1 or vi == 2 or sec_flow_from_type(sec_n_tname(node)) != 0:
+            return 1
+    tb = sec_n_then(node)
+    i = 0
+    while i < len(tb):
+        if sec_node_has_flow(tb[i]) == 1:
+            return 1
+        i = i + 1
+    eb = sec_n_else(node)
+    i = 0
+    while i < len(eb):
+        if sec_node_has_flow(eb[i]) == 1:
+            return 1
+        i = i + 1
+    ch = sec_n_children(node)
+    i = 0
+    while i < len(ch):
+        if sec_node_has_flow(ch[i]) == 1:
+            return 1
+        i = i + 1
+    return 0
+
+fn sec_prog_has_flow(prog: AstProgram): int:
+    global AST_DECL_FUNC, AST_DECL_IMPL
+    di = 0
+    while di < len(prog.decls):
+        d = prog.decls[di]
+        dk = sec_n_kind(d)
+        if dk == AST_DECL_FUNC:
+            if sec_flow_from_type(sec_n_tname(d)) != 0:
+                return 1
+            pta = sec_n_type_args(d)
+            pi = 0
+            while pi < len(pta):
+                if sec_flow_from_type(pta[pi]) != 0:
+                    return 1
+                pi = pi + 1
+            if sec_node_has_flow(d) == 1:
+                return 1
+        elif dk == AST_DECL_IMPL:
+            dch = sec_n_children(d)
+            mi = 0
+            while mi < len(dch):
+                m = dch[mi]
+                if sec_n_kind(m) == AST_DECL_FUNC:
+                    if sec_flow_from_type(sec_n_tname(m)) != 0 or sec_node_has_flow(m) == 1:
+                        return 1
+                mi = mi + 1
+        di = di + 1
+    si = 0
+    while si < len(prog.stmts):
+        if sec_node_has_flow(prog.stmts[si]) == 1:
+            return 1
+        si = si + 1
+    return 0
+
 fn sec_verify_info_flow(prog: AstProgram): str:
+    global g_sec_json_mode, g_sec_pass_unsafe
+    saved_unsafe = g_sec_pass_unsafe
+    if g_sec_json_mode == 0 and sec_prog_has_flow(prog) == 0:
+        return ""
+    g_sec_pass_unsafe = saved_unsafe
     ctx = SecFlowCtx([], [], [], [], [], [], "", 1, 1, 0, 0, 0, 0, 0, 0)
     di = 0
     while di < len(prog.decls):
@@ -1878,13 +2137,415 @@ fn sec_verify_decl_node(d: AstNode, ctx: SecProgCtx):
                     return
             mi = mi + 1
 
+struct SecUnitEnv:
+    names: array
+    vals: array
+
+fn sec_unit_from_tname(tn: int): str:
+    if tn == 0:
+        return ""
+    if sec_str_starts_with(tn, "unit:") == 1:
+        ul = nth_str_len(tn)
+        if ul <= 5:
+            return ""
+        res = raw.alloc(ul - 4)
+        i = 5
+        while i < ul:
+            poke8(res + (i - 5), peek(tn + i) & 255)
+            i = i + 1
+        poke8(res + (ul - 5), 0)
+        return res
+    return ""
+
+fn sec_unit_get(uenv: SecUnitEnv, name: str): str:
+    i = 0
+    while i < len(uenv.names):
+        if nth_str_eq(uenv.names[i], name) == 1:
+            return uenv.vals[i]
+        i = i + 1
+    return ""
+
+fn sec_unit_set(uenv: SecUnitEnv, name: str, u: str):
+    i = 0
+    while i < len(uenv.names):
+        if nth_str_eq(uenv.names[i], name) == 1:
+            uenv.vals[i] = u
+            return
+        i = i + 1
+    uenv.names.append(name)
+    uenv.vals.append(u)
+
+fn sec_unit_eval_expr(node: AstNode, uenv: SecUnitEnv, err_out: array): str:
+    global AST_EXPR_IDENT, AST_EXPR_BINARY, AST_EXPR_UNARY, TOK_PLUS, TOK_MINUS, TOK_STAR, TOK_SLASH, TOK_EQEQ, TOK_NEQ, TOK_LT, TOK_LTE, TOK_GT, TOK_GTE, g_sec_proof_units
+    if node == 0:
+        return ""
+    ann = sec_unit_from_tname(sec_n_tname(node))
+    if ann != "":
+        g_sec_proof_units = g_sec_proof_units + 1
+        return ann
+    nk = sec_n_kind(node)
+    if nk == AST_EXPR_IDENT:
+        return sec_unit_get(uenv, sec_n_name(node))
+    if nk == AST_EXPR_UNARY:
+        la = sec_n_left(node)
+        if len(la) > 0:
+            return sec_unit_eval_expr(la[0], uenv, err_out)
+        return ""
+    if nk == AST_EXPR_BINARY:
+        la = sec_n_left(node)
+        ra = sec_n_right(node)
+        lu = ""
+        ru = ""
+        if len(la) > 0:
+            lu = sec_unit_eval_expr(la[0], uenv, err_out)
+        if len(ra) > 0:
+            ru = sec_unit_eval_expr(ra[0], uenv, err_out)
+        op = sec_n_op(node)
+        if op == TOK_PLUS or op == TOK_MINUS or op == TOK_EQEQ or op == TOK_NEQ or op == TOK_LT or op == TOK_LTE or op == TOK_GT or op == TOK_GTE:
+            if lu != "" and ru != "" and nth_str_eq(lu, ru) == 0:
+                if err_out[0] == "":
+                    ln = sec_n_line(node)
+                    err_out[0] = "[NTH Unit Violation] Line " + str(ln) + ": Incompatible units '@" + lu + "' and '@" + ru + "' in binary operation."
+                    err_out[1] = ln
+                return ""
+            if op == TOK_PLUS or op == TOK_MINUS:
+                if lu != "":
+                    return lu
+                return ru
+            return ""
+        if op == TOK_STAR:
+            if lu != "":
+                return lu
+            return ru
+        if op == TOK_SLASH:
+            if lu != "" and ru != "" and nth_str_eq(lu, ru) == 1:
+                return ""
+            return lu
+    return ""
+
+fn sec_unit_check_stmts(stmts: array, uenv: SecUnitEnv, err_out: array):
+    global AST_STMT_ASSIGN, AST_STMT_IF, AST_STMT_WHILE, AST_STMT_FOR, AST_STMT_PAR_FOR, AST_STMT_RETURN, AST_STMT_EXPR, AST_STMT_PRINT, AST_STMT_TRANSACT, AST_STMT_WITHIN, AST_STMT_RETRY, AST_STMT_EPHEMERAL, AST_STMT_UNSAFE
+    if stmts == 0:
+        return
+    i = 0
+    while i < len(stmts):
+        st = stmts[i]
+        sk = sec_n_kind(st)
+        if sk == AST_STMT_ASSIGN:
+            ra = sec_n_right(st)
+            if len(ra) > 0:
+                ru = sec_unit_eval_expr(ra[0], uenv, err_out)
+                tn = sec_n_name(st)
+                if tn == "":
+                    la = sec_n_left(st)
+                    if len(la) > 0:
+                        tn = sec_n_name(la[0])
+                if tn != "":
+                    sec_unit_set(uenv, tn, ru)
+        elif sk == AST_STMT_RETURN:
+            ra = sec_n_right(st)
+            if len(ra) > 0:
+                sec_unit_eval_expr(ra[0], uenv, err_out)
+        elif sk == AST_STMT_PRINT:
+            aa = sec_n_args(st)
+            ai = 0
+            while ai < len(aa):
+                sec_unit_eval_expr(aa[ai], uenv, err_out)
+                ai = ai + 1
+        elif sk == AST_STMT_EXPR:
+            ca = sec_n_children(st)
+            ci = 0
+            while ci < len(ca):
+                sec_unit_eval_expr(ca[ci], uenv, err_out)
+                ci = ci + 1
+        elif sk == AST_STMT_IF or sk == AST_STMT_WHILE or sk == AST_STMT_FOR or sk == AST_STMT_PAR_FOR or sk == AST_STMT_TRANSACT or sk == AST_STMT_WITHIN or sk == AST_STMT_RETRY:
+            ca = sec_n_cond(st)
+            if len(ca) > 0:
+                sec_unit_eval_expr(ca[0], uenv, err_out)
+            sec_unit_check_stmts(sec_n_then(st), uenv, err_out)
+            sec_unit_check_stmts(sec_n_else(st), uenv, err_out)
+        elif sk == AST_STMT_EPHEMERAL or sk == AST_STMT_UNSAFE:
+            sec_unit_check_stmts(sec_n_children(st), uenv, err_out)
+        if err_out[0] != "":
+            return
+        i = i + 1
+
+fn sec_node_has_unit(node: AstNode): int:
+    if node == 0:
+        return 0
+    if sec_str_starts_with(sec_n_tname(node), "unit:") == 1:
+        return 1
+    la = sec_n_left(node)
+    i = 0
+    while i < len(la):
+        if sec_node_has_unit(la[i]) == 1:
+            return 1
+        i = i + 1
+    ra = sec_n_right(node)
+    i = 0
+    while i < len(ra):
+        if sec_node_has_unit(ra[i]) == 1:
+            return 1
+        i = i + 1
+    ca = sec_n_cond(node)
+    i = 0
+    while i < len(ca):
+        if sec_node_has_unit(ca[i]) == 1:
+            return 1
+        i = i + 1
+    ta = sec_n_then(node)
+    i = 0
+    while i < len(ta):
+        if sec_node_has_unit(ta[i]) == 1:
+            return 1
+        i = i + 1
+    ea = sec_n_else(node)
+    i = 0
+    while i < len(ea):
+        if sec_node_has_unit(ea[i]) == 1:
+            return 1
+        i = i + 1
+    ch = sec_n_children(node)
+    i = 0
+    while i < len(ch):
+        if sec_node_has_unit(ch[i]) == 1:
+            return 1
+        i = i + 1
+    if sec_args_are_nodes(sec_n_kind(node)) == 1:
+        aa = sec_n_args(node)
+        i = 0
+        while i < len(aa):
+            if sec_node_has_unit(aa[i]) == 1:
+                return 1
+            i = i + 1
+    return 0
+
+fn sec_stmts_have_unit(stmts: array): int:
+    if stmts == 0:
+        return 0
+    i = 0
+    while i < len(stmts):
+        if sec_node_has_unit(stmts[i]) == 1:
+            return 1
+        i = i + 1
+    return 0
+
+fn sec_verify_units(prog: AstProgram): str:
+    global AST_DECL_FUNC, AST_DECL_IMPL
+    err_out = ["", 1]
+    di = 0
+    while di < len(prog.decls):
+        d = prog.decls[di]
+        dk = sec_n_kind(d)
+        if dk == AST_DECL_FUNC:
+            dnm = sec_n_name(d)
+            if sec_str_starts_with(dnm, "__nth_rt_") == 0 and sec_str_starts_with(dnm, "crypto__") == 0 and sec_str_starts_with(dnm, "__sha_") == 0:
+                dch0 = sec_n_children(d)
+                if sec_stmts_have_unit(dch0) == 1:
+                    sec_unit_check_stmts(dch0, SecUnitEnv([], []), err_out)
+        elif dk == AST_DECL_IMPL:
+            dch = sec_n_children(d)
+            mi = 0
+            while mi < len(dch):
+                m = dch[mi]
+                if sec_n_kind(m) == AST_DECL_FUNC:
+                    mch0 = sec_n_children(m)
+                    if sec_stmts_have_unit(mch0) == 1:
+                        sec_unit_check_stmts(mch0, SecUnitEnv([], []), err_out)
+                mi = mi + 1
+        if err_out[0] != "":
+            sec_add_diag(err_out[1], 1, "units", err_out[0])
+            return err_out[0]
+        di = di + 1
+    if sec_stmts_have_unit(prog.stmts) == 1:
+        sec_unit_check_stmts(prog.stmts, SecUnitEnv([], []), err_out)
+    if err_out[0] != "":
+        sec_add_diag(err_out[1], 1, "units", err_out[0])
+        return err_out[0]
+    return ""
+
+fn sec_is_nondet_call(cname: str): int:
+    if sec_str_starts_with(cname, "time.") == 1 or sec_str_starts_with(cname, "net.") == 1 or sec_str_starts_with(cname, "http.") == 1 or sec_str_starts_with(cname, "file.") == 1 or sec_str_starts_with(cname, "dir.") == 1 or sec_str_starts_with(cname, "os.") == 1 or sec_str_starts_with(cname, "os_") == 1 or sec_str_starts_with(cname, "sys.") == 1 or sec_str_starts_with(cname, "ffi.") == 1:
+        return 1
+    if nth_str_eq(cname, "math.random") == 1 or nth_str_eq(cname, "random") == 1 or nth_str_eq(cname, "__nth_rt_sec_now_ms") == 1 or nth_str_eq(cname, "http_get") == 1 or nth_str_eq(cname, "http_post") == 1 or nth_str_eq(cname, "http_post_json") == 1 or nth_str_eq(cname, "http_client_request") == 1 or nth_str_eq(cname, "syscall") == 1 or nth_str_eq(cname, "ask") == 1 or nth_str_eq(cname, "asm") == 1 or nth_str_eq(cname, "env_get") == 1:
+        return 1
+    return 0
+
+struct SecDetScanCtx:
+    bad_op: str
+    bad_line: int
+    callees: array
+
+fn sec_det_scan_node(node: AstNode, sctx: SecDetScanCtx):
+    global AST_EXPR_CALL, AST_EXPR_METHOD_CALL, AST_EXPR_IDENT, AST_STMT_PAR_FOR
+    if node == 0:
+        return
+    nk = sec_n_kind(node)
+    if nk == AST_STMT_PAR_FOR:
+        if sctx.bad_op == "":
+            sctx.bad_op = "parallel for"
+            sctx.bad_line = sec_n_line(node)
+    if nk == AST_EXPR_CALL:
+        cn = sec_n_name(node)
+        if sec_is_nondet_call(cn) == 1:
+            if sctx.bad_op == "":
+                sctx.bad_op = cn
+                sctx.bad_line = sec_n_line(node)
+        else:
+            sctx.callees.append(cn)
+    elif nk == AST_EXPR_METHOD_CALL:
+        la = sec_n_left(node)
+        if len(la) > 0 and sec_n_kind(la[0]) == AST_EXPR_IDENT:
+            full = sec_n_name(la[0]) + "." + sec_n_name(node)
+            if sec_is_nondet_call(full) == 1 and sctx.bad_op == "":
+                sctx.bad_op = full
+                sctx.bad_line = sec_n_line(node)
+        else:
+            sctx.callees.append(sec_n_name(node))
+    l_a = sec_n_left(node)
+    if l_a != 0:
+        i = 0
+        while i < len(l_a):
+            sec_det_scan_node(l_a[i], sctx)
+            i = i + 1
+    r_a = sec_n_right(node)
+    if r_a != 0:
+        i = 0
+        while i < len(r_a):
+            sec_det_scan_node(r_a[i], sctx)
+            i = i + 1
+    c_a = sec_n_cond(node)
+    if c_a != 0:
+        i = 0
+        while i < len(c_a):
+            sec_det_scan_node(c_a[i], sctx)
+            i = i + 1
+    t_a = sec_n_then(node)
+    if t_a != 0:
+        i = 0
+        while i < len(t_a):
+            sec_det_scan_node(t_a[i], sctx)
+            i = i + 1
+    e_a = sec_n_else(node)
+    if e_a != 0:
+        i = 0
+        while i < len(e_a):
+            sec_det_scan_node(e_a[i], sctx)
+            i = i + 1
+    ch_a = sec_n_children(node)
+    if ch_a != 0:
+        i = 0
+        while i < len(ch_a):
+            sec_det_scan_node(ch_a[i], sctx)
+            i = i + 1
+    if sec_args_are_nodes(nk) == 1:
+        aa = sec_n_args(node)
+        if aa != 0:
+            i = 0
+            while i < len(aa):
+                sec_det_scan_node(aa[i], sctx)
+                i = i + 1
+
+fn sec_verify_deterministic(prog: AstProgram): str:
+    global AST_DECL_FUNC, AST_DECL_STRUCT, g_sec_proof_det, g_sec_pass_audit, g_sec_pass_once, g_sec_pass_inv, g_sec_pass_det, g_sec_pass_unsafe
+    // Zero-alloc first pass: collect passport counts and check if any deterministic fn exists
+    di0 = 0
+    while di0 < len(prog.decls):
+        d0 = prog.decls[di0]
+        dk0 = sec_n_kind(d0)
+        if dk0 == AST_DECL_STRUCT:
+            g_sec_pass_inv = g_sec_pass_inv + len(sec_n_cond(d0))
+        elif dk0 == AST_DECL_FUNC:
+            nm0 = sec_n_name(d0)
+            if sec_str_starts_with(nm0, "__nth_rt_") == 0 and sec_str_starts_with(nm0, "crypto__") == 0 and sec_str_starts_with(nm0, "__sha_") == 0:
+                op0 = sec_n_op(d0)
+                if (op0 & 1) != 0:
+                    g_sec_pass_unsafe = g_sec_pass_unsafe + 1
+                if (op0 & 128) != 0:
+                    g_sec_pass_once = g_sec_pass_once + 1
+                if (op0 & 256) != 0:
+                    g_sec_pass_audit = g_sec_pass_audit + 1
+                if (op0 & 512) != 0:
+                    g_sec_pass_det = g_sec_pass_det + 1
+        di0 = di0 + 1
+    if g_sec_pass_det == 0:
+        return ""
+    fnames = []
+    fops = []
+    fbad = []
+    fbad_ln = []
+    fcallees = []
+    di = 0
+    while di < len(prog.decls):
+        d = prog.decls[di]
+        dk = sec_n_kind(d)
+        if dk == AST_DECL_FUNC:
+            nm = sec_n_name(d)
+            if sec_str_starts_with(nm, "__nth_rt_") == 0 and sec_str_starts_with(nm, "crypto__") == 0 and sec_str_starts_with(nm, "__sha_") == 0:
+                op = sec_n_op(d)
+                sctx = SecDetScanCtx("", sec_n_line(d), [])
+                ch = sec_n_children(d)
+                ci = 0
+                while ci < len(ch):
+                    sec_det_scan_node(ch[ci], sctx)
+                    ci = ci + 1
+                fnames.append(nm)
+                fops.append(op)
+                fbad.append(sctx.bad_op)
+                fbad_ln.append(sctx.bad_line)
+                fcallees.append(sctx.callees)
+        di = di + 1
+
+    // Transitive fixed-point
+    nfn = len(fnames)
+    changed = 1
+    it = 0
+    while changed == 1 and it <= nfn:
+        changed = 0
+        ui = 0
+        while ui < nfn:
+            if fbad[ui] == "":
+                edges = fcallees[ui]
+                ei = 0
+                while ei < len(edges):
+                    vi = sec_find_fn_idx(fnames, edges[ei])
+                    if vi >= 0 and fbad[vi] != "":
+                        fbad[ui] = fbad[vi]
+                        fbad_ln[ui] = fbad_ln[vi]
+                        changed = 1
+                        break
+                    ei = ei + 1
+            ui = ui + 1
+        it = it + 1
+
+    ui = 0
+    while ui < nfn:
+        if (fops[ui] & 512) != 0:
+            g_sec_proof_det = g_sec_proof_det + 1
+            if fbad[ui] != "":
+                msg = "[NTH Determinism Violation] Line " + str(fbad_ln[ui]) + ": Deterministic function '" + fnames[ui] + "' cannot perform non-deterministic operation '" + fbad[ui] + "'."
+                sec_add_diag(fbad_ln[ui], 1, "determinism", msg)
+                return msg
+        ui = ui + 1
+    return ""
+
 fn sec_verify_program(prog: AstProgram, strict_sandbox: int, strict_proofs: int): str:
-    global g_sec_bounds_check, g_sec_json_mode, g_sec_proof_bounds, g_sec_proof_divs, g_sec_proof_infoflow
+    global g_sec_bounds_check, g_sec_json_mode, g_sec_proof_bounds, g_sec_proof_divs, g_sec_proof_infoflow, g_sec_proof_units, g_sec_proof_det
+    global g_sec_pass_secrets, g_sec_pass_untrusted, g_sec_pass_audit, g_sec_pass_once, g_sec_pass_inv, g_sec_pass_det, g_sec_pass_unsafe
     global g_sec_diag_lines, g_sec_diag_cols, g_sec_diag_cats, g_sec_diag_msgs
     global g_sec_enum_names, g_sec_enum_vars, g_sec_cur_ret_type
     g_sec_proof_bounds = 0
     g_sec_proof_divs = 0
     g_sec_proof_infoflow = 0
+    g_sec_proof_units = 0
+    g_sec_proof_det = 0
+    g_sec_pass_secrets = 0
+    g_sec_pass_untrusted = 0
+    g_sec_pass_audit = 0
+    g_sec_pass_once = 0
+    g_sec_pass_inv = 0
+    g_sec_pass_det = 0
+    g_sec_pass_unsafe = 0
     g_sec_diag_lines = []
     g_sec_diag_cols = []
     g_sec_diag_cats = []
@@ -1904,6 +2565,14 @@ fn sec_verify_program(prog: AstProgram, strict_sandbox: int, strict_proofs: int)
     flow_err = sec_verify_info_flow(prog)
     if flow_err != "":
         return flow_err
+
+    unit_err = sec_verify_units(prog)
+    if unit_err != "":
+        return unit_err
+
+    det_err = sec_verify_deterministic(prog)
+    if det_err != "":
+        return det_err
 
     ctx = SecProgCtx([], [], [], "", 0, strict_proofs)
     di = 0

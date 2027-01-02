@@ -214,6 +214,10 @@ global g_str_arr_vars = []
 global g_pending_lam_lbls = []
 global g_pending_lam_nodes = []
 global g_pending_lam_caps = []
+global g_pending_par_lbls = []
+global g_pending_par_nodes = []
+global g_pending_par_caps = []
+global g_next_par_id = 0
 
 fn ir_str_in_list(lst: array, val: str): int:
     i = 0
@@ -261,6 +265,14 @@ fn ir_collect_lambda_captures(node: AstNode, lam_args: array, avail_vars: array,
     while ci < len(node.children):
         out_caps = ir_collect_lambda_captures(node.children[ci], lam_args, avail_vars, out_caps)
         ci = ci + 1
+    ti = 0
+    while ti < len(node.then_branch):
+        out_caps = ir_collect_lambda_captures(node.then_branch[ti], lam_args, avail_vars, out_caps)
+        ti = ti + 1
+    ei = 0
+    while ei < len(node.else_branch):
+        out_caps = ir_collect_lambda_captures(node.else_branch[ei], lam_args, avail_vars, out_caps)
+        ei = ei + 1
     return out_caps
 
 fn ir_set_shared_mode(flag: int):
@@ -545,9 +557,204 @@ fn ir_collect_gen_vars_stmts(stmts: array):
             ir_collect_gen_vars_stmts(st.children)
         i = i + 1
 
+global g_next_once_id = 0
+global g_next_tx_id = 0
+global g_next_within_id = 0
+global g_next_retry_id = 0
+global g_tx_rb_vars = []
+global g_tx_end_lbls = []
+global g_tx_snap_vars = []
+global g_tx_orig_vars = []
+global g_within_dl_vars = []
+global g_within_to_vars = []
+global g_within_end_lbls = []
+global g_retry_fail_vars = []
+global g_retry_end_lbls = []
+global g_cur_fn_secret_vars = []
+global g_cur_fn_ret_is_secret = 0
+global g_eph_secret_lens = []
+global g_struct_inv_names = []
+global g_struct_inv_nodes = []
+
+fn ir_arr_pop(arr: array): array:
+    n = len(arr)
+    res = []
+    i = 0
+    while i < n - 1:
+        res.append(arr[i])
+        i = i + 1
+    return res
+
+fn ir_n_left(n: AstNode): array:
+    return n.left_node
+
+fn ir_n_right(n: AstNode): array:
+    return n.right_node
+
+fn ir_n_cond(n: AstNode): array:
+    return n.cond_node
+
+fn ir_n_then(n: AstNode): array:
+    return n.then_branch
+
+fn ir_n_else(n: AstNode): array:
+    return n.else_branch
+
+fn ir_n_children(n: AstNode): array:
+    return n.children
+
+fn ir_n_args(n: AstNode): array:
+    return n.args
+
+fn ir_n_op(n: AstNode): int:
+    return n.op
+
+fn ir_n_val_int(n: AstNode): int:
+    return n.val_int
+
+fn ir_n_line(n: AstNode): int:
+    return n.line
+
+fn ir_n_col(n: AstNode): int:
+    return n.col
+
+fn ir_is_struct_field(sname: str, fname: str): int:
+    global g_struct_field_structs, g_struct_field_names
+    i = 0
+    while i < len(g_struct_field_structs):
+        if ir_str_eq(g_struct_field_structs[i], sname) == 1 and ir_str_eq(g_struct_field_names[i], fname) == 1:
+            return 1
+        i = i + 1
+    return 0
+
+fn ir_clone_inv_expr(node: AstNode, sname: str, obj_var: str): AstNode:
+    global AST_EXPR_IDENT, AST_EXPR_BINARY, AST_EXPR_UNARY, AST_EXPR_LIT_INT, AST_EXPR_LIT_STR, AST_EXPR_LIT_BOOL, AST_EXPR_MEMBER
+    nk = ast_get_kind(node)
+    if nk == AST_EXPR_IDENT:
+        nm = ast_get_name(node)
+        if ir_is_struct_field(sname, nm) == 1:
+            mn = ast_node_new(AST_EXPR_MEMBER, ir_n_line(node), ir_n_col(node))
+            mn.name = nm
+            mn.left_node.append(ast_make_ident(obj_var, ir_n_line(node), ir_n_col(node)))
+            return mn
+        return ast_make_ident(nm, ir_n_line(node), ir_n_col(node))
+    if nk == AST_EXPR_BINARY:
+        la = ir_n_left(node)
+        ra = ir_n_right(node)
+        l_c = ast_make_lit_int(0, ir_n_line(node), ir_n_col(node))
+        r_c = ast_make_lit_int(0, ir_n_line(node), ir_n_col(node))
+        if len(la) > 0:
+            l_c = ir_clone_inv_expr(la[0], sname, obj_var)
+        if len(ra) > 0:
+            r_c = ir_clone_inv_expr(ra[0], sname, obj_var)
+        return ast_make_binary(ir_n_op(node), l_c, r_c, ir_n_line(node), ir_n_col(node))
+    if nk == AST_EXPR_UNARY:
+        la = ir_n_left(node)
+        t_c = ast_make_lit_int(0, ir_n_line(node), ir_n_col(node))
+        if len(la) > 0:
+            t_c = ir_clone_inv_expr(la[0], sname, obj_var)
+        return ast_make_unary(ir_n_op(node), t_c, ir_n_line(node), ir_n_col(node))
+    if nk == AST_EXPR_LIT_INT:
+        return ast_make_lit_int(ir_n_val_int(node), ir_n_line(node), ir_n_col(node))
+    if nk == AST_EXPR_LIT_STR:
+        return ast_make_lit_str(ast_get_val_str(node), ir_n_line(node), ir_n_col(node))
+    if nk == AST_EXPR_LIT_BOOL:
+        bn = ast_node_new(AST_EXPR_LIT_BOOL, ir_n_line(node), ir_n_col(node))
+        bn.val_int = ir_n_val_int(node)
+        return bn
+    return node
+
+fn ir_emit_struct_inv_check(ir: NthIRProgram, sname: str, obj_v: int, symtab: SymbolTable, line: int):
+    global g_struct_inv_names, g_struct_inv_nodes, IR_STORE_VAR, IR_JUMP_IF, IR_PANIC
+    if sname == "":
+        return
+    has_any = 0
+    i = 0
+    while i < len(g_struct_inv_names):
+        if ir_str_eq(g_struct_inv_names[i], sname) == 1:
+            has_any = 1
+            break
+        i = i + 1
+    if has_any == 0:
+        return
+    ir_emit(ir, IR_STORE_VAR, -1, obj_v, -1, 0, "__nth_inv_obj", "", line)
+    ir_mark_var_struct("__nth_inv_obj", sname)
+    i = 0
+    while i < len(g_struct_inv_names):
+        if ir_str_eq(g_struct_inv_names[i], sname) == 1:
+            cl_ex = ir_clone_inv_expr(g_struct_inv_nodes[i], sname, "__nth_inv_obj")
+            cv = ir_lower_expr(ir, cl_ex, symtab)
+            ok_lbl = ir_new_label(ir, "inv_ok")
+            ir_emit_jump(ir, IR_JUMP_IF, cv, ok_lbl, line)
+            ir_emit(ir, IR_PANIC, -1, -1, -1, 0, "[NTH Invariant Violation] Struct '" + sname + "' invariant failed!\n", "", line)
+            ir_emit_label(ir, ok_lbl, line)
+        i = i + 1
+
+fn ir_emit_within_loop_guard(ir: NthIRProgram, line: int):
+    global g_within_dl_vars, g_within_to_vars, g_within_end_lbls, IR_LOAD_VAR, IR_STORE_VAR, IR_CONST_INT, IR_CMP_GE, IR_JUMP_IF_NOT, IR_JUMP
+    n_w = len(g_within_dl_vars)
+    if n_w == 0:
+        return
+    dl_var = g_within_dl_vars[n_w - 1]
+    to_var = g_within_to_vars[n_w - 1]
+    end_lbl = g_within_end_lbls[n_w - 1]
+    now_v = ir_alloc_vreg(ir)
+    ir_emit_call(ir, now_v, "__nth_rt_sec_now_ms", [], line)
+    dl_v = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, dl_v, -1, -1, 0, dl_var, "", line)
+    exp_v = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_CMP_GE, exp_v, now_v, dl_v, line)
+    cont_lbl = ir_new_label(ir, "w_cont")
+    ir_emit_jump(ir, IR_JUMP_IF_NOT, exp_v, cont_lbl, line)
+    one_w = ir_alloc_vreg(ir)
+    ir_emit_imm(ir, IR_CONST_INT, one_w, 1, line)
+    ir_emit(ir, IR_STORE_VAR, -1, one_w, -1, 0, to_var, "", line)
+    ir_emit_jump(ir, IR_JUMP, -1, end_lbl, line)
+    ir_emit_label(ir, cont_lbl, line)
+
+fn ir_collect_tx_assigned(stmts: array, known: array, out_vars: array): array:
+    global AST_STMT_ASSIGN, AST_STMT_IF, AST_STMT_WHILE, AST_STMT_FOR, AST_STMT_TRANSACT, AST_STMT_WITHIN, AST_STMT_RETRY, AST_STMT_EPHEMERAL, AST_STMT_UNSAFE, AST_EXPR_IDENT
+    if stmts == 0:
+        return out_vars
+    i = 0
+    while i < len(stmts):
+        st = stmts[i]
+        sk = ast_get_kind(st)
+        if sk == AST_STMT_ASSIGN:
+            tn = ast_get_name(st)
+            la = ir_n_left(st)
+            if tn == "" and len(la) > 0:
+                if ast_get_kind(la[0]) == AST_EXPR_IDENT:
+                    tn = ast_get_name(la[0])
+            if tn != "" and ir_str_in_list(known, tn) == 1 and ir_str_in_list(out_vars, tn) == 0:
+                out_vars.append(tn)
+        elif sk == AST_STMT_IF or sk == AST_STMT_WHILE or sk == AST_STMT_FOR or sk == AST_STMT_TRANSACT or sk == AST_STMT_WITHIN or sk == AST_STMT_RETRY:
+            out_vars = ir_collect_tx_assigned(ir_n_then(st), known, out_vars)
+            out_vars = ir_collect_tx_assigned(ir_n_else(st), known, out_vars)
+        elif sk == AST_STMT_EPHEMERAL or sk == AST_STMT_UNSAFE:
+            out_vars = ir_collect_tx_assigned(ir_n_children(st), known, out_vars)
+        i = i + 1
+    return out_vars
+
+fn ir_emit_wipe_secrets(ir: NthIRProgram, start_idx: int, skip_var: str, line: int):
+    global g_cur_fn_secret_vars, g_cur_fn_ret_is_secret, IR_LOAD_VAR
+    i = start_idx
+    while i < len(g_cur_fn_secret_vars):
+        sv = g_cur_fn_secret_vars[i]
+        if skip_var == "" or g_cur_fn_ret_is_secret == 0 or ir_str_eq(sv, skip_var) == 0:
+            lv = ir_alloc_vreg(ir)
+            ir_emit(ir, IR_LOAD_VAR, lv, -1, -1, 0, sv, "", line)
+            dv = ir_alloc_vreg(ir)
+            ir_emit_call(ir, dv, "__nth_rt_sec_wipe", [lv], line)
+        i = i + 1
+
 fn ir_reset_fn_scope():
     global g_var_str_names, g_var_str_flags, g_var_struct_names, g_var_struct_types, g_var_arr_names, g_var_arr_types
     global g_var_meta_names, g_var_meta_w, g_var_meta_u, g_var_meta_f, g_var_meta_gen, g_cur_fn_vars, g_str_arr_vars
+    global g_cur_fn_secret_vars, g_cur_fn_ret_is_secret, g_eph_secret_lens
+    g_cur_fn_secret_vars = []
+    g_cur_fn_ret_is_secret = 0
+    g_eph_secret_lens = []
     if len(g_cur_fn_vars) > 0:
         g_cur_fn_vars = []
     if len(g_str_arr_vars) > 0:
@@ -779,7 +986,7 @@ fn ir_is_expr_str(e: AstNode): int:
                 return 1
     elif k == AST_EXPR_CALL:
         cname = ast_get_name(e)
-        if ir_str_eq(cname, "str") == 1 or ir_str_eq(cname, "chr") == 1 or ir_str_eq(cname, "ask") == 1 or ir_str_eq(cname, "file.read") == 1 or ir_str_eq(cname, "json.stringify") == 1 or ir_str_eq(cname, "ffi.calls") == 1 or ir_str_eq(cname, "ffi.error") == 1 or ir_str_eq(cname, "redact") == 1 or ir_str_eq(cname, "sanitize") == 1:
+        if ir_str_eq(cname, "str") == 1 or ir_str_eq(cname, "chr") == 1 or ir_str_eq(cname, "ask") == 1 or ir_str_eq(cname, "file.read") == 1 or ir_str_eq(cname, "json.stringify") == 1 or ir_str_eq(cname, "ffi.calls") == 1 or ir_str_eq(cname, "ffi.error") == 1 or ir_str_eq(cname, "redact") == 1 or ir_str_eq(cname, "sanitize") == 1 or ir_str_eq(cname, "audit_last_hash") == 1:
             return 1
         if ir_str_eq(cname, "declassify") == 1 and len(e.args) > 0:
             return ir_is_expr_str(e.args[0])
@@ -1494,6 +1701,7 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
                 fi = fi + 1
             dest_v = ir_alloc_vreg(ir)
             inst_idx = ir_emit_struct_new(ir, dest_v, f_count * 8, expr.name, field_regs, expr.line)
+            ir_emit_struct_inv_check(ir, expr.name, dest_v, symtab, expr.line)
             return dest_v
 
         // Builtin print or User function call
@@ -1541,6 +1749,14 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
             return wd_v
         if ir_str_eq(call_name, "declassify") == 1 and len(expr.args) == 1:
             return ir_lower_expr(ir, expr.args[0], symtab)
+        if ir_str_eq(call_name, "audit_last_hash") == 1 and len(expr.args) == 0:
+            al_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, al_v, "__nth_rt_audit_last_hash", [], expr.line)
+            return al_v
+        if ir_str_eq(call_name, "audit_count") == 1 and len(expr.args) == 0:
+            ac_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, ac_v, "__nth_rt_audit_count", [], expr.line)
+            return ac_v
 
         // Explicit width & float casts: u8(x), i8(x), u16(x), i16(x), u32(x), i32(x), u64(x), i64(x), f32(x), f64(x), float(x), int(x)
         if len(expr.args) == 1:
@@ -2218,6 +2434,14 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
                 i = i + 1
             dest_v = ir_alloc_vreg(ir)
             inst_idx = ir_emit_call(ir, dest_v, full_call_name, arg_regs, expr.line)
+            if ir_str_eq(recv_name, "simd") == 1 and (ir_str_eq(method_name, "dot") == 1 or ir_str_eq(method_name, "f32x4_dot") == 1 or ir_str_eq(method_name, "f32_dot_fma") == 1):
+                g_last_expr_w = 8
+                g_last_expr_u = 0
+                g_last_expr_f = 1
+            else:
+                g_last_expr_w = 0
+                g_last_expr_u = 0
+                g_last_expr_f = 0
             return dest_v
 
         // Option / Result protocol: unwrap(), is_ok(), is_err(), is_some(), is_none()
@@ -2411,6 +2635,7 @@ fn ir_lower_range_for_stmt(ir: NthIRProgram, stmt: AstNode, rargs: array, loops:
     ir_emit_jump(ir, IR_JUMP_IF_NOT, cond_v, end_lbl, stmt.line)
 
     ir_emit(ir, IR_SCOPE_ENTER, -1, -1, -1, 1, "loop", "", stmt.line)
+    ir_emit_within_loop_guard(ir, stmt.line)
     b_count = len(stmt.then_branch)
     bi = 0
     while bi < b_count:
@@ -2467,6 +2692,7 @@ fn ir_lower_for_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Sy
         ir_emit_jump(ir, IR_JUMP_IF, done_v, end_lbl, stmt.line)
         ir_emit(ir, IR_STORE_VAR, -1, val_v, -1, 0, stmt.name, "", stmt.line)
         ir_emit(ir, IR_SCOPE_ENTER, -1, -1, -1, 1, "loop", "", stmt.line)
+        ir_emit_within_loop_guard(ir, stmt.line)
         b_count = len(stmt.then_branch)
         bi = 0
         while bi < b_count:
@@ -2500,6 +2726,7 @@ fn ir_lower_for_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Sy
     ir_emit(ir, IR_STORE_VAR, -1, elem_v, -1, 0, stmt.name, "", stmt.line)
 
     ir_emit(ir, IR_SCOPE_ENTER, -1, -1, -1, 1, "loop", "", stmt.line)
+    ir_emit_within_loop_guard(ir, stmt.line)
     b_count = len(stmt.then_branch)
     bi = 0
     while bi < b_count:
@@ -2513,12 +2740,238 @@ fn ir_lower_for_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Sy
     ir_emit_label(ir, end_lbl, stmt.line)
     loop_ctx_pop(loops)
 
+fn ir_lower_par_for_stmt(ir: NthIRProgram, stmt: AstNode, symtab: SymbolTable):
+    global IR_LOAD_VAR, IR_STORE_VAR, IR_JUMP_IF_NOT, IR_JUMP, IR_JUMP_IF, IR_CMP_LT, IR_CMP_LE, IR_CMP_GT, IR_ADD, IR_SUB, IR_MUL, IR_DIV, IR_CONST_INT, IR_WRAP_ADD, IR_STORE_MEM64, IR_SPAWN, IR_SYSCALL
+    global g_cur_fn_vars, g_pending_par_lbls, g_pending_par_nodes, g_pending_par_caps, g_next_par_id
+    g_next_par_id = g_next_par_id + 1
+    pid = g_next_par_id
+    w_lbl = "__nth_par_worker_" + str(pid)
+    par_caps = []
+    excl = [stmt.name]
+    pbi = 0
+    while pbi < len(stmt.then_branch):
+        par_caps = ir_collect_lambda_captures(stmt.then_branch[pbi], excl, g_cur_fn_vars, par_caps)
+        pbi = pbi + 1
+    g_pending_par_lbls.append(w_lbl)
+    g_pending_par_nodes.append(stmt)
+    g_pending_par_caps.append(par_caps)
+
+    lo_v = ir_lower_expr(ir, stmt.cond_node[0], symtab)
+    hi_v = ir_lower_expr(ir, stmt.cond_node[1], symtab)
+    wk_v = ir_lower_expr(ir, stmt.cond_node[2], symtab)
+    pf_lo = "__nth_pf_lo_" + str(pid)
+    pf_hi = "__nth_pf_hi_" + str(pid)
+    pf_tot = "__nth_pf_tot_" + str(pid)
+    pf_nw = "__nth_pf_nw_" + str(pid)
+    pf_ch = "__nth_pf_ch_" + str(pid)
+    pf_dp = "__nth_pf_dp_" + str(pid)
+    pf_ctxs = "__nth_pf_ctxs_" + str(pid)
+    pf_wi = "__nth_pf_wi_" + str(pid)
+    pf_end = "__nth_pf_end_" + str(pid)
+    ir_emit(ir, IR_STORE_VAR, -1, lo_v, -1, 0, pf_lo, "", stmt.line)
+    ir_emit(ir, IR_STORE_VAR, -1, hi_v, -1, 0, pf_hi, "", stmt.line)
+    tot_v = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_SUB, tot_v, hi_v, lo_v, stmt.line)
+    ir_emit(ir, IR_STORE_VAR, -1, tot_v, -1, 0, pf_tot, "", stmt.line)
+    z_p = ir_alloc_vreg(ir)
+    ir_emit_imm(ir, IR_CONST_INT, z_p, 0, stmt.line)
+    le0 = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_CMP_LE, le0, tot_v, z_p, stmt.line)
+    ir_emit_jump(ir, IR_JUMP_IF, le0, pf_end, stmt.line)
+
+    auto_ok = ir_new_label(ir, "pf_auto_ok")
+    ir_emit(ir, IR_STORE_VAR, -1, wk_v, -1, 0, pf_nw, "", stmt.line)
+    wk_pos = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_CMP_GT, wk_pos, wk_v, z_p, stmt.line)
+    ir_emit_jump(ir, IR_JUMP_IF, wk_pos, auto_ok, stmt.line)
+    cc_v = ir_alloc_vreg(ir)
+    ir_emit_call(ir, cc_v, "simd.cores", [], stmt.line)
+    ir_emit(ir, IR_STORE_VAR, -1, cc_v, -1, 0, pf_nw, "", stmt.line)
+    ir_emit_label(ir, auto_ok, stmt.line)
+
+    nw1 = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, nw1, -1, -1, 0, pf_nw, "", stmt.line)
+    c16 = ir_alloc_vreg(ir)
+    ir_emit_imm(ir, IR_CONST_INT, c16, 16, stmt.line)
+    gt16 = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_CMP_GT, gt16, nw1, c16, stmt.line)
+    ok16 = ir_new_label(ir, "pf_ok16")
+    ir_emit_jump(ir, IR_JUMP_IF_NOT, gt16, ok16, stmt.line)
+    ir_emit(ir, IR_STORE_VAR, -1, c16, -1, 0, pf_nw, "", stmt.line)
+    ir_emit_label(ir, ok16, stmt.line)
+
+    nw2 = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, nw2, -1, -1, 0, pf_nw, "", stmt.line)
+    tot2 = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, tot2, -1, -1, 0, pf_tot, "", stmt.line)
+    gtt = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_CMP_GT, gtt, nw2, tot2, stmt.line)
+    okt = ir_new_label(ir, "pf_okt")
+    ir_emit_jump(ir, IR_JUMP_IF_NOT, gtt, okt, stmt.line)
+    ir_emit(ir, IR_STORE_VAR, -1, tot2, -1, 0, pf_nw, "", stmt.line)
+    ir_emit_label(ir, okt, stmt.line)
+
+    nw3 = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, nw3, -1, -1, 0, pf_nw, "", stmt.line)
+    one_p = ir_alloc_vreg(ir)
+    ir_emit_imm(ir, IR_CONST_INT, one_p, 1, stmt.line)
+    lt1 = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_CMP_LT, lt1, nw3, one_p, stmt.line)
+    ok1 = ir_new_label(ir, "pf_ok1")
+    ir_emit_jump(ir, IR_JUMP_IF_NOT, lt1, ok1, stmt.line)
+    ir_emit(ir, IR_STORE_VAR, -1, one_p, -1, 0, pf_nw, "", stmt.line)
+    ir_emit_label(ir, ok1, stmt.line)
+
+    tot3 = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, tot3, -1, -1, 0, pf_tot, "", stmt.line)
+    nw4 = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, nw4, -1, -1, 0, pf_nw, "", stmt.line)
+    num_c = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_ADD, num_c, tot3, nw4, stmt.line)
+    num_c2 = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_SUB, num_c2, num_c, one_p, stmt.line)
+    ch_v = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_DIV, ch_v, num_c2, nw4, stmt.line)
+    ir_emit(ir, IR_STORE_VAR, -1, ch_v, -1, 0, pf_ch, "", stmt.line)
+
+    c8_p = ir_alloc_vreg(ir)
+    ir_emit_imm(ir, IR_CONST_INT, c8_p, 8, stmt.line)
+    dp_v = ir_alloc_vreg(ir)
+    ir_emit_call(ir, dp_v, "raw.alloc", [c8_p], stmt.line)
+    ir_emit_op(ir, IR_STORE_MEM64, -1, dp_v, z_p, stmt.line)
+    ir_emit(ir, IR_STORE_VAR, -1, dp_v, -1, 0, pf_dp, "", stmt.line)
+
+    ctx_sz = 24 + len(par_caps) * 8
+    csz_v = ir_alloc_vreg(ir)
+    ir_emit_imm(ir, IR_CONST_INT, csz_v, ctx_sz, stmt.line)
+    tot_csz = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_MUL, tot_csz, nw4, csz_v, stmt.line)
+    ctxs_v = ir_alloc_vreg(ir)
+    ir_emit_call(ir, ctxs_v, "raw.alloc", [tot_csz], stmt.line)
+    ir_emit(ir, IR_STORE_VAR, -1, ctxs_v, -1, 0, pf_ctxs, "", stmt.line)
+
+    ir_emit(ir, IR_STORE_VAR, -1, z_p, -1, 0, pf_wi, "", stmt.line)
+    fl_top = ir_new_label(ir, "pf_top")
+    fl_done = ir_new_label(ir, "pf_spawned")
+    ir_emit_label(ir, fl_top, stmt.line)
+    wi_r = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, wi_r, -1, -1, 0, pf_wi, "", stmt.line)
+    nw5 = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, nw5, -1, -1, 0, pf_nw, "", stmt.line)
+    more_w = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_CMP_LT, more_w, wi_r, nw5, stmt.line)
+    ir_emit_jump(ir, IR_JUMP_IF_NOT, more_w, fl_done, stmt.line)
+
+    woff = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_MUL, woff, wi_r, csz_v, stmt.line)
+    cb_r = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, cb_r, -1, -1, 0, pf_ctxs, "", stmt.line)
+    cw_r = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_WRAP_ADD, cw_r, cb_r, woff, stmt.line)
+
+    ch_r = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, ch_r, -1, -1, 0, pf_ch, "", stmt.line)
+    ws_off = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_MUL, ws_off, wi_r, ch_r, stmt.line)
+    lo_r = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, lo_r, -1, -1, 0, pf_lo, "", stmt.line)
+    ws_r = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_ADD, ws_r, lo_r, ws_off, stmt.line)
+    we_r = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_ADD, we_r, ws_r, ch_r, stmt.line)
+    hi_r = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, hi_r, -1, -1, 0, pf_hi, "", stmt.line)
+    ir_emit_op(ir, IR_STORE_MEM64, -1, cw_r, ws_r, stmt.line)
+    o8_p = ir_alloc_vreg(ir)
+    ir_emit_imm(ir, IR_CONST_INT, o8_p, 8, stmt.line)
+    a8_p = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_WRAP_ADD, a8_p, cw_r, o8_p, stmt.line)
+    we_gt = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_CMP_GT, we_gt, we_r, hi_r, stmt.line)
+    use_hi = ir_new_label(ir, "pf_usehi")
+    we_st = ir_new_label(ir, "pf_west")
+    ir_emit_jump(ir, IR_JUMP_IF, we_gt, use_hi, stmt.line)
+    ir_emit_op(ir, IR_STORE_MEM64, -1, a8_p, we_r, stmt.line)
+    ir_emit_jump(ir, IR_JUMP, -1, we_st, stmt.line)
+    ir_emit_label(ir, use_hi, stmt.line)
+    ir_emit_op(ir, IR_STORE_MEM64, -1, a8_p, hi_r, stmt.line)
+    ir_emit_label(ir, we_st, stmt.line)
+    o16_p = ir_alloc_vreg(ir)
+    ir_emit_imm(ir, IR_CONST_INT, o16_p, 16, stmt.line)
+    a16_p = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_WRAP_ADD, a16_p, cw_r, o16_p, stmt.line)
+    dp_r = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, dp_r, -1, -1, 0, pf_dp, "", stmt.line)
+    ir_emit_op(ir, IR_STORE_MEM64, -1, a16_p, dp_r, stmt.line)
+
+    pck = 0
+    while pck < len(par_caps):
+        cap_v = ir_alloc_vreg(ir)
+        ir_emit(ir, IR_LOAD_VAR, cap_v, -1, -1, 0, par_caps[pck], "", stmt.line)
+        ok_p = ir_alloc_vreg(ir)
+        ir_emit_imm(ir, IR_CONST_INT, ok_p, 24 + pck * 8, stmt.line)
+        ak_p = ir_alloc_vreg(ir)
+        ir_emit_op(ir, IR_WRAP_ADD, ak_p, cw_r, ok_p, stmt.line)
+        ir_emit_op(ir, IR_STORE_MEM64, -1, ak_p, cap_v, stmt.line)
+        pck = pck + 1
+
+    nw_m1 = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_SUB, nw_m1, nw5, one_p, stmt.line)
+    is_sp = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_CMP_LT, is_sp, wi_r, nw_m1, stmt.line)
+    do_main = ir_new_label(ir, "pf_main")
+    do_nxt = ir_new_label(ir, "pf_nxt")
+    ir_emit_jump(ir, IR_JUMP_IF_NOT, is_sp, do_main, stmt.line)
+    sp_d = ir_alloc_vreg(ir)
+    ir_emit_inst(ir, NthIRInst(IR_SPAWN, sp_d, -1, cw_r, [], 1, w_lbl, "", [], stmt.line))
+    ir_emit_jump(ir, IR_JUMP, -1, do_nxt, stmt.line)
+    ir_emit_label(ir, do_main, stmt.line)
+    mc_d = ir_alloc_vreg(ir)
+    ir_emit_call(ir, mc_d, w_lbl, [cw_r], stmt.line)
+    ir_emit_label(ir, do_nxt, stmt.line)
+
+    wi_n = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_ADD, wi_n, wi_r, one_p, stmt.line)
+    ir_emit(ir, IR_STORE_VAR, -1, wi_n, -1, 0, pf_wi, "", stmt.line)
+    ir_emit_jump(ir, IR_JUMP, -1, fl_top, stmt.line)
+    ir_emit_label(ir, fl_done, stmt.line)
+
+    bar_top = ir_new_label(ir, "pf_bar")
+    bar_end = ir_new_label(ir, "pf_barend")
+    ir_emit_label(ir, bar_top, stmt.line)
+    dp_b = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, dp_b, -1, -1, 0, pf_dp, "", stmt.line)
+    dc_b = ir_alloc_vreg(ir)
+    ir_emit_call(ir, dc_b, "atomic.load", [dp_b], stmt.line)
+    nw_b = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, nw_b, -1, -1, 0, pf_nw, "", stmt.line)
+    not_dn = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_CMP_LT, not_dn, dc_b, nw_b, stmt.line)
+    ir_emit_jump(ir, IR_JUMP_IF_NOT, not_dn, bar_end, stmt.line)
+    sy_n = ir_alloc_vreg(ir)
+    ir_emit_imm(ir, IR_CONST_INT, sy_n, 24, stmt.line)
+    sy_d = ir_alloc_vreg(ir)
+    ir_emit_inst(ir, NthIRInst(IR_SYSCALL, sy_d, sy_n, -1, [], 0, "", "", [], stmt.line))
+    ir_emit_jump(ir, IR_JUMP, -1, bar_top, stmt.line)
+    ir_emit_label(ir, bar_end, stmt.line)
+
+    ctxs_f = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, ctxs_f, -1, -1, 0, pf_ctxs, "", stmt.line)
+    fr1 = ir_alloc_vreg(ir)
+    ir_emit_call(ir, fr1, "raw.free", [ctxs_f], stmt.line)
+    dp_f = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, dp_f, -1, -1, 0, pf_dp, "", stmt.line)
+    fr2 = ir_alloc_vreg(ir)
+    ir_emit_call(ir, fr2, "raw.free", [dp_f], stmt.line)
+    ir_emit_label(ir, pf_end, stmt.line)
+
 fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: SymbolTable):
-    global AST_STMT_ASSIGN, AST_STMT_RETURN, AST_STMT_IF, AST_STMT_WHILE, AST_STMT_FOR, AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_EXPR, AST_STMT_PRINT, AST_STMT_MATCH, AST_STMT_TRY, AST_STMT_UNSAFE, AST_STMT_REFINE, AST_MATCH_CASE, AST_MATCH_DEFAULT, AST_CATCH, AST_EXPR_INDEX, AST_EXPR_MEMBER, AST_EXPR_LIT_STR, AST_EXPR_IDENT, AST_EXPR_CALL, AST_EXPR_LAMBDA, AST_EXPR_YIELD
-    global IR_NOP, IR_LOAD_VAR, IR_STORE_VAR, IR_RET, IR_JUMP_IF_NOT, IR_JUMP, IR_JUMP_IF, IR_CMP_EQ, IR_ARRAY_SET, IR_MEMBER_SET, IR_PRINT_STR, IR_PRINT_INT, IR_PRINT_FLOAT, IR_PRINT_NL, IR_FUNC_BEGIN, IR_FUNC_END, IR_CONST_INT, IR_UNSAFE_BEGIN, IR_UNSAFE_END, IR_SCOPE_ENTER, IR_SCOPE_EXIT, IR_PANIC
-    global IR_CAST_WIDTH, IR_ITOF, IR_FTOI, IR_F32_ROUND, IR_WRAP_ADD, IR_LOAD_MEM64, IR_STORE_MEM8, IR_STORE_MEM16, IR_STORE_MEM32, IR_STORE_MEM64, IR_RAW_ALLOC, IR_TRY_ENTER, IR_TRY_EXIT, TOK_PLUS
+    global AST_STMT_ASSIGN, AST_STMT_RETURN, AST_STMT_IF, AST_STMT_WHILE, AST_STMT_FOR, AST_STMT_PAR_FOR, AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_EXPR, AST_STMT_PRINT, AST_STMT_MATCH, AST_STMT_TRY, AST_STMT_UNSAFE, AST_STMT_REFINE, AST_STMT_TRANSACT, AST_STMT_ROLLBACK, AST_STMT_WITHIN, AST_STMT_RETRY, AST_STMT_FAIL, AST_STMT_EPHEMERAL, AST_MATCH_CASE, AST_MATCH_DEFAULT, AST_CATCH, AST_EXPR_INDEX, AST_EXPR_MEMBER, AST_EXPR_LIT_STR, AST_EXPR_IDENT, AST_EXPR_CALL, AST_EXPR_LAMBDA, AST_EXPR_YIELD
+    global IR_NOP, IR_LOAD_VAR, IR_STORE_VAR, IR_RET, IR_JUMP_IF_NOT, IR_JUMP, IR_JUMP_IF, IR_CMP_EQ, IR_CMP_LT, IR_CMP_LE, IR_CMP_GT, IR_CMP_GE, IR_ADD, IR_SUB, IR_MUL, IR_DIV, IR_ARRAY_SET, IR_MEMBER_SET, IR_PRINT_STR, IR_PRINT_INT, IR_PRINT_FLOAT, IR_PRINT_NL, IR_FUNC_BEGIN, IR_FUNC_END, IR_CONST_INT, IR_UNSAFE_BEGIN, IR_UNSAFE_END, IR_SCOPE_ENTER, IR_SCOPE_EXIT, IR_PANIC
+    global IR_CAST_WIDTH, IR_ITOF, IR_FTOI, IR_F32_ROUND, IR_WRAP_ADD, IR_LOAD_MEM64, IR_STORE_MEM8, IR_STORE_MEM16, IR_STORE_MEM32, IR_STORE_MEM64, IR_RAW_ALLOC, IR_TRY_ENTER, IR_TRY_EXIT, IR_SPAWN, IR_SYSCALL, TOK_PLUS
     global g_fn_post_contracts, g_last_expr_w, g_last_expr_u, g_last_expr_f, g_last_expr_gen, g_var_meta_w, g_var_meta_u, g_var_meta_f
     global g_cur_fn_ret_w, g_cur_fn_ret_u, g_cur_fn_ret_f, g_cur_fn_is_async, g_cur_fn_is_gen, g_cur_gen_name, g_cur_gen_vars, g_cur_gen_yield_cnt, g_ir_has_weak, g_cur_fn_weak_scope
+    global g_cur_fn_vars, g_cur_fn_secret_vars, g_next_tx_id, g_tx_rb_vars, g_tx_end_lbls, g_tx_snap_vars, g_tx_orig_vars, g_next_within_id, g_within_dl_vars, g_within_to_vars, g_within_end_lbls, g_next_retry_id, g_retry_fail_vars, g_retry_end_lbls, g_pending_par_lbls, g_pending_par_nodes, g_pending_par_caps, g_next_par_id
 
     // Yield statement inside generator
     if stmt.kind == AST_EXPR_YIELD:
@@ -2609,6 +3062,8 @@ fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Symbol
                     ir_emit_op(ir, IR_STORE_MEM64, -1, p_addr, rhs_v, stmt.line)
             else:
                 ir_emit(ir, IR_MEMBER_SET, -1, obj_v, rhs_v, offset, mem_name, "", stmt.line)
+            if recv_struct != "":
+                ir_emit_struct_inv_check(ir, recv_struct, obj_v, symtab, stmt.line)
 
         // Standard variable assignment: [x: type =] rhs
         else:
@@ -2718,6 +3173,8 @@ fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Symbol
                     clone_v = ir_alloc_vreg(ir)
                     ir_emit_call(ir, clone_v, "__nth_rt_sec_clone", [rhs_v], stmt.line)
                     rhs_v = clone_v
+                    if ir_str_in_list(g_cur_fn_secret_vars, target_name) == 0:
+                        g_cur_fn_secret_vars.append(target_name)
             ir_emit(ir, IR_STORE_VAR, -1, rhs_v, -1, 0, target_name, "", stmt.line)
 
     // Return: give expr
@@ -2766,6 +3223,11 @@ fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Symbol
             while pi < len(g_fn_post_contracts):
                 ir_emit_contract_check(ir, g_fn_post_contracts[pi], symtab)
                 pi = pi + 1
+        skip_wipe_v = ""
+        if len(stmt.right_node) > 0 and ast_get_kind(stmt.right_node[0]) == AST_EXPR_IDENT:
+            skip_wipe_v = ast_get_name(stmt.right_node[0])
+        if len(g_cur_fn_secret_vars) > 0:
+            ir_emit_wipe_secrets(ir, 0, skip_wipe_v, stmt.line)
         if g_cur_fn_weak_scope == 1:
             wd_v = ir_alloc_vreg(ir)
             ir_emit_call(ir, wd_v, "__nth_weak_scope_exit", [], stmt.line)
@@ -2857,6 +3319,7 @@ fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Symbol
         ir_emit_jump(ir, IR_JUMP_IF_NOT, cond_v, end_lbl, stmt.line)
 
         ir_emit(ir, IR_SCOPE_ENTER, -1, -1, -1, 1, "loop", "", stmt.line)
+        ir_emit_within_loop_guard(ir, stmt.line)
         b_count = len(stmt.then_branch)
         bi = 0
         while bi < b_count:
@@ -2971,6 +3434,207 @@ fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Symbol
         if ir_str_eq(stmt.val_str, "post") == 0:
             ir_emit_contract_check(ir, stmt, symtab)
 
+    // Transact / Rollback block (World-First Feature 1)
+    elif stmt.kind == AST_STMT_TRANSACT:
+        g_next_tx_id = g_next_tx_id + 1
+        tx_id = g_next_tx_id
+        tx_rb_var = "__nth_tx_rb_" + str(tx_id)
+        tx_end_lbl = "__nth_tx_end_" + str(tx_id)
+        tx_origs = ir_collect_tx_assigned(stmt.then_branch, g_cur_fn_vars, [])
+        tx_snaps = []
+        txi = 0
+        while txi < len(tx_origs):
+            ov = tx_origs[txi]
+            sn = "__nth_tx_" + str(tx_id) + "_" + ov
+            tx_snaps.append(sn)
+            lv_o = ir_alloc_vreg(ir)
+            ir_emit(ir, IR_LOAD_VAR, lv_o, -1, -1, 0, ov, "", stmt.line)
+            ir_emit(ir, IR_STORE_VAR, -1, lv_o, -1, 0, sn, "", stmt.line)
+            txi = txi + 1
+        z_tx = ir_alloc_vreg(ir)
+        ir_emit_imm(ir, IR_CONST_INT, z_tx, 0, stmt.line)
+        ir_emit(ir, IR_STORE_VAR, -1, z_tx, -1, 0, tx_rb_var, "", stmt.line)
+        g_tx_rb_vars.append(tx_rb_var)
+        g_tx_end_lbls.append(tx_end_lbl)
+        g_tx_snap_vars.append(tx_snaps)
+        g_tx_orig_vars.append(tx_origs)
+        ti = 0
+        while ti < len(stmt.then_branch):
+            ir_lower_stmt(ir, stmt.then_branch[ti], loops, symtab)
+            ti = ti + 1
+        g_tx_rb_vars = ir_arr_pop(g_tx_rb_vars)
+        g_tx_end_lbls = ir_arr_pop(g_tx_end_lbls)
+        g_tx_snap_vars = ir_arr_pop(g_tx_snap_vars)
+        g_tx_orig_vars = ir_arr_pop(g_tx_orig_vars)
+        ir_emit_label(ir, tx_end_lbl, stmt.line)
+        if len(stmt.else_branch) > 0:
+            rb_v = ir_alloc_vreg(ir)
+            ir_emit(ir, IR_LOAD_VAR, rb_v, -1, -1, 0, tx_rb_var, "", stmt.line)
+            skip_rb = ir_new_label(ir, "tx_norb")
+            ir_emit_jump(ir, IR_JUMP_IF_NOT, rb_v, skip_rb, stmt.line)
+            rbi = 0
+            while rbi < len(stmt.else_branch):
+                ir_lower_stmt(ir, stmt.else_branch[rbi], loops, symtab)
+                rbi = rbi + 1
+            ir_emit_label(ir, skip_rb, stmt.line)
+
+    elif stmt.kind == AST_STMT_ROLLBACK:
+        ntx = len(g_tx_rb_vars)
+        if ntx > 0:
+            rb_vname = g_tx_rb_vars[ntx - 1]
+            rb_end = g_tx_end_lbls[ntx - 1]
+            rb_snaps = g_tx_snap_vars[ntx - 1]
+            rb_origs = g_tx_orig_vars[ntx - 1]
+            one_rb = ir_alloc_vreg(ir)
+            ir_emit_imm(ir, IR_CONST_INT, one_rb, 1, stmt.line)
+            ir_emit(ir, IR_STORE_VAR, -1, one_rb, -1, 0, rb_vname, "", stmt.line)
+            ri = 0
+            while ri < len(rb_origs):
+                sv_r = ir_alloc_vreg(ir)
+                ir_emit(ir, IR_LOAD_VAR, sv_r, -1, -1, 0, rb_snaps[ri], "", stmt.line)
+                ir_emit(ir, IR_STORE_VAR, -1, sv_r, -1, 0, rb_origs[ri], "", stmt.line)
+                ri = ri + 1
+            ir_emit_jump(ir, IR_JUMP, -1, rb_end, stmt.line)
+
+    // Ephemeral auto-wipe scope (World-First Feature 4)
+    elif stmt.kind == AST_STMT_EPHEMERAL:
+        start_sl = len(g_cur_fn_secret_vars)
+        ei = 0
+        while ei < len(stmt.children):
+            ir_lower_stmt(ir, stmt.children[ei], loops, symtab)
+            ei = ei + 1
+        ir_emit_wipe_secrets(ir, start_sl, "", stmt.line)
+
+    // Time-boxed block: within <N>ms: ... [timeout: ...] (World-First Feature 5)
+    elif stmt.kind == AST_STMT_WITHIN:
+        g_next_within_id = g_next_within_id + 1
+        wid = g_next_within_id
+        dl_var = "__nth_dl_" + str(wid)
+        to_var = "__nth_to_" + str(wid)
+        w_end = "__nth_w_end_" + str(wid)
+        ms_v = ir_alloc_vreg(ir)
+        ir_emit_imm(ir, IR_CONST_INT, ms_v, 100, stmt.line)
+        if len(stmt.cond_node) > 0:
+            ms_v = ir_lower_expr(ir, stmt.cond_node[0], symtab)
+        t0_v = ir_alloc_vreg(ir)
+        ir_emit_call(ir, t0_v, "__nth_rt_sec_now_ms", [], stmt.line)
+        dl_v = ir_alloc_vreg(ir)
+        ir_emit_op(ir, IR_ADD, dl_v, t0_v, ms_v, stmt.line)
+        ir_emit(ir, IR_STORE_VAR, -1, dl_v, -1, 0, dl_var, "", stmt.line)
+        z_to = ir_alloc_vreg(ir)
+        ir_emit_imm(ir, IR_CONST_INT, z_to, 0, stmt.line)
+        ir_emit(ir, IR_STORE_VAR, -1, z_to, -1, 0, to_var, "", stmt.line)
+        g_within_dl_vars.append(dl_var)
+        g_within_to_vars.append(to_var)
+        g_within_end_lbls.append(w_end)
+        wi = 0
+        while wi < len(stmt.then_branch):
+            ir_lower_stmt(ir, stmt.then_branch[wi], loops, symtab)
+            wi = wi + 1
+        g_within_dl_vars = ir_arr_pop(g_within_dl_vars)
+        g_within_to_vars = ir_arr_pop(g_within_to_vars)
+        g_within_end_lbls = ir_arr_pop(g_within_end_lbls)
+        t1_v = ir_alloc_vreg(ir)
+        ir_emit_call(ir, t1_v, "__nth_rt_sec_now_ms", [], stmt.line)
+        dl1_v = ir_alloc_vreg(ir)
+        ir_emit(ir, IR_LOAD_VAR, dl1_v, -1, -1, 0, dl_var, "", stmt.line)
+        exp1 = ir_alloc_vreg(ir)
+        ir_emit_op(ir, IR_CMP_GE, exp1, t1_v, dl1_v, stmt.line)
+        no_exp = ir_new_label(ir, "w_ok")
+        ir_emit_jump(ir, IR_JUMP_IF_NOT, exp1, no_exp, stmt.line)
+        one_to = ir_alloc_vreg(ir)
+        ir_emit_imm(ir, IR_CONST_INT, one_to, 1, stmt.line)
+        ir_emit(ir, IR_STORE_VAR, -1, one_to, -1, 0, to_var, "", stmt.line)
+        ir_emit_label(ir, no_exp, stmt.line)
+        ir_emit_label(ir, w_end, stmt.line)
+        if len(stmt.else_branch) > 0:
+            tov = ir_alloc_vreg(ir)
+            ir_emit(ir, IR_LOAD_VAR, tov, -1, -1, 0, to_var, "", stmt.line)
+            skip_to = ir_new_label(ir, "w_noto")
+            ir_emit_jump(ir, IR_JUMP_IF_NOT, tov, skip_to, stmt.line)
+            toi = 0
+            while toi < len(stmt.else_branch):
+                ir_lower_stmt(ir, stmt.else_branch[toi], loops, symtab)
+                toi = toi + 1
+            ir_emit_label(ir, skip_to, stmt.line)
+
+    // Retry / Fallback block (World-First Feature 6)
+    elif stmt.kind == AST_STMT_RETRY:
+        g_next_retry_id = g_next_retry_id + 1
+        rid = g_next_retry_id
+        r_i = "__nth_rt_i_" + str(rid)
+        r_max = "__nth_rt_max_" + str(rid)
+        r_del = "__nth_rt_del_" + str(rid)
+        r_fail = "__nth_rt_fail_" + str(rid)
+        r_top = "__nth_rt_top_" + str(rid)
+        r_att_end = "__nth_rt_aend_" + str(rid)
+        r_done = "__nth_rt_done_" + str(rid)
+        max_v = ir_alloc_vreg(ir)
+        ir_emit_imm(ir, IR_CONST_INT, max_v, 1, stmt.line)
+        if len(stmt.cond_node) > 0:
+            max_v = ir_lower_expr(ir, stmt.cond_node[0], symtab)
+        del_v = ir_alloc_vreg(ir)
+        ir_emit_imm(ir, IR_CONST_INT, del_v, 0, stmt.line)
+        if len(stmt.cond_node) > 1:
+            del_v = ir_lower_expr(ir, stmt.cond_node[1], symtab)
+        ir_emit(ir, IR_STORE_VAR, -1, max_v, -1, 0, r_max, "", stmt.line)
+        ir_emit(ir, IR_STORE_VAR, -1, del_v, -1, 0, r_del, "", stmt.line)
+        z_ri = ir_alloc_vreg(ir)
+        ir_emit_imm(ir, IR_CONST_INT, z_ri, 0, stmt.line)
+        ir_emit(ir, IR_STORE_VAR, -1, z_ri, -1, 0, r_i, "", stmt.line)
+        ir_emit_label(ir, r_top, stmt.line)
+        z_rf = ir_alloc_vreg(ir)
+        ir_emit_imm(ir, IR_CONST_INT, z_rf, 0, stmt.line)
+        ir_emit(ir, IR_STORE_VAR, -1, z_rf, -1, 0, r_fail, "", stmt.line)
+        g_retry_fail_vars.append(r_fail)
+        g_retry_end_lbls.append(r_att_end)
+        rti = 0
+        while rti < len(stmt.then_branch):
+            ir_lower_stmt(ir, stmt.then_branch[rti], loops, symtab)
+            rti = rti + 1
+        g_retry_fail_vars = ir_arr_pop(g_retry_fail_vars)
+        g_retry_end_lbls = ir_arr_pop(g_retry_end_lbls)
+        ir_emit_label(ir, r_att_end, stmt.line)
+        fv_chk = ir_alloc_vreg(ir)
+        ir_emit(ir, IR_LOAD_VAR, fv_chk, -1, -1, 0, r_fail, "", stmt.line)
+        ir_emit_jump(ir, IR_JUMP_IF_NOT, fv_chk, r_done, stmt.line)
+        ci_v = ir_alloc_vreg(ir)
+        ir_emit(ir, IR_LOAD_VAR, ci_v, -1, -1, 0, r_i, "", stmt.line)
+        one_r = ir_alloc_vreg(ir)
+        ir_emit_imm(ir, IR_CONST_INT, one_r, 1, stmt.line)
+        ni_v = ir_alloc_vreg(ir)
+        ir_emit_op(ir, IR_ADD, ni_v, ci_v, one_r, stmt.line)
+        ir_emit(ir, IR_STORE_VAR, -1, ni_v, -1, 0, r_i, "", stmt.line)
+        mx_v = ir_alloc_vreg(ir)
+        ir_emit(ir, IR_LOAD_VAR, mx_v, -1, -1, 0, r_max, "", stmt.line)
+        more_v = ir_alloc_vreg(ir)
+        ir_emit_op(ir, IR_CMP_LT, more_v, ni_v, mx_v, stmt.line)
+        fb_lbl = ir_new_label(ir, "rt_fb")
+        ir_emit_jump(ir, IR_JUMP_IF_NOT, more_v, fb_lbl, stmt.line)
+        dl_r = ir_alloc_vreg(ir)
+        ir_emit(ir, IR_LOAD_VAR, dl_r, -1, -1, 0, r_del, "", stmt.line)
+        sd_v = ir_alloc_vreg(ir)
+        ir_emit_call(ir, sd_v, "__nth_rt_sec_sleep_ms", [dl_r], stmt.line)
+        ir_emit_jump(ir, IR_JUMP, -1, r_top, stmt.line)
+        ir_emit_label(ir, fb_lbl, stmt.line)
+        fbi = 0
+        while fbi < len(stmt.else_branch):
+            ir_lower_stmt(ir, stmt.else_branch[fbi], loops, symtab)
+            fbi = fbi + 1
+        ir_emit_label(ir, r_done, stmt.line)
+
+    elif stmt.kind == AST_STMT_FAIL:
+        nrt = len(g_retry_fail_vars)
+        if nrt > 0:
+            one_f = ir_alloc_vreg(ir)
+            ir_emit_imm(ir, IR_CONST_INT, one_f, 1, stmt.line)
+            ir_emit(ir, IR_STORE_VAR, -1, one_f, -1, 0, g_retry_fail_vars[nrt - 1], "", stmt.line)
+            ir_emit_jump(ir, IR_JUMP, -1, g_retry_end_lbls[nrt - 1], stmt.line)
+
+    // Multi-core parallel loop: parallel [(workers)] for var in range(start, end):
+    elif stmt.kind == AST_STMT_PAR_FOR:
+        ir_lower_par_for_stmt(ir, stmt, symtab)
+
 fn ir_setup_fn_contracts(ir: NthIRProgram, fn_node: AstNode, body_stmts: array, symtab: SymbolTable):
     global AST_STMT_REFINE, g_fn_post_contracts
     g_fn_post_contracts = []
@@ -3076,8 +3740,9 @@ global g_decl_func_children = []
 global g_impl_methods = []
 
 fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
-    global AST_DECL_FUNC, AST_DECL_IMPL, IR_JUMP, IR_JUMP_IF, IR_FUNC_BEGIN, IR_FUNC_END, IR_UNSAFE_BEGIN, IR_UNSAFE_END, IR_CONST_INT, IR_CONST_STR, IR_LOAD_VAR, IR_STORE_VAR, IR_CAST_WIDTH, IR_RAW_ALLOC, IR_WRAP_ADD, IR_LOAD_MEM64, IR_STORE_MEM64, IR_CMP_EQ, IR_CMP_NE, IR_PANIC, IR_FFI_CALL, IR_RET
+    global AST_DECL_FUNC, AST_DECL_IMPL, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT, IR_FUNC_BEGIN, IR_FUNC_END, IR_UNSAFE_BEGIN, IR_UNSAFE_END, IR_CONST_INT, IR_CONST_STR, IR_LOAD_VAR, IR_STORE_VAR, IR_CAST_WIDTH, IR_RAW_ALLOC, IR_WRAP_ADD, IR_LOAD_MEM64, IR_STORE_MEM64, IR_CMP_EQ, IR_CMP_NE, IR_PANIC, IR_FFI_CALL, IR_RET
     global g_decl_func_children, g_impl_methods, g_fn_post_contracts, g_cur_fn_ret_w, g_cur_fn_ret_u, g_cur_fn_ret_f, g_cur_fn_is_c_abi, g_cur_fn_is_async, g_cur_fn_is_gen, g_cur_gen_name, g_cur_gen_vars, g_cur_gen_yield_cnt, g_fn_meta_gen_id, g_ir_shared_mode, g_ir_has_weak, g_cur_fn_weak_scope
+    global g_next_once_id, g_cur_fn_secret_vars, g_cur_fn_ret_is_secret
     if decl.kind == AST_DECL_FUNC:
         decl_name = decl.name
         decl_args = decl.args
@@ -3327,7 +3992,11 @@ fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
         fb_inst = NthIRInst(IR_FUNC_BEGIN, -1, -1, -1, [], 0, decl_name, fn_comment, decl_args, decl_line)
         ir_emit_inst(ir, fb_inst)
         ir_reset_fn_scope()
-        ret_t = ir_unwrap_sec_type(ast_get_type_name(decl))
+        ret_t_raw = ast_get_type_name(decl)
+        ret_t = ir_unwrap_sec_type(ret_t_raw)
+        g_cur_fn_ret_is_secret = 0
+        if ir_str_eq(ret_t_raw, "secret") == 1 or ir_str_starts_with(ret_t_raw, "secret:") == 1:
+            g_cur_fn_ret_is_secret = 1
         g_cur_fn_ret_w = type_width(ret_t)
         g_cur_fn_ret_u = type_is_unsigned(ret_t)
         g_cur_fn_ret_f = type_is_float(ret_t)
@@ -3372,6 +4041,23 @@ fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
         g_cur_fn_weak_scope = use_weak_scope
 
         ir_setup_fn_contracts(ir, decl, g_decl_func_children, symtab)
+        // Feature 4: once fn single-execution guard
+        if (f_op & 128) != 0:
+            g_next_once_id = g_next_once_id + 1
+            oid_v = ir_alloc_vreg(ir)
+            ir_emit_imm(ir, IR_CONST_INT, oid_v, g_next_once_id, decl_line)
+            ochk_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, ochk_v, "__nth_rt_once_check", [oid_v], decl_line)
+            ok_once = ir_new_label(ir, "once_ok")
+            ir_emit_jump(ir, IR_JUMP_IF_NOT, ochk_v, ok_once, decl_line)
+            ir_emit(ir, IR_PANIC, -1, -1, -1, 0, "[NTH Once Violation] Function '" + decl_name + "' can only be called once!\n", "", decl_line)
+            ir_emit_label(ir, ok_once, decl_line)
+        // Feature 8: audit fn SHA-256 hash-chain record
+        if (f_op & 256) != 0:
+            afn_v = ir_alloc_vreg(ir)
+            ir_emit(ir, IR_CONST_STR, afn_v, -1, -1, 0, decl_name, "", decl_line)
+            aret_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, aret_v, "__nth_rt_audit_record", [afn_v], decl_line)
         if (f_op & 1) == 1:
             ir_emit(ir, IR_UNSAFE_BEGIN, -1, -1, -1, 1, decl_name, "unsafe_fn", decl_line)
         loops = loop_ctx_new()
@@ -3380,6 +4066,8 @@ fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
             stmt = g_decl_func_children[i]
             ir_lower_stmt(ir, stmt, loops, symtab)
             i = i + 1
+        if len(g_cur_fn_secret_vars) > 0:
+            ir_emit_wipe_secrets(ir, 0, "", decl_line)
         if (f_op & 1) == 1:
             ir_emit(ir, IR_UNSAFE_END, -1, -1, -1, 1, decl_name, "unsafe_fn", decl_line)
 
@@ -3625,7 +4313,7 @@ fn ir_instrument(prog: NthIRProgram):
     prog.count = len(new_insts)
 
 fn ir_register_struct_decl(decl: AstNode):
-    global g_struct_names, g_struct_is_packed, g_struct_byte_sizes, g_struct_field_structs, g_struct_field_names, g_struct_field_offsets, g_struct_field_types, g_struct_field_widths, g_struct_field_unsigns, AST_DECL_STRUCT
+    global g_struct_names, g_struct_is_packed, g_struct_byte_sizes, g_struct_field_structs, g_struct_field_names, g_struct_field_offsets, g_struct_field_types, g_struct_field_widths, g_struct_field_unsigns, g_struct_inv_names, g_struct_inv_nodes, AST_DECL_STRUCT
     if ast_get_kind(decl) == AST_DECL_STRUCT:
         s_name = ast_get_name(decl)
         is_packed = decl.val_int
@@ -3658,6 +4346,12 @@ fn ir_register_struct_decl(decl: AstNode):
             g_struct_field_unsigns.append(fu)
             fi = fi + 1
         g_struct_byte_sizes.append(cur_off)
+        inv_list = ir_n_cond(decl)
+        ivi = 0
+        while ivi < len(inv_list):
+            g_struct_inv_names.append(s_name)
+            g_struct_inv_nodes.append(inv_list[ivi])
+            ivi = ivi + 1
 
 fn ir_emit_gen_dispatcher(ir: NthIRProgram):
     global g_all_gen_names, g_all_gen_ids, IR_JUMP, IR_JUMP_IF_NOT, IR_FUNC_BEGIN, IR_FUNC_END, IR_LOAD_VAR, IR_CONST_INT, IR_WRAP_ADD, IR_LOAD_MEM64, IR_CMP_EQ, IR_RET
@@ -3745,17 +4439,112 @@ fn ir_emit_pending_lambdas(ir: NthIRProgram, symtab: SymbolTable):
         ir_emit_single_lambda(ir, g_pending_lam_lbls[li], g_pending_lam_nodes[li], g_pending_lam_caps[li], symtab)
         li = li + 1
 
+fn ir_emit_single_par_worker(ir: NthIRProgram, w_lbl: str, pnode: AstNode, caps: array, symtab: SymbolTable):
+    global IR_JUMP, IR_JUMP_IF_NOT, IR_CONST_INT, IR_WRAP_ADD, IR_LOAD_MEM64, IR_LOAD_VAR, IR_STORE_VAR, IR_CMP_LT, IR_ADD, IR_RET, IR_FUNC_END
+    ir_reset_fn_scope()
+    skip_lbl = ir_new_label(ir, "skip")
+    ir_emit_jump(ir, IR_JUMP, -1, skip_lbl, pnode.line)
+    ir_emit_label(ir, w_lbl, pnode.line)
+    ir_track_var("__pctx")
+    ir_track_var("__pend")
+    ir_track_var("__pdone")
+    ir_track_var(pnode.name)
+    ci = 0
+    while ci < len(caps):
+        ir_track_var(caps[ci])
+        ci = ci + 1
+    ir_emit_func_begin(ir, w_lbl, ["__pctx"], pnode.line)
+    ctx_r = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, ctx_r, -1, -1, 0, "__pctx", "", pnode.line)
+    st_r = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_LOAD_MEM64, st_r, ctx_r, -1, pnode.line)
+    ir_emit(ir, IR_STORE_VAR, -1, st_r, -1, 0, pnode.name, "", pnode.line)
+    o8_w = ir_alloc_vreg(ir)
+    ir_emit_imm(ir, IR_CONST_INT, o8_w, 8, pnode.line)
+    a8_w = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_WRAP_ADD, a8_w, ctx_r, o8_w, pnode.line)
+    en_r = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_LOAD_MEM64, en_r, a8_w, -1, pnode.line)
+    ir_emit(ir, IR_STORE_VAR, -1, en_r, -1, 0, "__pend", "", pnode.line)
+    o16_w = ir_alloc_vreg(ir)
+    ir_emit_imm(ir, IR_CONST_INT, o16_w, 16, pnode.line)
+    a16_w = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_WRAP_ADD, a16_w, ctx_r, o16_w, pnode.line)
+    dn_r = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_LOAD_MEM64, dn_r, a16_w, -1, pnode.line)
+    ir_emit(ir, IR_STORE_VAR, -1, dn_r, -1, 0, "__pdone", "", pnode.line)
+    k = 0
+    while k < len(caps):
+        ok_w = ir_alloc_vreg(ir)
+        ir_emit_imm(ir, IR_CONST_INT, ok_w, 24 + k * 8, pnode.line)
+        ak_w = ir_alloc_vreg(ir)
+        ir_emit_op(ir, IR_WRAP_ADD, ak_w, ctx_r, ok_w, pnode.line)
+        cv_w = ir_alloc_vreg(ir)
+        ir_emit_op(ir, IR_LOAD_MEM64, cv_w, ak_w, -1, pnode.line)
+        ir_emit(ir, IR_STORE_VAR, -1, cv_w, -1, 0, caps[k], "", pnode.line)
+        k = k + 1
+    top_l = ir_new_label(ir, "pw_top")
+    step_l = ir_new_label(ir, "pw_step")
+    end_l = ir_new_label(ir, "pw_end")
+    wloops = loop_ctx_new()
+    loop_ctx_push(wloops, step_l, end_l)
+    ir_emit_label(ir, top_l, pnode.line)
+    cur_r = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, cur_r, -1, -1, 0, pnode.name, "", pnode.line)
+    lim_r = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, lim_r, -1, -1, 0, "__pend", "", pnode.line)
+    cnd_r = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_CMP_LT, cnd_r, cur_r, lim_r, pnode.line)
+    ir_emit_jump(ir, IR_JUMP_IF_NOT, cnd_r, end_l, pnode.line)
+    bi = 0
+    while bi < len(pnode.then_branch):
+        ir_lower_stmt(ir, pnode.then_branch[bi], wloops, symtab)
+        bi = bi + 1
+    ir_emit_label(ir, step_l, pnode.line)
+    cur2 = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, cur2, -1, -1, 0, pnode.name, "", pnode.line)
+    one_w = ir_alloc_vreg(ir)
+    ir_emit_imm(ir, IR_CONST_INT, one_w, 1, pnode.line)
+    nxt_r = ir_alloc_vreg(ir)
+    ir_emit_op(ir, IR_ADD, nxt_r, cur2, one_w, pnode.line)
+    ir_emit(ir, IR_STORE_VAR, -1, nxt_r, -1, 0, pnode.name, "", pnode.line)
+    ir_emit_jump(ir, IR_JUMP, -1, top_l, pnode.line)
+    ir_emit_label(ir, end_l, pnode.line)
+    loop_ctx_pop(wloops)
+    dp_e = ir_alloc_vreg(ir)
+    ir_emit(ir, IR_LOAD_VAR, dp_e, -1, -1, 0, "__pdone", "", pnode.line)
+    one_e = ir_alloc_vreg(ir)
+    ir_emit_imm(ir, IR_CONST_INT, one_e, 1, pnode.line)
+    fa_d = ir_alloc_vreg(ir)
+    ir_emit_call(ir, fa_d, "atomic.fetch_add", [dp_e, one_e], pnode.line)
+    z_e = ir_alloc_vreg(ir)
+    ir_emit_imm(ir, IR_CONST_INT, z_e, 0, pnode.line)
+    ir_emit(ir, IR_RET, -1, z_e, -1, 0, "", "", pnode.line)
+    ir_emit(ir, IR_FUNC_END, -1, -1, -1, 0, w_lbl, "", pnode.line)
+    ir_emit_label(ir, skip_lbl, pnode.line)
+
+fn ir_emit_pending_par_workers(ir: NthIRProgram, symtab: SymbolTable):
+    global g_pending_par_lbls, g_pending_par_nodes, g_pending_par_caps
+    pi = 0
+    while pi < len(g_pending_par_lbls):
+        ir_emit_single_par_worker(ir, g_pending_par_lbls[pi], g_pending_par_nodes[pi], g_pending_par_caps[pi], symtab)
+        pi = pi + 1
+
 fn ast_to_ir(prog: AstProgram, symtab: SymbolTable): NthIRProgram:
     global g_top_decls, g_top_stmts, g_struct_names, g_struct_is_packed, g_struct_byte_sizes, g_struct_field_structs, g_struct_field_names, g_struct_field_offsets, g_struct_field_types, g_struct_field_widths, g_struct_field_unsigns
     global g_var_str_names, g_var_str_flags, g_var_struct_names, g_var_struct_types, g_var_arr_names, g_var_arr_types, g_field_arr_names, g_field_arr_types, g_method_names, g_method_structs, g_func_ret_names, g_func_ret_types
     global g_fn_meta_names, g_fn_meta_ret_w, g_fn_meta_ret_u, g_fn_meta_ret_f, g_fn_meta_c_abi, g_fn_meta_async, g_fn_meta_gen_id, g_fn_meta_sig
     global g_all_gen_names, g_all_gen_ids, g_ir_shared_mode, g_ir_has_weak, g_cur_fn_weak_scope
-    global g_cur_fn_vars, g_assigned_vars, g_str_arr_vars, g_pending_lam_lbls, g_pending_lam_nodes, g_pending_lam_caps
+    global g_cur_fn_vars, g_assigned_vars, g_str_arr_vars, g_pending_lam_lbls, g_pending_lam_nodes, g_pending_lam_caps, g_pending_par_lbls, g_pending_par_nodes, g_pending_par_caps, g_next_par_id
     global AST_DECL_STRUCT, AST_DECL_IMPL, AST_DECL_FUNC, IR_CALL, IR_RET
     g_assigned_vars = []
     g_pending_lam_lbls = []
     g_pending_lam_nodes = []
     g_pending_lam_caps = []
+    g_pending_par_lbls = []
+    g_pending_par_nodes = []
+    g_pending_par_caps = []
+    g_next_par_id = 0
     g_struct_names = []
     g_struct_is_packed = []
     g_struct_byte_sizes = []
@@ -3907,6 +4696,7 @@ fn ast_to_ir(prog: AstProgram, symtab: SymbolTable): NthIRProgram:
             ir_emit(ir, IR_RET, -1, main_v, -1, 0, "", "", 0)
     
     ir_emit_pending_lambdas(ir, symtab)
+    ir_emit_pending_par_workers(ir, symtab)
 
     // 3. PGO Instrumentation Pass
     ir_instrument(ir)

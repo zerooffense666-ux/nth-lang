@@ -9,6 +9,18 @@ fn simd_is_available(): int:
 fn simd_is_avx512_available(): int:
     return simd.avx512_available()
 
+fn simd_is_fma_available(): int:
+    return simd.fma_available()
+
+fn simd_is_vnni_available(): int:
+    return simd.vnni_available()
+
+fn simd_cores(): int:
+    return simd.cores()
+
+fn simd_dot_fma(a: int, b: int, n: int): float:
+    return simd.f32_dot_fma(a, b, n)
+
 // -----------------------------------------------------------------------------
 // 128-bit Vector Operations (4 x 32-bit single-precision floats)
 // -----------------------------------------------------------------------------
@@ -90,6 +102,74 @@ fn vec8f_free(v: int):
 
 fn vec4i64_add(dst: int, a: int, b: int): int:
     return simd.i64x4_add(dst, a, b)
+
+fn vec8f_fma(dst: int, a: int, b: int, c: int): int:
+    return simd.f32x8_fma(dst, a, b, c)
+
+// -----------------------------------------------------------------------------
+// 512-bit Vector Operations (AVX-512F runtime-dispatched with AVX2 fallback)
+// -----------------------------------------------------------------------------
+
+fn vec16f_alloc(): int:
+    return raw.alloc(64)
+
+fn vec16f_add(dst: int, a: int, b: int): int:
+    return simd.f32x16_add(dst, a, b)
+
+fn vec16f_mul(dst: int, a: int, b: int): int:
+    return simd.f32x16_mul(dst, a, b)
+
+fn vec16f_fma(dst: int, a: int, b: int, c: int): int:
+    return simd.f32x16_fma(dst, a, b, c)
+
+fn vec16f_free(v: int):
+    raw.free(v)
+
+fn vec8i64_add(dst: int, a: int, b: int): int:
+    return simd.i64x8_add(dst, a, b)
+
+// -----------------------------------------------------------------------------
+// AI Quantized Integer SIMD (i8x32, i8x64, i32x8)
+// -----------------------------------------------------------------------------
+
+fn vec32i8_alloc(): int:
+    return raw.alloc(32)
+
+fn vec32i8_add(dst: int, a: int, b: int): int:
+    return simd.i8x32_add(dst, a, b)
+
+fn vec32i8_sub(dst: int, a: int, b: int): int:
+    return simd.i8x32_sub(dst, a, b)
+
+fn vec32i8_dot(a: int, b: int): int:
+    return simd.i8x32_dot(a, b)
+
+fn vec32i8_free(v: int):
+    raw.free(v)
+
+fn vec64i8_alloc(): int:
+    return raw.alloc(64)
+
+fn vec64i8_add(dst: int, a: int, b: int): int:
+    return simd.i8x64_add(dst, a, b)
+
+fn vec64i8_dot(a: int, b: int): int:
+    return simd.i8x64_dot(a, b)
+
+fn vec64i8_free(v: int):
+    raw.free(v)
+
+fn vec8i32_alloc(): int:
+    return raw.alloc(32)
+
+fn vec8i32_add(dst: int, a: int, b: int): int:
+    return simd.i32x8_add(dst, a, b)
+
+fn vec8i32_mul(dst: int, a: int, b: int): int:
+    return simd.i32x8_mul(dst, a, b)
+
+fn vec8i32_free(v: int):
+    raw.free(v)
 
 // -----------------------------------------------------------------------------
 // 4x4 Matrix Mathematics (Column-Major 16 x float32 in 64 bytes)

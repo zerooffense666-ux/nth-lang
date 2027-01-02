@@ -392,7 +392,7 @@ fn parse_inline_asm_call(c: ParserCursor, tok: Token): AstNode:
     return anode
 
 fn parse_expr_postfix(c: ParserCursor, base: AstNode): AstNode:
-    global TOK_DOT, TOK_LPAREN, TOK_RPAREN, TOK_COMMA, TOK_LBRACKET, TOK_RBRACKET, TOK_COLON, TOK_LT, TOK_GT, TOK_EOF, AST_EXPR_MEMBER, AST_EXPR_IDENT, AST_EXPR_METHOD_CALL, AST_EXPR_CALL, AST_EXPR_SLICE, AST_EXPR_INDEX
+    global TOK_DOT, TOK_LPAREN, TOK_RPAREN, TOK_COMMA, TOK_LBRACKET, TOK_RBRACKET, TOK_COLON, TOK_LT, TOK_GT, TOK_EOF, TOK_IDENT, AST_EXPR_MEMBER, AST_EXPR_IDENT, AST_EXPR_METHOD_CALL, AST_EXPR_CALL, AST_EXPR_SLICE, AST_EXPR_INDEX
     curr = base
     while 1 == 1:
         tok = cursor_peek(c)
@@ -475,6 +475,16 @@ fn parse_expr_postfix(c: ParserCursor, base: AstNode): AstNode:
                 if cursor_match(c, TOK_RBRACKET) == 0:
                     parser_inc_error("Expected closing ']' in index", tok.line, tok.col)
                 curr = idx_node
+        // Postfix compile-time unit/currency annotation: 500@INR, 10@USD, 5@km
+        elif tok.type == TOK_IDENT and tok.line == curr.line and len(tok.text) > 7 and (tok.text[0] & 255) == 95 and (tok.text[1] & 255) == 95 and (tok.text[2] & 255) == 97 and (tok.text[3] & 255) == 116 and (tok.text[4] & 255) == 116 and (tok.text[5] & 255) == 114 and (tok.text[6] & 255) == 95 and nth_str_eq(tok.text, "__attr_c_abi") == 0 and nth_str_eq(tok.text, "__attr_naked") == 0 and nth_str_eq(tok.text, "__attr_interrupt") == 0 and nth_str_eq(tok.text, "__attr_interrupt_err") == 0 and nth_str_eq(tok.text, "__attr_packed") == 0 and nth_str_eq(tok.text, "__attr_no_std") == 0:
+            utok = cursor_advance(c)
+            ulen = len(utok.text)
+            uname = ""
+            ui = 7
+            while ui < ulen:
+                uname = uname + chr(utok.text[ui] & 255)
+                ui = ui + 1
+            curr.type_name = "unit:" + uname
         else:
             break
 

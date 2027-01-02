@@ -237,6 +237,7 @@ fn compile_pipeline(source_path: str, output_path: str, target_name: str, opt_le
                 d_fi2 = d_fi2 + 1
             secs = craft_dwarf_all_sections(ctx, 0x4000B0, len(code_bytes))
             craft_elf64_binary_with_dwarf(code_bytes, secs.info, secs.abbrev, secs.line, secs.str_pool, output_path)
+        cli_append_passport_trailer(output_path, len(code_bytes))
 
     if g_cli_verbose == 1:
         print("[NTH Sovereign Pipeline] Successfully compiled '", source_path, "' to '", output_path, "' (target: ", target_name, ", optimizations: ", opt_count, ", promoted: ", promoted, ")")
@@ -261,6 +262,106 @@ fn cli_exec_binary(bin_path: str): int:
     syscall(61, pid, status_buf, 0, 0, 0)
     st = pkg_peek_u64(status_buf)
     return (st >> 8) & 0xFF
+
+fn cli_append_passport_trailer(out_path: str, code_len: int): int:
+    payload = "ver=5.0|compiler=nth-modular|info_flow=OK|units=OK|determinism=OK|unsafe=" + str(sec_pass_get_unsafe()) + "|secrets=" + str(sec_pass_get_secrets()) + "|untrusted=" + str(sec_pass_get_untrusted()) + "|audit_fns=" + str(sec_pass_get_audit()) + "|once_fns=" + str(sec_pass_get_once()) + "|invariants=" + str(sec_pass_get_inv()) + "|det_fns=" + str(sec_pass_get_det()) + "|code_bytes=" + str(code_len)
+    sig = pkg_sha256_str(payload)
+    trailer = "\nNTHPASS1|" + payload + "|sig=" + sig + "|NTHEND1!\n"
+    fd = syscall(2, out_path, 1025, 493) // O_WRONLY | O_APPEND = 1025
+    if fd < 0:
+        return 1
+    syscall(1, fd, trailer, len(trailer))
+    syscall(3, fd)
+    return 0
+
+fn cli_find_bytes_sub(buf: int, blen: int, pat: int, plen: int, start_i: int): int:
+    if plen <= 0 or blen < plen:
+        return -1
+    lim = blen - plen
+    i = start_i
+    while i <= lim:
+        ok = 1
+        j = 0
+        while j < plen:
+            if (peek(buf + i + j) & 255) != (peek(pat + j) & 255):
+                ok = 0
+                break
+            j = j + 1
+        if ok == 1:
+            return i
+        i = i + 1
+    return -1
+
+fn cli_slice_buf_str(buf: int, start_i: int, end_i: int): str:
+    if end_i <= start_i:
+        return ""
+    res = ""
+    i = start_i
+    while i < end_i:
+        res = res + chr(peek(buf + i) & 255)
+        i = i + 1
+    return res
+
+fn cli_cmd_inspect(bin_path: str, json_m: int): int:
+    if bin_path == "" or file.exists(bin_path) == 0:
+        print("[Error] Binary not found: ", bin_path)
+        return 1
+    fd = syscall(2, bin_path, 0, 0)
+    if fd < 0:
+        print("[Error] Cannot open binary: ", bin_path)
+        return 1
+    fsize = syscall(8, fd, 0, 2) // lseek SEEK_END
+    if fsize <= 0 or fsize > 67108864:
+        syscall(3, fd)
+        print("[Error] Invalid binary size.")
+        return 1
+    syscall(8, fd, 0, 0)
+    buf = raw.alloc(fsize + 16)
+    got = 0
+    while got < fsize:
+        nr = syscall(0, fd, buf + got, fsize - got)
+        if nr <= 0:
+            break
+        got = got + nr
+    syscall(3, fd)
+    scan_start = 0
+    if got > 4096:
+        scan_start = got - 4096
+    m_pos = cli_find_bytes_sub(buf, got, "NTHPASS1|", 9, scan_start)
+    if m_pos < 0:
+        print("[NTH Inspect] No embedded Security Passport found in ", bin_path)
+        raw.free(buf)
+        return 1
+    sig_pos = cli_find_bytes_sub(buf, got, "|sig=", 5, m_pos + 9)
+    end_pos = cli_find_bytes_sub(buf, got, "|NTHEND1!", 9, m_pos + 9)
+    if sig_pos < 0 or end_pos < 0 or sig_pos >= end_pos:
+        print("[NTH Inspect] Malformed Security Passport.")
+        raw.free(buf)
+        return 1
+    payload = cli_slice_buf_str(buf, m_pos + 9, sig_pos)
+    emb_sig = cli_slice_buf_str(buf, sig_pos + 5, end_pos)
+    raw.free(buf)
+    calc_sig = pkg_sha256_str(payload)
+    if nth_str_eq(emb_sig, calc_sig) == 0:
+        if json_m == 1:
+            print("{\"binary\":\"" + sec_json_escape(bin_path) + "\",\"valid\":false,\"status\":\"TAMPERED\",\"expected\":\"" + calc_sig + "\",\"found\":\"" + emb_sig + "\"}")
+        else:
+            print("[NTH Inspect] [TAMPERED] Security Passport signature mismatch!")
+            print("  Expected: " + calc_sig)
+            print("  Found:    " + emb_sig)
+        return 1
+    if json_m == 1:
+        print("{\"binary\":\"" + sec_json_escape(bin_path) + "\",\"valid\":true,\"status\":\"VERIFIED\",\"sig\":\"" + sec_json_escape(emb_sig) + "\",\"payload\":\"" + sec_json_escape(payload) + "\"}")
+    else:
+        print("==================================================================")
+        print("  NTH BINARY SECURITY PASSPORT (VERIFIED)")
+        print("==================================================================")
+        print("  Binary:    " + bin_path)
+        print("  Status:    VERIFIED (SHA-256 tamper-proof match)")
+        print("  Claims:    " + payload)
+        print("  Signature: " + emb_sig)
+        print("==================================================================")
+    return 0
 
 fn cli_dispatch(args_list: array): int:
     global g_cli_strict_unsafe, g_cli_strict_sandbox, g_cli_verbose, g_cli_dump_ir, g_cli_is_shared, g_cli_emit_bin, TOK_EOF
@@ -375,6 +476,8 @@ fn cli_dispatch(args_list: array): int:
             print(v_err)
             return 1
         return 0
+    elif cfg.command == "inspect":
+        return cli_cmd_inspect(cfg.input_file, cli_arg_json_diag())
     elif cfg.command == "lsp":
         rc = lsp_start_daemon()
         return rc

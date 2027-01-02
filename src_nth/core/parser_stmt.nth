@@ -267,10 +267,16 @@ global g_in_extern = 0
 fn parse_decl_func(c: ParserCursor): AstNode:
     global AST_DECL_FUNC, AST_STMT_REFINE, TOK_LPAREN, TOK_RPAREN, TOK_COLON, TOK_COMMA, TOK_ARROW, TOK_IDENT, TOK_LT, TOK_GT, TOK_UNSAFE, TOK_ASYNC, TOK_LBRACE, TOK_WITH, TOK_RAW, g_in_trait, g_in_extern
     prev_unsafe_col = -1
-    if c.pos > 0:
-        ptok = c.tokens[c.pos - 1]
-        if ptok.type == TOK_UNSAFE or ptok.type == TOK_ASYNC:
+    scan_prev = c.pos - 1
+    while scan_prev >= 0:
+        ptok = c.tokens[scan_prev]
+        if ptok.line != c.tokens[c.pos].line:
+            break
+        if ptok.type == TOK_UNSAFE or ptok.type == TOK_ASYNC or (ptok.type == TOK_IDENT and (nth_str_eq(ptok.text, "once") == 1 or nth_str_eq(ptok.text, "audit") == 1 or nth_str_eq(ptok.text, "deterministic") == 1)):
             prev_unsafe_col = ptok.col
+            scan_prev = scan_prev - 1
+        else:
+            break
     tok = cursor_advance(c) // consume 'mk' or 'fn'
     fn_col = tok.col
     if prev_unsafe_col > 0 and prev_unsafe_col < fn_col:
@@ -423,7 +429,11 @@ fn parse_decl_struct(c: ParserCursor): AstNode:
         f_tok = cursor_peek(c)
         if f_tok.col <= struct_col:
             break
-        if cursor_check(c, TOK_IDENT) == 1:
+        if cursor_check(c, TOK_IDENT) == 1 and nth_str_eq(f_tok.text, "invariant") == 1:
+            cursor_advance(c)
+            inv_expr = parse_expr(c)
+            n.cond_node.append(inv_expr)
+        elif cursor_check(c, TOK_IDENT) == 1:
             cursor_advance(c)
             n.args.append(f_tok.text)
             if cursor_match(c, TOK_COLON) == 1:
@@ -759,8 +769,8 @@ fn parse_decl_extern(c: ParserCursor): AstNode:
     return ex_node
 
 fn parse_statement(c: ParserCursor): AstNode:
-    global TOK_MK, TOK_STRUCT, TOK_ENUM, TOK_TRAIT, TOK_IMPL, TOK_MACRO, TOK_EXTERN, TOK_IF, TOK_WHILE, TOK_FOR, TOK_GIVE, TOK_STOP, TOK_SKIP, TOK_MATCH, TOK_TRY, TOK_DEFER, TOK_COMPTIME, TOK_UNSAFE, TOK_REFINE, TOK_GLOBAL, TOK_EQ, TOK_COMMA, TOK_IDENT, TOK_COLON, TOK_LPAREN, TOK_NUMBER, TOK_MINUS, TOK_BANG, TOK_NOT, TOK_TRUE, TOK_FALSE, TOK_ASYNC, TOK_YIELD, TOK_NEWLINE, TOK_EOF
-    global AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_ASSIGN, AST_STMT_EXPR, AST_STMT_IF, AST_EXPR_YIELD, AST_DECL_FUNC, AST_DECL_STRUCT
+    global TOK_MK, TOK_STRUCT, TOK_ENUM, TOK_TRAIT, TOK_IMPL, TOK_MACRO, TOK_EXTERN, TOK_IF, TOK_WHILE, TOK_FOR, TOK_IN, TOK_GIVE, TOK_STOP, TOK_SKIP, TOK_MATCH, TOK_TRY, TOK_DEFER, TOK_COMPTIME, TOK_UNSAFE, TOK_REFINE, TOK_GLOBAL, TOK_EQ, TOK_COMMA, TOK_IDENT, TOK_COLON, TOK_LPAREN, TOK_RPAREN, TOK_LBRACKET, TOK_RBRACKET, TOK_STRING, TOK_NUMBER, TOK_MINUS, TOK_BANG, TOK_NOT, TOK_TRUE, TOK_FALSE, TOK_ASYNC, TOK_YIELD, TOK_NEWLINE, TOK_EOF
+    global AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_ASSIGN, AST_STMT_EXPR, AST_STMT_IF, AST_STMT_TRANSACT, AST_STMT_ROLLBACK, AST_STMT_WITHIN, AST_STMT_RETRY, AST_STMT_FAIL, AST_STMT_EPHEMERAL, AST_STMT_PAR_FOR, AST_EXPR_YIELD, AST_DECL_FUNC, AST_DECL_STRUCT
     tok = cursor_peek(c)
 
     // Function / Struct Attributes: @c_abi, @naked, @interrupt, @interrupt_err, #[packed], #[no_std]
@@ -832,6 +842,37 @@ fn parse_statement(c: ParserCursor): AstNode:
             yn.right_node.append(yv)
         return yn
 
+    // Function modifiers: once, audit, deterministic (composable in any order)
+    if tok.type == TOK_IDENT and (nth_str_eq(tok.text, "once") == 1 or nth_str_eq(tok.text, "audit") == 1 or nth_str_eq(tok.text, "deterministic") == 1):
+        save_mod_pos = c.pos
+        mod_flags = 0
+        while cursor_check(c, TOK_IDENT) == 1:
+            mt = cursor_peek(c)
+            if nth_str_eq(mt.text, "once") == 1:
+                mod_flags = mod_flags | 128
+                cursor_advance(c)
+            elif nth_str_eq(mt.text, "audit") == 1:
+                mod_flags = mod_flags | 256
+                cursor_advance(c)
+            elif nth_str_eq(mt.text, "deterministic") == 1:
+                mod_flags = mod_flags | 512
+                cursor_advance(c)
+            else:
+                break
+        next_m = cursor_peek(c)
+        if next_m.type == TOK_MK:
+            mfn = parse_decl_func(c)
+            mfn.op = mfn.op | mod_flags
+            return mfn
+        if next_m.type == TOK_ASYNC:
+            cursor_advance(c)
+            if cursor_check(c, TOK_MK) == 1:
+                mafn = parse_decl_func(c)
+                mafn.op = mafn.op | mod_flags | 32
+                return mafn
+        c.pos = save_mod_pos
+        tok = cursor_peek(c)
+
     // Declarations
     if tok.type == TOK_UNSAFE:
         return parse_stmt_unsafe(c)
@@ -867,6 +908,42 @@ fn parse_statement(c: ParserCursor): AstNode:
             g_ident = cursor_advance(c)
             glob_node.args.append(g_ident.text)
         return glob_node
+
+    // Multi-core parallel loop: parallel [(workers)] for var in range([start,] end):
+    if tok.type == TOK_IDENT and nth_str_eq(tok.text, "parallel") == 1 and (c.pos + 1) < c.count:
+        save_par_pos = c.pos
+        par_col = tok.col
+        cursor_advance(c) // 'parallel'
+        workers_expr = ast_make_lit_int(0, tok.line, tok.col)
+        if cursor_match(c, TOK_LPAREN) == 1:
+            workers_expr = parse_expr(c)
+            cursor_match(c, TOK_RPAREN)
+        if cursor_check(c, TOK_FOR) == 1:
+            cursor_advance(c) // 'for'
+            pvar_tok = cursor_advance(c)
+            if cursor_match(c, TOK_IN) == 0:
+                parser_inc_error("Expected 'in' in parallel for loop", tok.line, tok.col)
+            piter = parse_expr(c)
+            if cursor_match(c, TOK_COLON) == 0:
+                parser_inc_error("Expected ':' after parallel for range", tok.line, tok.col)
+            pstart = ast_make_lit_int(0, tok.line, tok.col)
+            pend = ast_make_lit_int(0, tok.line, tok.col)
+            if len(piter.args) == 1:
+                pend = piter.args[0]
+            elif len(piter.args) >= 2:
+                pstart = piter.args[0]
+                pend = piter.args[1]
+            else:
+                parser_inc_error("parallel for expects range(end) or range(start, end)", tok.line, tok.col)
+            pnode = ast_node_new(AST_STMT_PAR_FOR, tok.line, tok.col)
+            pnode.name = pvar_tok.text
+            pnode.cond_node.append(pstart)
+            pnode.cond_node.append(pend)
+            pnode.cond_node.append(workers_expr)
+            pnode.then_branch = parse_block_statements(c, par_col)
+            return pnode
+        c.pos = save_par_pos
+        tok = cursor_peek(c)
 
     // Control Flow
     if tok.type == TOK_IF:
@@ -917,6 +994,109 @@ fn parse_statement(c: ParserCursor): AstNode:
         return parse_stmt_defer(c)
     if tok.type == TOK_COMPTIME:
         return parse_stmt_comptime(c)
+
+    // Transact / Rollback block: transact: ... [on_rollback: ...]
+    if tok.type == TOK_IDENT and nth_str_eq(tok.text, "transact") == 1 and (c.pos + 1) < c.count and c.tokens[c.pos + 1].type == TOK_COLON:
+        tx_col = tok.col
+        cursor_advance(c)
+        cursor_advance(c)
+        tx_node = ast_node_new(AST_STMT_TRANSACT, tok.line, tok.col)
+        tx_node.then_branch = parse_block_statements(c, tx_col)
+        cursor_skip_newlines(c)
+        nt_rb = cursor_peek(c)
+        if nt_rb.type == TOK_IDENT and nt_rb.col == tx_col and nth_str_eq(nt_rb.text, "on_rollback") == 1 and (c.pos + 1) < c.count and c.tokens[c.pos + 1].type == TOK_COLON:
+            cursor_advance(c)
+            cursor_advance(c)
+            tx_node.else_branch = parse_block_statements(c, tx_col)
+        return tx_node
+
+    if tok.type == TOK_IDENT and nth_str_eq(tok.text, "rollback") == 1:
+        if (c.pos + 1) >= c.count or c.tokens[c.pos + 1].line != tok.line or c.tokens[c.pos + 1].type == TOK_NEWLINE:
+            cursor_advance(c)
+            return ast_node_new(AST_STMT_ROLLBACK, tok.line, tok.col)
+
+    // Ephemeral auto-wipe secret scope: ephemeral: ...
+    if tok.type == TOK_IDENT and nth_str_eq(tok.text, "ephemeral") == 1 and (c.pos + 1) < c.count and c.tokens[c.pos + 1].type == TOK_COLON:
+        ep_col = tok.col
+        cursor_advance(c)
+        cursor_advance(c)
+        ep_node = ast_node_new(AST_STMT_EPHEMERAL, tok.line, tok.col)
+        ep_node.children = parse_block_statements(c, ep_col)
+        return ep_node
+
+    // Time-boxed block: within <expr> [ms]: ... [timeout: ...]
+    if tok.type == TOK_IDENT and nth_str_eq(tok.text, "within") == 1 and (c.pos + 1) < c.count and c.tokens[c.pos + 1].line == tok.line:
+        w_col = tok.col
+        cursor_advance(c)
+        w_ms = parse_expr(c)
+        if cursor_check(c, TOK_IDENT) == 1 and nth_str_eq(cursor_peek(c).text, "ms") == 1:
+            cursor_advance(c)
+        cursor_match(c, TOK_COLON)
+        w_node = ast_node_new(AST_STMT_WITHIN, tok.line, tok.col)
+        w_node.cond_node.append(w_ms)
+        w_node.then_branch = parse_block_statements(c, w_col)
+        cursor_skip_newlines(c)
+        nt_to = cursor_peek(c)
+        if nt_to.type == TOK_IDENT and nt_to.col == w_col and nth_str_eq(nt_to.text, "timeout") == 1 and (c.pos + 1) < c.count and c.tokens[c.pos + 1].type == TOK_COLON:
+            cursor_advance(c)
+            cursor_advance(c)
+            w_node.else_branch = parse_block_statements(c, w_col)
+        return w_node
+
+    // Retry / Fallback block: retry <N> [, delay <M>[ms]]: ... [fallback: ...]
+    if tok.type == TOK_IDENT and nth_str_eq(tok.text, "retry") == 1 and (c.pos + 1) < c.count and c.tokens[c.pos + 1].line == tok.line:
+        r_col = tok.col
+        cursor_advance(c)
+        r_cnt = parse_expr(c)
+        r_delay = ast_make_lit_int(0, tok.line, tok.col)
+        if cursor_match(c, TOK_COMMA) == 1:
+            if cursor_check(c, TOK_IDENT) == 1 and nth_str_eq(cursor_peek(c).text, "delay") == 1:
+                cursor_advance(c)
+                r_delay = parse_expr(c)
+                if cursor_check(c, TOK_IDENT) == 1 and nth_str_eq(cursor_peek(c).text, "ms") == 1:
+                    cursor_advance(c)
+        cursor_match(c, TOK_COLON)
+        r_node = ast_node_new(AST_STMT_RETRY, tok.line, tok.col)
+        r_node.cond_node.append(r_cnt)
+        r_node.cond_node.append(r_delay)
+        r_node.then_branch = parse_block_statements(c, r_col)
+        cursor_skip_newlines(c)
+        nt_fb = cursor_peek(c)
+        if nt_fb.type == TOK_IDENT and nt_fb.col == r_col and nth_str_eq(nt_fb.text, "fallback") == 1 and (c.pos + 1) < c.count and c.tokens[c.pos + 1].type == TOK_COLON:
+            cursor_advance(c)
+            cursor_advance(c)
+            r_node.else_branch = parse_block_statements(c, r_col)
+        return r_node
+
+    if tok.type == TOK_IDENT and nth_str_eq(tok.text, "fail") == 1:
+        if (c.pos + 1) >= c.count or c.tokens[c.pos + 1].line != tok.line or c.tokens[c.pos + 1].type == TOK_NEWLINE:
+            cursor_advance(c)
+            return ast_node_new(AST_STMT_FAIL, tok.line, tok.col)
+
+    // Contextual domain-locked secret: secret["api.stripe.com"] key [: type] = expr
+    if tok.type == TOK_IDENT and nth_str_eq(tok.text, "secret") == 1 and (c.pos + 4) < c.count:
+        if c.tokens[c.pos + 1].type == TOK_LBRACKET and c.tokens[c.pos + 2].type == TOK_STRING and c.tokens[c.pos + 3].type == TOK_RBRACKET:
+            save_dl_pos = c.pos
+            cursor_advance(c) // secret
+            cursor_advance(c) // [
+            host_tok = cursor_advance(c) // "host"
+            cursor_advance(c) // ]
+            if cursor_check(c, TOK_IDENT) == 1:
+                vname_dl = cursor_advance(c)
+                vtype_dl = ""
+                if cursor_match(c, TOK_COLON) == 1:
+                    vtype_dl = parse_type_name_str(c)
+                if cursor_match(c, TOK_EQ) == 1:
+                    dl_rhs = parse_expr(c)
+                    dl_assign = ast_node_new(AST_STMT_ASSIGN, vname_dl.line, vname_dl.col)
+                    dl_assign.name = vname_dl.text
+                    dl_assign.type_name = vtype_dl
+                    dl_assign.val_int = 1
+                    dl_assign.val_str = host_tok.text
+                    dl_assign.left_node.append(ast_make_ident(vname_dl.text, vname_dl.line, vname_dl.col))
+                    dl_assign.right_node.append(dl_rhs)
+                    return dl_assign
+            c.pos = save_dl_pos
 
     // Contextual information-flow declarations: secret/untrusted name [: type] = expr
     if tok.type == TOK_IDENT and (nth_str_eq(tok.text, "secret") == 1 or nth_str_eq(tok.text, "untrusted") == 1) and (c.pos + 2) < c.count:
