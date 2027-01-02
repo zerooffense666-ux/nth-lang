@@ -321,7 +321,7 @@ fn opt_pass_inline(prog: NthIRProgram): int:
             end_i = -1
             eff_len = 0
             ok = 1
-            if fname == "" or str_equals(fname, "main") == 1:
+            if fname == "" or str_equals(fname, "main") == 1 or opt_inst_comment(inst) != "":
                 ok = 0
 
             j = i + 1

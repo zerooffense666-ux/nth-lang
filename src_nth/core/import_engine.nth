@@ -229,6 +229,8 @@ fn import_engine_builtin_rt_path(mod_name: str): str:
         fname = "src_nth/runtime/rt_sec.nth"
     elif tok_str_eq(mod_name, "audit") == 1:
         fname = "src_nth/runtime/rt_audit.nth"
+    elif tok_str_eq(mod_name, "v3") == 1:
+        fname = "src_nth/runtime/rt_v3.nth"
     if fname == "":
         return ""
     if file.exists(fname) == 1:
@@ -251,8 +253,10 @@ fn import_engine_inject_implicit_runtimes(engine: ImportEngine, tokens: array): 
     need_arena = 0
     need_sec = 0
     need_audit = 0
+    need_v3 = 0
     has_rt_sec = 0
     has_rt_audit = 0
+    has_rt_v3 = 0
     n = len(tokens)
     i = 0
     while i < n:
@@ -264,6 +268,8 @@ fn import_engine_inject_implicit_runtimes(engine: ImportEngine, tokens: array): 
                 has_rt_sec = 1
             if tok_str_eq(txt, "__nth_rt_audit_record") == 1:
                 has_rt_audit = 1
+            if tok_str_eq(txt, "__nth_rt_leash_enter") == 1:
+                has_rt_v3 = 1
             if i + 2 < n and tok_get_type(tokens[i + 1]) == TOK_DOT:
                 if tok_str_eq(txt, "net") == 1:
                     need_net = 1
@@ -289,6 +295,10 @@ fn import_engine_inject_implicit_runtimes(engine: ImportEngine, tokens: array): 
                     need_crypto = 1
             if tok_str_eq(txt, "within") == 1 or tok_str_eq(txt, "retry") == 1 or tok_str_eq(txt, "ephemeral") == 1:
                 need_sec = 1
+            if tok_str_eq(txt, "leash") == 1 or tok_str_eq(txt, "vault") == 1 or tok_str_eq(txt, "ct_eq") == 1 or tok_str_eq(txt, "ct_select") == 1 or tok_str_eq(txt, "prove") == 1 or tok_str_eq(txt, "sql_bind") == 1 or tok_str_eq(txt, "sql_query") == 1 or tok_str_eq(txt, "sql_escape") == 1 or tok_str_eq(txt, "record") == 1 or tok_str_eq(txt, "rec_input") == 1 or tok_str_eq(txt, "rec_event") == 1 or tok_str_eq(txt, "prove_last_receipt") == 1 or tok_str_eq(txt, "prove_verify") == 1 or tok_str_eq(txt, "vault_seal") == 1 or tok_str_eq(txt, "vault_open") == 1 or tok_str_eq(txt, "vault_verify") == 1 or tok_str_eq(txt, "vault_wipe") == 1 or tok_str_eq(txt, "vault_raw_ptr") == 1 or tok_str_eq(txt, "leash_check_time") == 1 or tok_str_eq(txt, "leash_check_net") == 1 or tok_str_eq(txt, "leash_check_path") == 1 or tok_str_eq(txt, "leash_violated") == 1:
+                need_v3 = 1
+                need_crypto = 1
+                need_str = 1
             if tok_str_eq(txt, "audit") == 1 and i + 1 < n:
                 nt_a = tok_get_text(tokens[i + 1])
                 if tok_str_eq(nt_a, "fn") == 1 or tok_str_eq(nt_a, "mk") == 1 or tok_str_eq(nt_a, "once") == 1 or tok_str_eq(nt_a, "deterministic") == 1:
@@ -310,6 +320,8 @@ fn import_engine_inject_implicit_runtimes(engine: ImportEngine, tokens: array): 
         need_sec = 0
     if has_rt_audit == 1:
         need_audit = 0
+    if has_rt_v3 == 1:
+        need_v3 = 0
     rt_toks = []
     if need_net == 1:
         rp = import_engine_builtin_rt_path("net")
@@ -349,6 +361,10 @@ fn import_engine_inject_implicit_runtimes(engine: ImportEngine, tokens: array): 
             rt_toks = import_engine_load_file(engine, rp, rt_toks)
     if need_audit == 1:
         rp = import_engine_builtin_rt_path("audit")
+        if rp != "":
+            rt_toks = import_engine_load_file(engine, rp, rt_toks)
+    if need_v3 == 1:
+        rp = import_engine_builtin_rt_path("v3")
         if rp != "":
             rt_toks = import_engine_load_file(engine, rp, rt_toks)
     if len(rt_toks) == 0:

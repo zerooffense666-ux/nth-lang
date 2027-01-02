@@ -1477,6 +1477,7 @@ typedef struct {
     int param_types[32];
     int param_count;
     ValType ret_type;
+    int ret_explicit;
     int ret_i32;
     int ret_f32;
     int ret_void;
@@ -1512,6 +1513,7 @@ typedef struct {
     int end_offset;
     int param_count;
     ValType ret_type;
+    int ret_explicit;
     uint8_t ret_width;
     uint8_t ret_unsigned;
     char ret_struct_type[256];
@@ -1623,6 +1625,7 @@ static ExternFunc *find_extern(const char *name) {
 
 static void record_func_return(ValType rt) {
     if (!cur_func_def) return;
+    if (cur_func_def->ret_explicit) return;
     if (rt != TYPE_UNKNOWN) {
         if (cur_func_def->ret_type == TYPE_UNKNOWN) {
             cur_func_def->ret_type = rt;
@@ -1756,6 +1759,9 @@ static int rt_sec_now_ms_off = -1;
 static int rt_audit_record_off = -1;
 static int rt_audit_state_off = -1;
 static int rt_audit_zero_off = -1;
+static int rt_v3_hot_patch_off = -1;
+static int g_cur_fn_is_prove = 0;
+static char g_cur_fn_prove_in_sym[64] = "";
 static int g_pass_secrets = 0;
 static int g_pass_untrusted = 0;
 static int g_pass_audit = 0;
@@ -1932,6 +1938,9 @@ static void reset_runtime_helpers(void) {
     rt_audit_record_off = -1;
     rt_audit_state_off = -1;
     rt_audit_zero_off = -1;
+    rt_v3_hot_patch_off = -1;
+    g_cur_fn_is_prove = 0;
+    g_cur_fn_prove_in_sym[0] = '\0';
     g_tx_depth = 0;
     g_within_depth = 0;
     g_retry_depth = 0;
@@ -3046,6 +3055,7 @@ static void prescan_functions(void) {
                 fn->entry_offset = -1;
                 fn->param_count = 0;
                 fn->ret_type = is_async_decl ? TYPE_TASK : TYPE_UNKNOWN;
+                fn->ret_explicit = 0;
                 fn->ret_struct_type[0] = '\0';
                 fn->ret_elem_type = TYPE_UNKNOWN;
                 fn->ret_elem_struct[0] = '\0';
@@ -3143,7 +3153,7 @@ static void prescan_functions(void) {
                         ptok++;
                         if (ptok < token_count && tokens[ptok].type == TOK_LBRACKET) ptok++;
                         while (ptok < token_count && tokens[ptok].type != TOK_RBRACKET && tokens[ptok].type != TOK_COLON && tokens[ptok].type != TOK_EOF) {
-                            if (tokens[ptok].type == TOK_IDENT) {
+                            if (tokens[ptok].type == TOK_IDENT || tokens[ptok].type == TOK_RAW) {
                                 const char *cn = tokens[ptok].text;
                                 if (strcmp(cn, "net") == 0 || strcmp(cn, "network") == 0) fn->capabilities |= CAP_NET;
                                 else if (strcmp(cn, "fs") == 0 || strcmp(cn, "file") == 0) fn->capabilities |= CAP_FS;
@@ -5129,6 +5139,31 @@ static void emit_simd_i32x8_mul(void) {
 static void emit_simd_f32_dot_fma(void) {
     static const uint8_t b[] = {0xC5, 0xFC, 0x57, 0xC0, 0x48, 0x31, 0xC9, 0x49, 0x89, 0xD0, 0x49, 0x83, 0xE0, 0xF8, 0x4C, 0x39, 0xC1, 0x7D, 0x11, 0xC5, 0xFC, 0x10, 0x0C, 0x8F, 0xC4, 0xE2, 0x75, 0xB8, 0x04, 0x8E, 0x48, 0x83, 0xC1, 0x08, 0xEB, 0xEA, 0xC4, 0xE3, 0x7D, 0x19, 0xC1, 0x01, 0xC5, 0xF8, 0x58, 0xC1, 0xC5, 0xFB, 0x7C, 0xC0, 0xC5, 0xFB, 0x7C, 0xC0, 0x48, 0x39, 0xD1, 0x7D, 0x10, 0xC5, 0xFA, 0x10, 0x0C, 0x8F, 0xC4, 0xE2, 0x71, 0xB9, 0x04, 0x8E, 0x48, 0xFF, 0xC1, 0xEB, 0xEB, 0xC5, 0xFA, 0x5A, 0xC0, 0xC4, 0xE1, 0xF9, 0x7E, 0xC0, 0xC5, 0xF8, 0x77};
     emit_mov_reg_reg(RDX, RAX);
+    emit_raw_bytes_n(b, sizeof(b));
+}
+
+static void emit_simd_matmul_q8(void) {
+    static const uint8_t b[] = {0x53,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x57,0x4D,0x31,0xD2,0x49,0x39,0xCA,0x0F,0x8D,0xAC,0x00,0x00,0x00,0x4D,0x89,0xD4,0x4D,0x0F,0xAF,0xE1,0x49,0x01,0xF4,0x4D,0x31,0xDB,0x4D,0x39,0xC3,0x0F,0x8D,0x8E,0x00,0x00,0x00,0x4D,0x89,0xDD,0x4D,0x0F,0xAF,0xE9,0x49,0x01,0xD5,0xC5,0xFD,0xEF,0xC0,0x4D,0x31,0xF6,0x4D,0x89,0xCF,0x49,0x83,0xE7,0xF0,0x4D,0x39,0xFE,0x7D,0x1B,0xC4,0x82,0x7D,0x20,0x0C,0x34,0xC4,0x82,0x7D,0x20,0x54,0x35,0x00,0xC5,0xF5,0xF5,0xCA,0xC5,0xFD,0xFE,0xC1,0x49,0x83,0xC6,0x10,0xEB,0xE0,0xC4,0xE3,0x7D,0x39,0xC1,0x01,0xC5,0xF9,0xFE,0xC1,0xC4,0xE2,0x79,0x02,0xC0,0xC4,0xE2,0x79,0x02,0xC0,0xC5,0xF9,0x7E,0xC0,0x48,0x63,0xD8,0x4D,0x39,0xCE,0x7D,0x1A,0x43,0x0F,0xBE,0x04,0x34,0x47,0x0F,0xBE,0x7C,0x35,0x00,0x41,0x0F,0xAF,0xC7,0x48,0x63,0xC0,0x48,0x01,0xC3,0x49,0xFF,0xC6,0xEB,0xE1,0xC4,0xE1,0xFA,0x2A,0xC3,0x4C,0x89,0xD0,0x49,0x0F,0xAF,0xC0,0x4C,0x01,0xD8,0xC5,0xFA,0x11,0x04,0x87,0x49,0xFF,0xC3,0xE9,0x69,0xFF,0xFF,0xFF,0x49,0xFF,0xC2,0xE9,0x4B,0xFF,0xFF,0xFF,0xC5,0xF8,0x77,0x58,0x41,0x5F,0x41,0x5E,0x41,0x5D,0x41,0x5C,0x5B};
+    emit_raw_bytes_n(b, sizeof(b));
+}
+
+static void emit_simd_matmul_q4(void) {
+    static const uint8_t b[] = {0x55,0x48,0x89,0xE5,0x53,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x57,0x4D,0x89,0xCF,0x49,0xD1,0xEF,0x4D,0x31,0xD2,0x49,0x39,0xCA,0x0F,0x8D,0x8D,0x00,0x00,0x00,0x4D,0x89,0xD4,0x4D,0x0F,0xAF,0xE7,0x49,0x01,0xF4,0x4D,0x31,0xDB,0x4D,0x39,0xC3,0x7D,0x73,0x4D,0x89,0xDD,0x4D,0x0F,0xAF,0xEF,0x49,0x01,0xD5,0x31,0xDB,0x4D,0x31,0xF6,0x4D,0x39,0xFE,0x7D,0x46,0x43,0x0F,0xB6,0x04,0x34,0x47,0x0F,0xB6,0x4C,0x35,0x00,0x51,0x89,0xC1,0xC1,0xE1,0x1C,0xC1,0xF9,0x1C,0x52,0x44,0x89,0xCA,0xC1,0xE2,0x1C,0xC1,0xFA,0x1C,0x0F,0xAF,0xCA,0x48,0x63,0xC9,0x48,0x01,0xCB,0xC1,0xE0,0x18,0xC1,0xF8,0x1C,0x41,0xC1,0xE1,0x18,0x41,0xC1,0xF9,0x1C,0x41,0x0F,0xAF,0xC1,0x48,0x63,0xC0,0x48,0x01,0xC3,0x5A,0x59,0x49,0xFF,0xC6,0xEB,0xB5,0xF3,0x48,0x0F,0x2A,0xC3,0x4C,0x89,0xD0,0x49,0x0F,0xAF,0xC0,0x4C,0x01,0xD8,0xF3,0x0F,0x11,0x04,0x87,0x49,0xFF,0xC3,0xEB,0x88,0x49,0xFF,0xC2,0xE9,0x6A,0xFF,0xFF,0xFF,0x58,0x41,0x5F,0x41,0x5E,0x41,0x5D,0x41,0x5C,0x5B,0x48,0x89,0xEC,0x5D};
+    emit_raw_bytes_n(b, sizeof(b));
+}
+
+static void emit_simd_rmsnorm_f32(void) {
+    static const uint8_t b[] = {0x48,0x89,0xF8,0x48,0x85,0xC9,0x7E,0x6C,0x0F,0x57,0xC0,0x4D,0x31,0xC0,0x49,0x39,0xC8,0x7D,0x13,0xF3,0x42,0x0F,0x10,0x0C,0x86,0xF3,0x0F,0x59,0xC9,0xF3,0x0F,0x58,0xC1,0x49,0xFF,0xC0,0xEB,0xE8,0xF3,0x48,0x0F,0x2A,0xC9,0xF3,0x0F,0x5E,0xC1,0x41,0xB9,0xAC,0xC5,0x27,0x37,0x66,0x41,0x0F,0x6E,0xD1,0xF3,0x0F,0x58,0xC2,0xF3,0x0F,0x51,0xC0,0x41,0xB9,0x00,0x00,0x80,0x3F,0x66,0x41,0x0F,0x6E,0xC9,0xF3,0x0F,0x5E,0xC8,0x4D,0x31,0xC0,0x49,0x39,0xC8,0x7D,0x1B,0xF3,0x42,0x0F,0x10,0x04,0x86,0xF3,0x0F,0x59,0xC1,0xF3,0x42,0x0F,0x59,0x04,0x82,0xF3,0x42,0x0F,0x11,0x04,0x87,0x49,0xFF,0xC0,0xEB,0xE0};
+    emit_raw_bytes_n(b, sizeof(b));
+}
+
+static void emit_simd_softmax_f32(void) {
+    static const uint8_t b[] = {0x48,0x89,0xF8,0x48,0x85,0xD2,0x0F,0x8E,0x24,0x01,0x00,0x00,0xF3,0x0F,0x10,0x3E,0x49,0xC7,0xC0,0x01,0x00,0x00,0x00,0x49,0x39,0xD0,0x7D,0x0F,0xF3,0x42,0x0F,0x10,0x04,0x86,0xF3,0x0F,0x5F,0xF8,0x49,0xFF,0xC0,0xEB,0xEC,0x0F,0x57,0xF6,0x4D,0x31,0xC0,0x49,0x39,0xD0,0x0F,0x8D,0xCA,0x00,0x00,0x00,0xF3,0x42,0x0F,0x10,0x04,0x86,0xF3,0x0F,0x5C,0xC7,0x41,0xB9,0x00,0x00,0xA0,0xC2,0x66,0x41,0x0F,0x6E,0xC9,0xF3,0x0F,0x5F,0xC1,0x41,0xB9,0x3B,0xAA,0xB8,0x3F,0x66,0x41,0x0F,0x6E,0xC9,0x0F,0x28,0xD0,0xF3,0x0F,0x59,0xD1,0xF3,0x44,0x0F,0x2D,0xCA,0xF3,0x41,0x0F,0x2A,0xD1,0x41,0xBA,0x18,0x72,0x31,0x3F,0x66,0x41,0x0F,0x6E,0xDA,0xF3,0x0F,0x59,0xD3,0xF3,0x0F,0x5C,0xC2,0x41,0xBA,0x89,0x88,0x08,0x3C,0x66,0x41,0x0F,0x6E,0xDA,0xF3,0x0F,0x59,0xD8,0x41,0xBA,0xAB,0xAA,0x2A,0x3D,0x66,0x41,0x0F,0x6E,0xE2,0xF3,0x0F,0x58,0xDC,0xF3,0x0F,0x59,0xD8,0x41,0xBA,0xAB,0xAA,0x2A,0x3E,0x66,0x41,0x0F,0x6E,0xE2,0xF3,0x0F,0x58,0xDC,0xF3,0x0F,0x59,0xD8,0x41,0xBA,0x00,0x00,0x00,0x3F,0x66,0x41,0x0F,0x6E,0xE2,0xF3,0x0F,0x58,0xDC,0xF3,0x0F,0x59,0xD8,0x41,0xBA,0x00,0x00,0x80,0x3F,0x66,0x41,0x0F,0x6E,0xE2,0xF3,0x0F,0x58,0xDC,0xF3,0x0F,0x59,0xD8,0xF3,0x0F,0x58,0xDC,0x41,0x83,0xC1,0x7F,0x41,0xC1,0xE1,0x17,0x66,0x41,0x0F,0x6E,0xE1,0xF3,0x0F,0x59,0xDC,0xF3,0x42,0x0F,0x11,0x1C,0x87,0xF3,0x0F,0x58,0xF3,0x49,0xFF,0xC0,0xE9,0x2D,0xFF,0xFF,0xFF,0x41,0xB9,0x00,0x00,0x80,0x3F,0x66,0x41,0x0F,0x6E,0xC9,0xF3,0x0F,0x5E,0xCE,0x4D,0x31,0xC0,0x49,0x39,0xD0,0x7D,0x15,0xF3,0x42,0x0F,0x10,0x04,0x87,0xF3,0x0F,0x59,0xC1,0xF3,0x42,0x0F,0x11,0x04,0x87,0x49,0xFF,0xC0,0xEB,0xE6};
+    emit_raw_bytes_n(b, sizeof(b));
+}
+
+static void emit_simd_silu_f32(void) {
+    static const uint8_t b[] = {0x48,0x89,0xF8,0x48,0x85,0xD2,0x0F,0x8E,0xF6,0x00,0x00,0x00,0x4D,0x31,0xC0,0x49,0x39,0xD0,0x0F,0x8D,0xEA,0x00,0x00,0x00,0xF3,0x42,0x0F,0x10,0x2C,0x86,0x41,0xB9,0x00,0x00,0x00,0x80,0x66,0x41,0x0F,0x6E,0xC1,0x0F,0x57,0xC5,0x41,0xB9,0x00,0x00,0xA0,0xC2,0x66,0x41,0x0F,0x6E,0xC9,0xF3,0x0F,0x5F,0xC1,0x41,0xB9,0x00,0x00,0xA0,0x42,0x66,0x41,0x0F,0x6E,0xC9,0xF3,0x0F,0x5D,0xC1,0x41,0xB9,0x3B,0xAA,0xB8,0x3F,0x66,0x41,0x0F,0x6E,0xC9,0x0F,0x28,0xD0,0xF3,0x0F,0x59,0xD1,0xF3,0x44,0x0F,0x2D,0xCA,0xF3,0x41,0x0F,0x2A,0xD1,0x41,0xBA,0x18,0x72,0x31,0x3F,0x66,0x41,0x0F,0x6E,0xDA,0xF3,0x0F,0x59,0xD3,0xF3,0x0F,0x5C,0xC2,0x41,0xBA,0x89,0x88,0x08,0x3C,0x66,0x41,0x0F,0x6E,0xDA,0xF3,0x0F,0x59,0xD8,0x41,0xBA,0xAB,0xAA,0x2A,0x3D,0x66,0x41,0x0F,0x6E,0xE2,0xF3,0x0F,0x58,0xDC,0xF3,0x0F,0x59,0xD8,0x41,0xBA,0xAB,0xAA,0x2A,0x3E,0x66,0x41,0x0F,0x6E,0xE2,0xF3,0x0F,0x58,0xDC,0xF3,0x0F,0x59,0xD8,0x41,0xBA,0x00,0x00,0x00,0x3F,0x66,0x41,0x0F,0x6E,0xE2,0xF3,0x0F,0x58,0xDC,0xF3,0x0F,0x59,0xD8,0x41,0xBA,0x00,0x00,0x80,0x3F,0x66,0x41,0x0F,0x6E,0xE2,0xF3,0x0F,0x58,0xDC,0xF3,0x0F,0x59,0xD8,0xF3,0x0F,0x58,0xDC,0x41,0x83,0xC1,0x7F,0x41,0xC1,0xE1,0x17,0x66,0x41,0x0F,0x6E,0xD1,0xF3,0x0F,0x59,0xDA,0xF3,0x0F,0x58,0xDC,0x0F,0x28,0xC5,0xF3,0x0F,0x5E,0xC3,0xF3,0x42,0x0F,0x11,0x04,0x87,0x49,0xFF,0xC0,0xE9,0x0D,0xFF,0xFF,0xFF};
     emit_raw_bytes_n(b, sizeof(b));
 }
 
@@ -11350,6 +11385,32 @@ static void ensure_rt_audit_record(void) {
     for (int i = 12; i >= 0; i--) emit_pop_reg(saved[i]);
     emit_byte(0xC3);
     patch_i32(skip, code_pos - (skip + 4));
+}
+
+static void ensure_rt_v3_hot_patch(void) {
+    if (rt_v3_hot_patch_off >= 0) return;
+    emit_byte(0xE9); int skip = code_pos; emit_i32(0);
+    rt_v3_hot_patch_off = code_pos;
+    static const uint8_t hp[] = {0x48,0x85,0xFF,0x74,0x60,0x66,0x81,0x3F,0x48,0xB8,0x75,0x1B,0x81,0x7F,0x0A,0x48,0x8B,0x00,0x48,0x75,0x12,0x66,0x81,0x7F,0x0E,0x85,0xC0,0x75,0x0A,0x48,0x8B,0x4F,0x02,0x48,0x89,0x31,0x31,0xC0,0xC3,0x57,0x56,0x48,0x89,0xF8,0x48,0x25,0x00,0xF0,0xFF,0xFF,0x48,0x89,0xC7,0x48,0xC7,0xC6,0x00,0x10,0x00,0x00,0x48,0xC7,0xC2,0x07,0x00,0x00,0x00,0xB8,0x0A,0x00,0x00,0x00,0x0F,0x05,0x5E,0x5F,0x48,0x85,0xC0,0x78,0x14,0xC6,0x07,0x48,0xC6,0x47,0x01,0xB8,0x48,0x89,0x77,0x02,0x66,0xC7,0x47,0x0A,0xFF,0xE0,0x31,0xC0,0xC3,0x48,0xC7,0xC0,0xFF,0xFF,0xFF,0xFF,0xC3};
+    emit_raw_bytes_n(hp, sizeof(hp));
+    patch_i32(skip, code_pos - (skip + 4));
+}
+
+static void emit_call_nth_named_fn(const char *fname, int argc) {
+    FunctionDef *fn = find_func(fname);
+    if (!fn) {
+        emit_xor_rax_rax();
+        return;
+    }
+    emit_mov_reg_imm32(R10, argc);
+    emit_mov_reg_imm32(R11, 0);
+    emit_byte(0xE8);
+    if (fn->entry_offset >= 0) {
+        emit_i32(fn->entry_offset - (code_pos + 4));
+    } else {
+        add_call_fixup(code_pos, fname);
+        emit_i32(0);
+    }
 }
 
 static void emit_wipe_secret_syms(const char *skip_name) {
@@ -19162,6 +19223,38 @@ static ValType parse_factor(void) {
             emit_load_string_addr(RBX, rt_audit_state_off);
             emit_byte(0x48); emit_byte(0x8B); emit_byte(0x43); emit_byte(0x08); // mov rax, [rbx+8]
             cur_vt = TYPE_INT;
+        } else if ((strcmp(name, "sql_bind") == 0 || strcmp(name, "sql_query") == 0) && peek_tok()->type == TOK_LPAREN) {
+            advance_tok();
+            parse_expr();
+            emit_push_reg(RAX);
+            int sargc = 0;
+            while (match_tok(TOK_COMMA)) {
+                parse_expr();
+                emit_push_reg(RAX);
+                sargc++;
+            }
+            match_tok(TOK_RPAREN);
+            int cap = (sargc > 4) ? sargc : 4;
+            emit_alloc_array_imm(cap, sargc);
+            emit_mov_reg_reg(RDX, RAX);
+            for (int k = sargc - 1; k >= 0; k--) {
+                emit_pop_reg(RAX);
+                emit_byte(0x48); emit_byte(0x89); emit_byte(0x82); emit_i32(8 + k * 8);
+            }
+            emit_pop_reg(RDI);
+            emit_mov_reg_reg(RSI, RDX);
+            emit_call_nth_named_fn("__nth_rt_sql_bind_arr", 2);
+            cur_vt = TYPE_STR;
+        } else if (strcmp(name, "hot_patch") == 0 && peek_tok()->type == TOK_LPAREN) {
+            advance_tok();
+            parse_expr(); emit_push_reg(RAX);
+            match_tok(TOK_COMMA);
+            parse_expr(); emit_mov_reg_reg(RSI, RAX);
+            emit_pop_reg(RDI);
+            match_tok(TOK_RPAREN);
+            ensure_rt_v3_hot_patch();
+            emit_call_rel32(rt_v3_hot_patch_off);
+            cur_vt = TYPE_INT;
         } else if ((strcmp(name, "udiv") == 0 || strcmp(name, "umod") == 0) && peek_tok()->type == TOK_LPAREN) {
             int is_mod = (strcmp(name, "umod") == 0);
             advance_tok();
@@ -19993,6 +20086,48 @@ static ValType parse_factor(void) {
                 parse_expr(); match_tok(TOK_RPAREN);
                 emit_pop_reg(RSI); emit_pop_reg(RDI);
                 emit_simd_f32_dot_fma(); cur_vt = TYPE_FLOAT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "matmul_q8") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_mov_reg_reg(R9, RAX);
+                emit_pop_reg(R8); emit_pop_reg(RCX); emit_pop_reg(RDX); emit_pop_reg(RSI); emit_pop_reg(RDI);
+                emit_simd_matmul_q8(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "matmul_q4") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_mov_reg_reg(R9, RAX);
+                emit_pop_reg(R8); emit_pop_reg(RCX); emit_pop_reg(RDX); emit_pop_reg(RSI); emit_pop_reg(RDI);
+                emit_simd_matmul_q4(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "rmsnorm_f32") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_mov_reg_reg(RCX, RAX);
+                emit_pop_reg(RDX); emit_pop_reg(RSI); emit_pop_reg(RDI);
+                emit_simd_rmsnorm_f32(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "softmax_f32") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_mov_reg_reg(RDX, RAX);
+                emit_pop_reg(RSI); emit_pop_reg(RDI);
+                emit_simd_softmax_f32(); cur_vt = TYPE_INT;
+            } else if (strcmp(name, "simd") == 0 && strcmp(method, "silu_f32") == 0) {
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
+                parse_expr(); match_tok(TOK_RPAREN);
+                emit_mov_reg_reg(RDX, RAX);
+                emit_pop_reg(RSI); emit_pop_reg(RDI);
+                emit_simd_silu_f32(); cur_vt = TYPE_INT;
             } else if (strcmp(name, "simd") == 0 && strcmp(method, "f32x8_sub") == 0) {
                 parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
                 parse_expr(); emit_push_reg(RAX); match_tok(TOK_COMMA);
@@ -26004,6 +26139,70 @@ static void parse_statement(int depth) {
         return;
     }
 
+    /* NTH v3 Feature 1: leash(net=[...], fs_read=[...], fs_write=[...], max_ms=N, allow_exec=0): */
+    if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "leash") == 0 && peek_tok2()->type == TOK_LPAREN) {
+        int l_col = peek_tok()->col;
+        advance_tok(); advance_tok(); // leash (
+        int64_t l_max_ms = 0;
+        int depth_p = 1;
+        while (cur_tok < token_count && depth_p > 0) {
+            if (tokens[cur_tok].type == TOK_LPAREN) depth_p++;
+            else if (tokens[cur_tok].type == TOK_RPAREN) { depth_p--; if (depth_p == 0) break; }
+            else if (depth_p == 1 && tokens[cur_tok].type == TOK_IDENT && strcmp(tokens[cur_tok].text, "max_ms") == 0 &&
+                     cur_tok + 2 < token_count && tokens[cur_tok + 1].type == TOK_EQ && tokens[cur_tok + 2].type == TOK_NUMBER) {
+                l_max_ms = strtoll(tokens[cur_tok + 2].text, NULL, 10);
+            }
+            cur_tok++;
+        }
+        match_tok(TOK_RPAREN);
+        match_tok(TOK_COLON);
+        skip_newlines();
+        emit_mov_reg_imm64(RDI, l_max_ms);
+        emit_call_nth_named_fn("__nth_rt_leash_enter", 1);
+        parse_block(peek_tok()->line, l_col);
+        emit_call_nth_named_fn("__nth_rt_leash_exit", 0);
+        return;
+    }
+
+    /* NTH v3 Feature 7: record "file.nthrec": ... */
+    if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "record") == 0 && peek_tok2()->type == TOK_STRING) {
+        int r_col = peek_tok()->col;
+        advance_tok();
+        const char *rec_path = tok_text(advance_tok());
+        match_tok(TOK_COLON);
+        skip_newlines();
+        int rstr_off = add_string_literal(rec_path);
+        emit_load_string_addr(RDI, rstr_off);
+        emit_call_nth_named_fn("__nth_rt_rec_enter", 1);
+        parse_block(peek_tok()->line, r_col);
+        emit_call_nth_named_fn("__nth_rt_rec_exit", 0);
+        return;
+    }
+
+    /* NTH v3 Feature 2: RAM-encrypted variable: vault name [: type] = expr */
+    if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "vault") == 0 &&
+        peek_tok2()->type == TOK_IDENT && peek_tok2()->line == peek_tok()->line &&
+        (cur_tok + 2 < token_count) && tokens[cur_tok + 2].line == peek_tok()->line &&
+        (tokens[cur_tok + 2].type == TOK_EQ || tokens[cur_tok + 2].type == TOK_COLON)) {
+        int save_v = cur_tok;
+        advance_tok();
+        Token *vname_tok = advance_tok();
+        if (match_tok(TOK_COLON) && peek_tok()->type == TOK_IDENT) {
+            advance_tok();
+            if (peek_tok()->type == TOK_IDENT && peek_tok()->line == tokens[cur_tok - 1].line) advance_tok();
+        }
+        if (match_tok(TOK_EQ)) {
+            parse_expr();
+            emit_mov_reg_reg(RDI, RAX);
+            emit_call_nth_named_fn("vault_seal", 1);
+            Symbol *s = get_or_alloc_var_sym(vname_tok->text);
+            if (s) { s->type = TYPE_INT; s->width = 0; s->is_unsigned = 0; }
+            emit_store_sym(s);
+            return;
+        }
+        cur_tok = save_v;
+    }
+
     /* Feature 3: Contextual domain-locked secret: secret["host"] name [: type] = expr */
     if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "secret") == 0 &&
         peek_tok2()->type == TOK_LBRACKET && (cur_tok + 4 < token_count) &&
@@ -28514,10 +28713,23 @@ static void parse_statement(int depth) {
            (strcmp(peek_tok()->text, "__attr_naked") == 0 ||
             strcmp(peek_tok()->text, "__attr_interrupt") == 0 ||
             strcmp(peek_tok()->text, "__attr_interrupt_err") == 0 ||
-            strcmp(peek_tok()->text, "__attr_c_abi") == 0)) {
+            strcmp(peek_tok()->text, "__attr_c_abi") == 0 ||
+            strcmp(peek_tok()->text, "__attr_no_heap") == 0 ||
+            strcmp(peek_tok()->text, "__attr_max_alloc") == 0)) {
         if (strcmp(peek_tok()->text, "__attr_naked") == 0) is_naked_fn = 1;
         else if (strcmp(peek_tok()->text, "__attr_interrupt_err") == 0) is_interrupt_err_fn = 1;
         else if (strcmp(peek_tok()->text, "__attr_c_abi") == 0) is_c_abi_fn = 1;
+        else if (strcmp(peek_tok()->text, "__attr_no_heap") == 0) { /* verified statically */ }
+        else if (strcmp(peek_tok()->text, "__attr_max_alloc") == 0) {
+            advance_tok();
+            if (match_tok(TOK_LPAREN)) {
+                while (peek_tok()->type != TOK_RPAREN && peek_tok()->type != TOK_EOF) advance_tok();
+                match_tok(TOK_RPAREN);
+            }
+            skip_newlines();
+            fn_tok_idx = cur_tok;
+            continue;
+        }
         else is_interrupt_fn = 1;
         advance_tok();
         skip_newlines();
@@ -28528,22 +28740,31 @@ static void parse_statement(int depth) {
     int is_once_fn = 0;
     int is_audit_fn = 0;
     int is_det_fn = 0;
+    int is_ct_fn = 0;
+    int is_prove_fn = 0;
+    int is_live_fn = 0;
     int save_fn_mod = cur_tok;
     while (peek_tok()->type == TOK_IDENT &&
            (strcmp(peek_tok()->text, "once") == 0 ||
             strcmp(peek_tok()->text, "audit") == 0 ||
-            strcmp(peek_tok()->text, "deterministic") == 0)) {
+            strcmp(peek_tok()->text, "deterministic") == 0 ||
+            strcmp(peek_tok()->text, "constant_time") == 0 ||
+            strcmp(peek_tok()->text, "prove") == 0 ||
+            strcmp(peek_tok()->text, "live") == 0)) {
         if (strcmp(peek_tok()->text, "once") == 0) is_once_fn = 1;
         else if (strcmp(peek_tok()->text, "audit") == 0) is_audit_fn = 1;
         else if (strcmp(peek_tok()->text, "deterministic") == 0) is_det_fn = 1;
+        else if (strcmp(peek_tok()->text, "constant_time") == 0) is_ct_fn = 1;
+        else if (strcmp(peek_tok()->text, "prove") == 0) is_prove_fn = 1;
+        else if (strcmp(peek_tok()->text, "live") == 0) is_live_fn = 1;
         advance_tok();
     }
     if (peek_tok()->type != TOK_MK && peek_tok()->type != TOK_ASYNC &&
         !(peek_tok()->type == TOK_IDENT && (strcmp(peek_tok()->text, "fn") == 0 || strcmp(peek_tok()->text, "unsafe") == 0))) {
-        is_once_fn = 0; is_audit_fn = 0; is_det_fn = 0;
+        is_once_fn = 0; is_audit_fn = 0; is_det_fn = 0; is_ct_fn = 0; is_prove_fn = 0; is_live_fn = 0;
         cur_tok = save_fn_mod;
     }
-    (void)is_det_fn;
+    (void)is_det_fn; (void)is_ct_fn;
     if (peek_tok()->type == TOK_IDENT && strcmp(peek_tok()->text, "unsafe") == 0 &&
         (peek_tok2()->type == TOK_MK || peek_tok2()->type == TOK_ASYNC ||
          (peek_tok2()->type == TOK_IDENT && strcmp(peek_tok2()->text, "fn") == 0))) {
@@ -28662,7 +28883,7 @@ static void parse_statement(int depth) {
             fn_caps = 0;
             int has_bracket = match_tok(TOK_LBRACKET);
             while (peek_tok()->type != TOK_RBRACKET && peek_tok()->type != TOK_COLON && peek_tok()->type != TOK_EOF) {
-                if (peek_tok()->type == TOK_IDENT) {
+                if (peek_tok()->type == TOK_IDENT || peek_tok()->type == TOK_RAW) {
                     const char *cname = advance_tok()->text;
                     if (strcmp(cname, "net") == 0 || strcmp(cname, "network") == 0) fn_caps |= CAP_NET;
                     else if (strcmp(cname, "fs") == 0 || strcmp(cname, "file") == 0) fn_caps |= CAP_FS;
@@ -28749,6 +28970,15 @@ static void parse_statement(int depth) {
         if (flag_cfi && !is_naked_fn) {
             emit_byte(0xF3); emit_byte(0x0F); emit_byte(0x1E); emit_byte(0xFA); // endbr64
         }
+        if (is_live_fn && !is_nested && !is_naked_fn) {
+            uint8_t z8_live[8] = {0};
+            int live_slot_off = add_bytes(z8_live, 8);
+            emit_load_string_addr(RAX, live_slot_off); // movabs rax, slot_vaddr (10B)
+            emit_byte(0x48); emit_byte(0x8B); emit_byte(0x00); // mov rax, [rax]
+            emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0); // test rax, rax
+            emit_byte(0x74); emit_byte(0x02);                   // jz +2
+            emit_byte(0xFF); emit_byte(0xE0);                   // jmp rax
+        }
         FunctionDef *fn = NULL;
         if (!is_nested) {
             fn = find_func(fname);
@@ -28756,6 +28986,7 @@ static void parse_statement(int depth) {
                 fn = &func_table[func_count++];
                 snprintf(fn->name, sizeof(fn->name), "%s", fname);
                 fn->ret_type = TYPE_UNKNOWN;
+                fn->ret_explicit = 0;
                 fn->ret_width = 0;
                 fn->ret_unsigned = 0;
                 fn->ret_struct_type[0] = '\0';
@@ -28789,6 +29020,7 @@ static void parse_statement(int depth) {
                 else if (is_async_kw) fn->ret_type = TYPE_TASK;
                 else if (annot_ret != TYPE_UNKNOWN) {
                     fn->ret_type = annot_ret;
+                    fn->ret_explicit = 1;
                     fn->ret_width = annot_ret_w;
                     fn->ret_unsigned = annot_ret_u;
                     if (annot_ret == TYPE_STRUCT && annot_ret_struct[0]) {
@@ -28796,7 +29028,7 @@ static void parse_statement(int depth) {
                     }
                 }
                 if (!is_gen && !is_async_kw && !is_naked_fn && !is_interrupt_fn && !is_interrupt_err_fn &&
-                    !is_c_abi_fn && !flag_shared_lib &&
+                    !is_c_abi_fn && !flag_shared_lib && !is_live_fn && !is_prove_fn && !is_once_fn && !is_audit_fn &&
                     !need_meta && param_count <= 4 && vararg_idx < 0 &&
                     strcmp(fn->name, fname) == 0 &&
                     (annot_ret == TYPE_UNKNOWN || (annot_ret == TYPE_INT && (annot_ret_w == 0 || annot_ret_w == 8)))) {
@@ -29377,6 +29609,30 @@ static void parse_statement(int depth) {
             emit_load_string_addr(RDI, fn_str_off);
             emit_call_rel32(rt_audit_record_off);
         }
+        int prev_is_prove = g_cur_fn_is_prove;
+        char prev_prove_sym[64];
+        snprintf(prev_prove_sym, sizeof(prev_prove_sym), "%s", g_cur_fn_prove_in_sym);
+        g_cur_fn_is_prove = is_prove_fn ? 1 : 0;
+        if (is_prove_fn) {
+            snprintf(g_cur_fn_prove_in_sym, sizeof(g_cur_fn_prove_in_sym), "__nth_prove_in_%d", loop_id_counter++);
+            Symbol *pin_s = get_or_alloc_var_sym(g_cur_fn_prove_in_sym);
+            emit_mov_reg_imm64(RAX, 0x517CC1B727220A95ULL);
+            emit_store_sym(pin_s);
+            for (int p = 0; p < param_count; p++) {
+                Symbol *ps = find_symbol(pspecs[p].name);
+                if (ps) {
+                    emit_load_sym(ps);
+                    emit_mov_reg_reg(RCX, RAX);
+                    emit_load_sym(pin_s);
+                    emit_mov_reg_imm64(RDX, 1315423911ULL);
+                    emit_byte(0x48); emit_byte(0x0F); emit_byte(0xAF); emit_byte(0xC2); // imul rax, rdx
+                    emit_byte(0x48); emit_byte(0x31); emit_byte(0xC8); // xor rax, rcx
+                    emit_store_sym(pin_s);
+                }
+            }
+        } else {
+            g_cur_fn_prove_in_sym[0] = '\0';
+        }
         int fn_body_col = (peek_tok()->type != TOK_EOF) ? peek_tok()->col : (eff_depth + 4);
         if (fn_body_col <= eff_depth) fn_body_col = eff_depth + 4;
         while (peek_tok()->type != TOK_EOF) {
@@ -29422,6 +29678,19 @@ static void parse_statement(int depth) {
             }
         }
         emit_wipe_secret_syms(NULL);
+        if (g_cur_fn_is_prove && fn) {
+            emit_push_reg(RAX);
+            int pfn_off = add_string_literal(fn->name);
+            emit_load_string_addr(RDI, pfn_off);
+            Symbol *pin_s = find_symbol(g_cur_fn_prove_in_sym);
+            if (pin_s) { emit_load_sym(pin_s); emit_mov_reg_reg(RSI, RAX); }
+            else { emit_mov_reg_imm32(RSI, 0); }
+            emit_byte(0x48); emit_byte(0x8B); emit_byte(0x14); emit_byte(0x24); // mov rdx, [rsp]
+            emit_call_nth_named_fn("__nth_rt_prove_record", 3);
+            emit_pop_reg(RAX);
+        }
+        g_cur_fn_is_prove = prev_is_prove;
+        snprintf(g_cur_fn_prove_in_sym, sizeof(g_cur_fn_prove_in_sym), "%s", prev_prove_sym);
         if (is_naked_fn) {
             /* Naked functions emit no automatic epilogue; user inline asm handles return. */
         } else if (is_interrupt_err_fn) {
@@ -29591,6 +29860,17 @@ static void parse_statement(int depth) {
         }
         if (in_function) {
             emit_wipe_secret_syms(give_ident[0] ? give_ident : NULL);
+            if (g_cur_fn_is_prove && cur_func_def) {
+                emit_push_reg(RAX);
+                int pfn_off = add_string_literal(cur_func_def->name);
+                emit_load_string_addr(RDI, pfn_off);
+                Symbol *pin_s = find_symbol(g_cur_fn_prove_in_sym);
+                if (pin_s) { emit_load_sym(pin_s); emit_mov_reg_reg(RSI, RAX); }
+                else { emit_mov_reg_imm32(RSI, 0); }
+                emit_byte(0x48); emit_byte(0x8B); emit_byte(0x14); emit_byte(0x24); // mov rdx, [rsp]
+                emit_call_nth_named_fn("__nth_rt_prove_record", 3);
+                emit_pop_reg(RAX);
+            }
             emit_deferred_actions(in_function);
             if (cur_func_def && cur_func_def->is_generator) {
                 emit_byte(0x49); emit_byte(0x89); emit_byte(0x44); emit_byte(0x24); emit_byte(0x18);
@@ -35313,6 +35593,44 @@ static int compile_single_target(const char *src_file, CompilationTarget target,
     reset_tokens();
     tokenize_file(src_file);
 
+    /* NTH v3: Pre-inject Pure-NTH v3 runtime library only when v3 keywords/builtins are used */
+    if (!flag_no_std && target != TARGET_KERNEL) {
+        int need_v3 = 0, has_v3_rt = 0;
+        for (int ti = 0; ti < token_count; ti++) {
+            if (tokens[ti].type != TOK_IDENT) continue;
+            const char *tx = tokens[ti].text;
+            if (strcmp(tx, "__nth_rt_leash_enter") == 0) { has_v3_rt = 1; break; }
+            if (strcmp(tx, "leash") == 0 || strcmp(tx, "vault") == 0 || strcmp(tx, "ct_eq") == 0 ||
+                strcmp(tx, "ct_select") == 0 || strcmp(tx, "prove") == 0 || strcmp(tx, "sql_bind") == 0 ||
+                strcmp(tx, "sql_query") == 0 || strcmp(tx, "sql_escape") == 0 || strcmp(tx, "record") == 0 ||
+                strcmp(tx, "rec_input") == 0 || strcmp(tx, "rec_event") == 0 || strcmp(tx, "prove_last_receipt") == 0 ||
+                strcmp(tx, "prove_verify") == 0 || strcmp(tx, "vault_seal") == 0 || strcmp(tx, "vault_open") == 0 ||
+                strcmp(tx, "vault_verify") == 0 || strcmp(tx, "vault_wipe") == 0 || strcmp(tx, "vault_raw_ptr") == 0 ||
+                strcmp(tx, "leash_check_time") == 0 || strcmp(tx, "leash_check_net") == 0 ||
+                strcmp(tx, "leash_check_path") == 0 || strcmp(tx, "leash_violated") == 0) {
+                need_v3 = 1;
+            }
+        }
+        if (need_v3 && !has_v3_rt) {
+            char v3_path[1024] = "src_nth/runtime/rt_v3.nth";
+            if (access(v3_path, R_OK) != 0) {
+                char exep[1024];
+                ssize_t el = readlink("/proc/self/exe", exep, sizeof(exep) - 1);
+                if (el > 0) {
+                    exep[el] = '\0';
+                    char *sl = strrchr(exep, '/');
+                    if (sl) { *sl = '\0'; snprintf(v3_path, sizeof(v3_path), "%.900s/src_nth/runtime/rt_v3.nth", exep); }
+                }
+            }
+            if (access(v3_path, R_OK) == 0) {
+                imported_file_count = 0;
+                reset_tokens();
+                tokenize_file(v3_path);
+                tokenize_file(src_file);
+            }
+        }
+    }
+
     tokens[token_count].type = TOK_EOF;
     tokens[token_count].long_text = NULL;
     tokens[token_count].line = 1;
@@ -36367,6 +36685,19 @@ int main(int argc, char **argv) {
         }
         if (!bpath) { fprintf(stderr, "Usage: ./nth inspect [--json] <binary>\n"); return 1; }
         return cmd_inspect(bpath, jmode);
+    }
+    if (strcmp(argv[1], "replay") == 0) {
+        if (argc < 4) { fprintf(stderr, "Usage: ./nth replay <file.nthrec> <binary>\n"); return 1; }
+        setenv("NTH_REPLAY_FILE", argv[2], 1);
+        pid_t rpid = fork();
+        if (rpid == 0) {
+            execvp(argv[3], &argv[3]);
+            perror("execvp");
+            exit(1);
+        }
+        int rst = 0; waitpid(rpid, &rst, 0);
+        if (WIFEXITED(rst)) return WEXITSTATUS(rst);
+        return 1;
     }
     if (strcmp(argv[1], "check") == 0) {
         const char *chk_file = NULL;

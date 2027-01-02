@@ -244,6 +244,9 @@ fn compile_pipeline(source_path: str, output_path: str, target_name: str, opt_le
     return 0
 
 fn cli_exec_binary(bin_path: str): int:
+    return cli_exec_binary_with_env(bin_path, "")
+
+fn cli_exec_binary_with_env(bin_path: str, env_entry: str): int:
     exec_p = bin_path
     if len(exec_p) > 0 and (exec_p[0] & 255) != 47 and (exec_p[0] & 255) != 46:
         exec_p = "./" + exec_p
@@ -252,8 +255,12 @@ fn cli_exec_binary(bin_path: str): int:
         argv = raw.alloc(16)
         pkg_poke_u64(argv, exec_p)
         pkg_poke_u64(argv + 8, 0)
-        envp = raw.alloc(8)
-        pkg_poke_u64(envp, 0)
+        envp = raw.alloc(16)
+        if env_entry != "":
+            pkg_poke_u64(envp, env_entry)
+            pkg_poke_u64(envp + 8, 0)
+        else:
+            pkg_poke_u64(envp, 0)
         syscall(59, exec_p, argv, envp, 0, 0)
         exit(127)
         return 127
@@ -478,6 +485,11 @@ fn cli_dispatch(args_list: array): int:
         return 0
     elif cfg.command == "inspect":
         return cli_cmd_inspect(cfg.input_file, cli_arg_json_diag())
+    elif cfg.command == "replay":
+        if cfg.input_file == "" or len(cfg.extra_args) == 0:
+            print("Usage: ./nth-modular replay <file.nthrec> <binary>")
+            return 1
+        return cli_exec_binary_with_env(cfg.extra_args[0], "NTH_REPLAY_FILE=" + cfg.input_file)
     elif cfg.command == "lsp":
         rc = lsp_start_daemon()
         return rc

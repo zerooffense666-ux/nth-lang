@@ -986,7 +986,7 @@ fn ir_is_expr_str(e: AstNode): int:
                 return 1
     elif k == AST_EXPR_CALL:
         cname = ast_get_name(e)
-        if ir_str_eq(cname, "str") == 1 or ir_str_eq(cname, "chr") == 1 or ir_str_eq(cname, "ask") == 1 or ir_str_eq(cname, "file.read") == 1 or ir_str_eq(cname, "json.stringify") == 1 or ir_str_eq(cname, "ffi.calls") == 1 or ir_str_eq(cname, "ffi.error") == 1 or ir_str_eq(cname, "redact") == 1 or ir_str_eq(cname, "sanitize") == 1 or ir_str_eq(cname, "audit_last_hash") == 1:
+        if ir_str_eq(cname, "str") == 1 or ir_str_eq(cname, "chr") == 1 or ir_str_eq(cname, "ask") == 1 or ir_str_eq(cname, "file.read") == 1 or ir_str_eq(cname, "json.stringify") == 1 or ir_str_eq(cname, "ffi.calls") == 1 or ir_str_eq(cname, "ffi.error") == 1 or ir_str_eq(cname, "redact") == 1 or ir_str_eq(cname, "sanitize") == 1 or ir_str_eq(cname, "audit_last_hash") == 1 or ir_str_eq(cname, "sql_bind") == 1 or ir_str_eq(cname, "sql_query") == 1 or ir_str_eq(cname, "sql_escape") == 1 or ir_str_eq(cname, "vault_open") == 1 or ir_str_eq(cname, "prove_last_receipt") == 1:
             return 1
         if ir_str_eq(cname, "declassify") == 1 and len(e.args) > 0:
             return ir_is_expr_str(e.args[0])
@@ -1205,7 +1205,7 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
         ir_emit(ir, IR_CONST_STR, v, -1, -1, 0, s_val, "", expr.line)
         return v
 
-    // Identifier / variable read
+    // Identifier / variable read (also supports bare function pointer lookup for live/hot_patch)
     if expr.kind == AST_EXPR_IDENT:
         id_name = ast_get_name(expr)
         if ir_str_eq(id_name, "None") == 1 and ir_str_in_list(g_cur_fn_vars, "None") == 0 and ir_str_in_list(g_assigned_vars, "None") == 0:
@@ -1217,6 +1217,9 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
             ir_emit_call(ir, nb_v, "__nth_rt_make_box", [nt_v, nz_v], expr.line)
             return nb_v
         v = ir_alloc_vreg(ir)
+        if ir_str_in_list(g_cur_fn_vars, id_name) == 0 and ir_str_in_list(g_assigned_vars, id_name) == 0 and ir_find_fn_meta(id_name) >= 0:
+            ir_emit(ir, IR_ADDR_OF, v, -1, -1, 0, "__nth_fn:" + id_name, "", expr.line)
+            return v
         ir_emit(ir, IR_LOAD_VAR, v, -1, -1, 0, id_name, "", expr.line)
         mi = ir_find_var_meta(id_name)
         if mi >= 0:
@@ -1920,6 +1923,24 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
             dest_v = ir_alloc_vreg(ir)
             inst = NthIRInst(IR_RAW_FREE, dest_v, ptr_v, sz_v, [], 0, "", "", [], expr.line)
             ir_emit_inst(ir, inst)
+            return dest_v
+
+        // Builtin sql_bind(tmpl, arg1, ...) / sql_query(tmpl, arg1, ...)
+        if (ir_str_eq(call_name, "sql_bind") == 1 or ir_str_eq(call_name, "sql_query") == 1) and len(expr.args) > 0:
+            tmpl_v = ir_lower_expr(ir, expr.args[0], symtab)
+            sarg_regs = []
+            si_sq = 1
+            while si_sq < len(expr.args):
+                sv_sq = ir_lower_expr(ir, expr.args[si_sq], symtab)
+                sarg_regs.append(sv_sq)
+                si_sq = si_sq + 1
+            arr_sq = ir_alloc_vreg(ir)
+            ir_emit_inst(ir, NthIRInst(IR_ARRAY_NEW, arr_sq, -1, -1, sarg_regs, len(sarg_regs), "", "", [], expr.line))
+            dest_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, dest_v, "__nth_rt_sql_bind_arr", [tmpl_v, arr_sq], expr.line)
+            g_last_expr_w = 0
+            g_last_expr_u = 0
+            g_last_expr_f = 0
             return dest_v
 
         // Builtin os.alloc(sz) / os_alloc(sz)
@@ -2966,12 +2987,13 @@ fn ir_lower_par_for_stmt(ir: NthIRProgram, stmt: AstNode, symtab: SymbolTable):
     ir_emit_label(ir, pf_end, stmt.line)
 
 fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: SymbolTable):
-    global AST_STMT_ASSIGN, AST_STMT_RETURN, AST_STMT_IF, AST_STMT_WHILE, AST_STMT_FOR, AST_STMT_PAR_FOR, AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_EXPR, AST_STMT_PRINT, AST_STMT_MATCH, AST_STMT_TRY, AST_STMT_UNSAFE, AST_STMT_REFINE, AST_STMT_TRANSACT, AST_STMT_ROLLBACK, AST_STMT_WITHIN, AST_STMT_RETRY, AST_STMT_FAIL, AST_STMT_EPHEMERAL, AST_MATCH_CASE, AST_MATCH_DEFAULT, AST_CATCH, AST_EXPR_INDEX, AST_EXPR_MEMBER, AST_EXPR_LIT_STR, AST_EXPR_IDENT, AST_EXPR_CALL, AST_EXPR_LAMBDA, AST_EXPR_YIELD
-    global IR_NOP, IR_LOAD_VAR, IR_STORE_VAR, IR_RET, IR_JUMP_IF_NOT, IR_JUMP, IR_JUMP_IF, IR_CMP_EQ, IR_CMP_LT, IR_CMP_LE, IR_CMP_GT, IR_CMP_GE, IR_ADD, IR_SUB, IR_MUL, IR_DIV, IR_ARRAY_SET, IR_MEMBER_SET, IR_PRINT_STR, IR_PRINT_INT, IR_PRINT_FLOAT, IR_PRINT_NL, IR_FUNC_BEGIN, IR_FUNC_END, IR_CONST_INT, IR_UNSAFE_BEGIN, IR_UNSAFE_END, IR_SCOPE_ENTER, IR_SCOPE_EXIT, IR_PANIC
+    global AST_STMT_ASSIGN, AST_STMT_RETURN, AST_STMT_IF, AST_STMT_WHILE, AST_STMT_FOR, AST_STMT_PAR_FOR, AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_EXPR, AST_STMT_PRINT, AST_STMT_MATCH, AST_STMT_TRY, AST_STMT_UNSAFE, AST_STMT_REFINE, AST_STMT_TRANSACT, AST_STMT_ROLLBACK, AST_STMT_WITHIN, AST_STMT_RETRY, AST_STMT_FAIL, AST_STMT_EPHEMERAL, AST_STMT_LEASH, AST_STMT_RECORD, AST_STMT_VAULT, AST_MATCH_CASE, AST_MATCH_DEFAULT, AST_CATCH, AST_EXPR_INDEX, AST_EXPR_MEMBER, AST_EXPR_LIT_STR, AST_EXPR_IDENT, AST_EXPR_CALL, AST_EXPR_LAMBDA, AST_EXPR_YIELD
+    global IR_NOP, IR_LOAD_VAR, IR_STORE_VAR, IR_RET, IR_JUMP_IF_NOT, IR_JUMP, IR_JUMP_IF, IR_CMP_EQ, IR_CMP_LT, IR_CMP_LE, IR_CMP_GT, IR_CMP_GE, IR_ADD, IR_SUB, IR_MUL, IR_DIV, IR_ARRAY_SET, IR_MEMBER_SET, IR_PRINT_STR, IR_PRINT_INT, IR_PRINT_FLOAT, IR_PRINT_NL, IR_FUNC_BEGIN, IR_FUNC_END, IR_CONST_INT, IR_CONST_STR, IR_UNSAFE_BEGIN, IR_UNSAFE_END, IR_SCOPE_ENTER, IR_SCOPE_EXIT, IR_PANIC
     global IR_CAST_WIDTH, IR_ITOF, IR_FTOI, IR_F32_ROUND, IR_WRAP_ADD, IR_LOAD_MEM64, IR_STORE_MEM8, IR_STORE_MEM16, IR_STORE_MEM32, IR_STORE_MEM64, IR_RAW_ALLOC, IR_TRY_ENTER, IR_TRY_EXIT, IR_SPAWN, IR_SYSCALL, TOK_PLUS
     global g_fn_post_contracts, g_last_expr_w, g_last_expr_u, g_last_expr_f, g_last_expr_gen, g_var_meta_w, g_var_meta_u, g_var_meta_f
     global g_cur_fn_ret_w, g_cur_fn_ret_u, g_cur_fn_ret_f, g_cur_fn_is_async, g_cur_fn_is_gen, g_cur_gen_name, g_cur_gen_vars, g_cur_gen_yield_cnt, g_ir_has_weak, g_cur_fn_weak_scope
     global g_cur_fn_vars, g_cur_fn_secret_vars, g_next_tx_id, g_tx_rb_vars, g_tx_end_lbls, g_tx_snap_vars, g_tx_orig_vars, g_next_within_id, g_within_dl_vars, g_within_to_vars, g_within_end_lbls, g_next_retry_id, g_retry_fail_vars, g_retry_end_lbls, g_pending_par_lbls, g_pending_par_nodes, g_pending_par_caps, g_next_par_id
+    global g_cur_fn_is_prove, g_cur_fn_prove_name, g_cur_fn_prove_in_var
 
     // Yield statement inside generator
     if stmt.kind == AST_EXPR_YIELD:
@@ -3228,6 +3250,17 @@ fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Symbol
             skip_wipe_v = ast_get_name(stmt.right_node[0])
         if len(g_cur_fn_secret_vars) > 0:
             ir_emit_wipe_secrets(ir, 0, skip_wipe_v, stmt.line)
+        if g_cur_fn_is_prove == 1:
+            pfn_rv = ir_alloc_vreg(ir)
+            ir_emit(ir, IR_CONST_STR, pfn_rv, -1, -1, 0, g_cur_fn_prove_name, "", stmt.line)
+            pin_rv = ir_alloc_vreg(ir)
+            ir_emit(ir, IR_LOAD_VAR, pin_rv, -1, -1, 0, g_cur_fn_prove_in_var, "", stmt.line)
+            pout_rv = ret_v
+            if pout_rv < 0:
+                pout_rv = ir_alloc_vreg(ir)
+                ir_emit_imm(ir, IR_CONST_INT, pout_rv, 0, stmt.line)
+            pdrop_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, pdrop_v, "__nth_rt_prove_record", [pfn_rv, pin_rv, pout_rv], stmt.line)
         if g_cur_fn_weak_scope == 1:
             wd_v = ir_alloc_vreg(ir)
             ir_emit_call(ir, wd_v, "__nth_weak_scope_exit", [], stmt.line)
@@ -3623,6 +3656,44 @@ fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Symbol
             fbi = fbi + 1
         ir_emit_label(ir, r_done, stmt.line)
 
+    // NTH v3: leash(...) sandbox block
+    elif stmt.kind == AST_STMT_LEASH:
+        lms_v = ir_alloc_vreg(ir)
+        ir_emit_imm(ir, IR_CONST_INT, lms_v, stmt.val_int, stmt.line)
+        lent_v = ir_alloc_vreg(ir)
+        ir_emit_call(ir, lent_v, "__nth_rt_leash_enter", [lms_v], stmt.line)
+        li_b = 0
+        while li_b < len(stmt.then_branch):
+            ir_lower_stmt(ir, stmt.then_branch[li_b], loops, symtab)
+            li_b = li_b + 1
+        lex_v = ir_alloc_vreg(ir)
+        ir_emit_call(ir, lex_v, "__nth_rt_leash_exit", [], stmt.line)
+
+    // NTH v3: record "file.nthrec": flight recorder block
+    elif stmt.kind == AST_STMT_RECORD:
+        rpath_v = ir_alloc_vreg(ir)
+        ir_emit(ir, IR_CONST_STR, rpath_v, -1, -1, 0, stmt.val_str, "", stmt.line)
+        rent_v = ir_alloc_vreg(ir)
+        ir_emit_call(ir, rent_v, "__nth_rt_rec_enter", [rpath_v], stmt.line)
+        ri_b = 0
+        while ri_b < len(stmt.then_branch):
+            ir_lower_stmt(ir, stmt.then_branch[ri_b], loops, symtab)
+            ri_b = ri_b + 1
+        rex_v = ir_alloc_vreg(ir)
+        ir_emit_call(ir, rex_v, "__nth_rt_rec_exit", [], stmt.line)
+
+    // NTH v3: vault RAM-encrypted variable declaration
+    elif stmt.kind == AST_STMT_VAULT:
+        vname_t = stmt.name
+        ir_track_var(vname_t)
+        vrhs_v = ir_alloc_vreg(ir)
+        ir_emit_imm(ir, IR_CONST_INT, vrhs_v, 0, stmt.line)
+        if len(stmt.right_node) > 0:
+            vrhs_v = ir_lower_expr(ir, stmt.right_node[0], symtab)
+        vseal_v = ir_alloc_vreg(ir)
+        ir_emit_call(ir, vseal_v, "vault_seal", [vrhs_v], stmt.line)
+        ir_emit(ir, IR_STORE_VAR, -1, vseal_v, -1, 0, vname_t, "", stmt.line)
+
     elif stmt.kind == AST_STMT_FAIL:
         nrt = len(g_retry_fail_vars)
         if nrt > 0:
@@ -3738,11 +3809,14 @@ fn ir_lower_method(ir: NthIRProgram, m: AstNode, type_name: str, symtab: SymbolT
 
 global g_decl_func_children = []
 global g_impl_methods = []
+global g_cur_fn_is_prove = 0
+global g_cur_fn_prove_name = ""
+global g_cur_fn_prove_in_var = ""
 
 fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
-    global AST_DECL_FUNC, AST_DECL_IMPL, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT, IR_FUNC_BEGIN, IR_FUNC_END, IR_UNSAFE_BEGIN, IR_UNSAFE_END, IR_CONST_INT, IR_CONST_STR, IR_LOAD_VAR, IR_STORE_VAR, IR_CAST_WIDTH, IR_RAW_ALLOC, IR_WRAP_ADD, IR_LOAD_MEM64, IR_STORE_MEM64, IR_CMP_EQ, IR_CMP_NE, IR_PANIC, IR_FFI_CALL, IR_RET
+    global AST_DECL_FUNC, AST_DECL_IMPL, IR_JUMP, IR_JUMP_IF, IR_JUMP_IF_NOT, IR_FUNC_BEGIN, IR_FUNC_END, IR_UNSAFE_BEGIN, IR_UNSAFE_END, IR_CONST_INT, IR_CONST_STR, IR_LOAD_VAR, IR_STORE_VAR, IR_CAST_WIDTH, IR_RAW_ALLOC, IR_WRAP_ADD, IR_LOAD_MEM64, IR_STORE_MEM64, IR_CMP_EQ, IR_CMP_NE, IR_PANIC, IR_FFI_CALL, IR_RET, IR_MUL, IR_XOR, IR_SHL, IR_SHR
     global g_decl_func_children, g_impl_methods, g_fn_post_contracts, g_cur_fn_ret_w, g_cur_fn_ret_u, g_cur_fn_ret_f, g_cur_fn_is_c_abi, g_cur_fn_is_async, g_cur_fn_is_gen, g_cur_gen_name, g_cur_gen_vars, g_cur_gen_yield_cnt, g_fn_meta_gen_id, g_ir_shared_mode, g_ir_has_weak, g_cur_fn_weak_scope
-    global g_next_once_id, g_cur_fn_secret_vars, g_cur_fn_ret_is_secret
+    global g_next_once_id, g_cur_fn_secret_vars, g_cur_fn_ret_is_secret, g_cur_fn_is_prove, g_cur_fn_prove_name, g_cur_fn_prove_in_var
     if decl.kind == AST_DECL_FUNC:
         decl_name = decl.name
         decl_args = decl.args
@@ -3988,6 +4062,8 @@ fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
             fn_comment = "interrupt"
         elif is_c_abi == 1:
             fn_comment = "c_abi:" + ir_build_c_abi_sig(decl)
+        elif (f_op & 4096) != 0:
+            fn_comment = "live"
 
         fb_inst = NthIRInst(IR_FUNC_BEGIN, -1, -1, -1, [], 0, decl_name, fn_comment, decl_args, decl_line)
         ir_emit_inst(ir, fb_inst)
@@ -4058,6 +4134,37 @@ fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
             ir_emit(ir, IR_CONST_STR, afn_v, -1, -1, 0, decl_name, "", decl_line)
             aret_v = ir_alloc_vreg(ir)
             ir_emit_call(ir, aret_v, "__nth_rt_audit_record", [afn_v], decl_line)
+        // NTH v3 Feature 4: prove fn input hash initialization
+        g_cur_fn_is_prove = 0
+        g_cur_fn_prove_name = ""
+        g_cur_fn_prove_in_var = ""
+        if (f_op & 2048) != 0:
+            g_cur_fn_is_prove = 1
+            g_cur_fn_prove_name = decl_name
+            g_cur_fn_prove_in_var = "__nth_prove_in_" + decl_name
+            pin_v = ir_alloc_vreg(ir)
+            ir_emit_imm(ir, IR_CONST_INT, pin_v, 1367130551, decl_line)
+            pr_i = 0
+            while pr_i < len(decl_args):
+                pv_pr = ir_alloc_vreg(ir)
+                ir_emit(ir, IR_LOAD_VAR, pv_pr, -1, -1, 0, decl_args[pr_i], "", decl_line)
+                s5_pr = ir_alloc_vreg(ir)
+                ir_emit_imm(ir, IR_CONST_INT, s5_pr, 5, decl_line)
+                l5_pr = ir_alloc_vreg(ir)
+                ir_emit_op(ir, IR_SHL, l5_pr, pin_v, s5_pr, decl_line)
+                s2_pr = ir_alloc_vreg(ir)
+                ir_emit_imm(ir, IR_CONST_INT, s2_pr, 2, decl_line)
+                r2_pr = ir_alloc_vreg(ir)
+                ir_emit_op(ir, IR_SHR, r2_pr, pin_v, s2_pr, decl_line)
+                m1_pr = ir_alloc_vreg(ir)
+                ir_emit_op(ir, IR_XOR, m1_pr, l5_pr, r2_pr, decl_line)
+                m2_pr = ir_alloc_vreg(ir)
+                ir_emit_op(ir, IR_XOR, m2_pr, pin_v, m1_pr, decl_line)
+                nx_pr = ir_alloc_vreg(ir)
+                ir_emit_op(ir, IR_XOR, nx_pr, m2_pr, pv_pr, decl_line)
+                pin_v = nx_pr
+                pr_i = pr_i + 1
+            ir_emit(ir, IR_STORE_VAR, -1, pin_v, -1, 0, g_cur_fn_prove_in_var, "", decl_line)
         if (f_op & 1) == 1:
             ir_emit(ir, IR_UNSAFE_BEGIN, -1, -1, -1, 1, decl_name, "unsafe_fn", decl_line)
         loops = loop_ctx_new()
@@ -4068,6 +4175,18 @@ fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
             i = i + 1
         if len(g_cur_fn_secret_vars) > 0:
             ir_emit_wipe_secrets(ir, 0, "", decl_line)
+        if g_cur_fn_is_prove == 1:
+            pfn_fv = ir_alloc_vreg(ir)
+            ir_emit(ir, IR_CONST_STR, pfn_fv, -1, -1, 0, g_cur_fn_prove_name, "", decl_line)
+            pin_fv = ir_alloc_vreg(ir)
+            ir_emit(ir, IR_LOAD_VAR, pin_fv, -1, -1, 0, g_cur_fn_prove_in_var, "", decl_line)
+            pz_fv = ir_alloc_vreg(ir)
+            ir_emit_imm(ir, IR_CONST_INT, pz_fv, 0, decl_line)
+            pfd_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, pfd_v, "__nth_rt_prove_record", [pfn_fv, pin_fv, pz_fv], decl_line)
+        g_cur_fn_is_prove = 0
+        g_cur_fn_prove_name = ""
+        g_cur_fn_prove_in_var = ""
         if (f_op & 1) == 1:
             ir_emit(ir, IR_UNSAFE_END, -1, -1, -1, 1, decl_name, "unsafe_fn", decl_line)
 

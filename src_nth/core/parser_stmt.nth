@@ -274,7 +274,7 @@ fn parse_decl_func(c: ParserCursor): AstNode:
         ptok = c.tokens[scan_prev]
         if ptok.line != c.tokens[c.pos].line:
             break
-        if ptok.type == TOK_UNSAFE or ptok.type == TOK_ASYNC or (ptok.type == TOK_IDENT and (nth_str_eq(ptok.text, "once") == 1 or nth_str_eq(ptok.text, "audit") == 1 or nth_str_eq(ptok.text, "deterministic") == 1)):
+        if ptok.type == TOK_UNSAFE or ptok.type == TOK_ASYNC or (ptok.type == TOK_IDENT and (nth_str_eq(ptok.text, "once") == 1 or nth_str_eq(ptok.text, "audit") == 1 or nth_str_eq(ptok.text, "deterministic") == 1 or nth_str_eq(ptok.text, "constant_time") == 1 or nth_str_eq(ptok.text, "prove") == 1 or nth_str_eq(ptok.text, "live") == 1)):
             prev_unsafe_col = ptok.col
             scan_prev = scan_prev - 1
         else:
@@ -772,13 +772,14 @@ fn parse_decl_extern(c: ParserCursor): AstNode:
 
 fn parse_statement(c: ParserCursor): AstNode:
     global TOK_MK, TOK_STRUCT, TOK_ENUM, TOK_TRAIT, TOK_IMPL, TOK_MACRO, TOK_EXTERN, TOK_IF, TOK_WHILE, TOK_FOR, TOK_IN, TOK_GIVE, TOK_STOP, TOK_SKIP, TOK_MATCH, TOK_TRY, TOK_DEFER, TOK_COMPTIME, TOK_UNSAFE, TOK_REFINE, TOK_GLOBAL, TOK_EQ, TOK_COMMA, TOK_IDENT, TOK_COLON, TOK_LPAREN, TOK_RPAREN, TOK_LBRACKET, TOK_RBRACKET, TOK_STRING, TOK_NUMBER, TOK_MINUS, TOK_BANG, TOK_NOT, TOK_TRUE, TOK_FALSE, TOK_ASYNC, TOK_YIELD, TOK_NEWLINE, TOK_EOF
-    global AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_ASSIGN, AST_STMT_EXPR, AST_STMT_IF, AST_STMT_TRANSACT, AST_STMT_ROLLBACK, AST_STMT_WITHIN, AST_STMT_RETRY, AST_STMT_FAIL, AST_STMT_EPHEMERAL, AST_STMT_PAR_FOR, AST_EXPR_YIELD, AST_DECL_FUNC, AST_DECL_STRUCT
+    global AST_STMT_BREAK, AST_STMT_CONTINUE, AST_STMT_ASSIGN, AST_STMT_EXPR, AST_STMT_IF, AST_STMT_TRANSACT, AST_STMT_ROLLBACK, AST_STMT_WITHIN, AST_STMT_RETRY, AST_STMT_FAIL, AST_STMT_EPHEMERAL, AST_STMT_PAR_FOR, AST_STMT_LEASH, AST_STMT_RECORD, AST_STMT_VAULT, AST_EXPR_YIELD, AST_DECL_FUNC, AST_DECL_STRUCT
     tok = cursor_peek(c)
 
-    // Function / Struct Attributes: @c_abi, @naked, @interrupt, @interrupt_err, #[packed], #[no_std]
-    if tok.type == TOK_IDENT and (nth_str_eq(tok.text, "__attr_c_abi") == 1 or nth_str_eq(tok.text, "__attr_naked") == 1 or nth_str_eq(tok.text, "__attr_interrupt") == 1 or nth_str_eq(tok.text, "__attr_interrupt_err") == 1 or nth_str_eq(tok.text, "__attr_packed") == 1 or nth_str_eq(tok.text, "__attr_no_std") == 1):
+    // Function / Struct Attributes: @c_abi, @naked, @interrupt, @interrupt_err, @packed, @no_heap, @max_alloc(N)
+    if tok.type == TOK_IDENT and (nth_str_eq(tok.text, "__attr_c_abi") == 1 or nth_str_eq(tok.text, "__attr_naked") == 1 or nth_str_eq(tok.text, "__attr_interrupt") == 1 or nth_str_eq(tok.text, "__attr_interrupt_err") == 1 or nth_str_eq(tok.text, "__attr_packed") == 1 or nth_str_eq(tok.text, "__attr_no_std") == 1 or nth_str_eq(tok.text, "__attr_no_heap") == 1 or nth_str_eq(tok.text, "__attr_max_alloc") == 1):
         attr_flags = 0
         is_packed_attr = 0
+        max_alloc_val = -1
         while cursor_check(c, TOK_IDENT) == 1:
             at = cursor_peek(c)
             if nth_str_eq(at.text, "__attr_c_abi") == 1:
@@ -797,6 +798,19 @@ fn parse_statement(c: ParserCursor): AstNode:
                 attr_flags = attr_flags | 16
                 cursor_advance(c)
                 cursor_skip_newlines(c)
+            elif nth_str_eq(at.text, "__attr_no_heap") == 1:
+                attr_flags = attr_flags | 8192
+                cursor_advance(c)
+                cursor_skip_newlines(c)
+            elif nth_str_eq(at.text, "__attr_max_alloc") == 1:
+                cursor_advance(c)
+                if cursor_match(c, TOK_LPAREN) == 1:
+                    if cursor_check(c, TOK_NUMBER) == 1:
+                        max_alloc_val = cursor_peek(c).num_val
+                    while cursor_check(c, TOK_RPAREN) == 0 and cursor_check(c, TOK_EOF) == 0:
+                        cursor_advance(c)
+                    cursor_match(c, TOK_RPAREN)
+                cursor_skip_newlines(c)
             elif nth_str_eq(at.text, "__attr_packed") == 1:
                 is_packed_attr = 1
                 cursor_advance(c)
@@ -806,6 +820,24 @@ fn parse_statement(c: ParserCursor): AstNode:
                 cursor_skip_newlines(c)
                 if cursor_check(c, TOK_EOF) == 1:
                     return ast_node_new(AST_STMT_EXPR, at.line, at.col)
+            elif nth_str_eq(at.text, "once") == 1:
+                attr_flags = attr_flags | 128
+                cursor_advance(c)
+            elif nth_str_eq(at.text, "audit") == 1:
+                attr_flags = attr_flags | 256
+                cursor_advance(c)
+            elif nth_str_eq(at.text, "deterministic") == 1:
+                attr_flags = attr_flags | 512
+                cursor_advance(c)
+            elif nth_str_eq(at.text, "constant_time") == 1:
+                attr_flags = attr_flags | 1024
+                cursor_advance(c)
+            elif nth_str_eq(at.text, "prove") == 1:
+                attr_flags = attr_flags | 2048
+                cursor_advance(c)
+            elif nth_str_eq(at.text, "live") == 1:
+                attr_flags = attr_flags | 4096
+                cursor_advance(c)
             else:
                 break
         next_at = cursor_peek(c)
@@ -824,6 +856,8 @@ fn parse_statement(c: ParserCursor): AstNode:
         if next_at.type == TOK_MK:
             fn_n = parse_decl_func(c)
             fn_n.op = fn_n.op | attr_flags
+            if max_alloc_val >= 0:
+                fn_n.op = fn_n.op | 16384 | (max_alloc_val << 16)
             return fn_n
         tok = cursor_peek(c)
 
@@ -844,8 +878,8 @@ fn parse_statement(c: ParserCursor): AstNode:
             yn.right_node.append(yv)
         return yn
 
-    // Function modifiers: once, audit, deterministic (composable in any order)
-    if tok.type == TOK_IDENT and (nth_str_eq(tok.text, "once") == 1 or nth_str_eq(tok.text, "audit") == 1 or nth_str_eq(tok.text, "deterministic") == 1):
+    // Function modifiers: once, audit, deterministic, constant_time, prove, live (composable in any order)
+    if tok.type == TOK_IDENT and (nth_str_eq(tok.text, "once") == 1 or nth_str_eq(tok.text, "audit") == 1 or nth_str_eq(tok.text, "deterministic") == 1 or nth_str_eq(tok.text, "constant_time") == 1 or nth_str_eq(tok.text, "prove") == 1 or nth_str_eq(tok.text, "live") == 1):
         save_mod_pos = c.pos
         mod_flags = 0
         while cursor_check(c, TOK_IDENT) == 1:
@@ -858,6 +892,15 @@ fn parse_statement(c: ParserCursor): AstNode:
                 cursor_advance(c)
             elif nth_str_eq(mt.text, "deterministic") == 1:
                 mod_flags = mod_flags | 512
+                cursor_advance(c)
+            elif nth_str_eq(mt.text, "constant_time") == 1:
+                mod_flags = mod_flags | 1024
+                cursor_advance(c)
+            elif nth_str_eq(mt.text, "prove") == 1:
+                mod_flags = mod_flags | 2048
+                cursor_advance(c)
+            elif nth_str_eq(mt.text, "live") == 1:
+                mod_flags = mod_flags | 4096
                 cursor_advance(c)
             else:
                 break
@@ -1074,6 +1117,88 @@ fn parse_statement(c: ParserCursor): AstNode:
         if (c.pos + 1) >= c.count or c.tokens[c.pos + 1].line != tok.line or c.tokens[c.pos + 1].type == TOK_NEWLINE:
             cursor_advance(c)
             return ast_node_new(AST_STMT_FAIL, tok.line, tok.col)
+
+    // NTH v3: leash(net=[...], fs_read=[...], fs_write=[...], max_ms=N, allow_exec=0):
+    if tok.type == TOK_IDENT and nth_str_eq(tok.text, "leash") == 1 and (c.pos + 1) < c.count and c.tokens[c.pos + 1].type == TOK_LPAREN:
+        l_col = tok.col
+        cursor_advance(c)
+        cursor_advance(c)
+        l_max_ms = 0
+        l_allow_exec = 0
+        l_pol = []
+        lp_d = 1
+        while c.pos < c.count and lp_d > 0:
+            lt = cursor_peek(c)
+            if lt.type == TOK_LPAREN:
+                lp_d = lp_d + 1
+            elif lt.type == TOK_RPAREN:
+                lp_d = lp_d - 1
+                if lp_d == 0:
+                    break
+            elif lp_d == 1 and lt.type == TOK_IDENT and (c.pos + 2) < c.count and c.tokens[c.pos + 1].type == TOK_EQ:
+                vt = c.tokens[c.pos + 2]
+                if nth_str_eq(lt.text, "max_ms") == 1 and vt.type == TOK_NUMBER:
+                    l_max_ms = vt.num_val
+                elif nth_str_eq(lt.text, "allow_exec") == 1 and vt.type == TOK_NUMBER:
+                    l_allow_exec = vt.num_val
+                elif vt.type == TOK_LBRACKET:
+                    lpref = ""
+                    if nth_str_eq(lt.text, "net") == 1:
+                        lpref = "net:"
+                        l_pol.append("pol:net")
+                    elif nth_str_eq(lt.text, "fs_read") == 1:
+                        lpref = "fsr:"
+                        l_pol.append("pol:fsr")
+                    elif nth_str_eq(lt.text, "fs_write") == 1:
+                        lpref = "fsw:"
+                        l_pol.append("pol:fsw")
+                    if lpref != "":
+                        qp = c.pos + 3
+                        while qp < c.count and c.tokens[qp].type != TOK_RBRACKET:
+                            if c.tokens[qp].type == TOK_STRING:
+                                l_pol.append(lpref + c.tokens[qp].text)
+                            qp = qp + 1
+            cursor_advance(c)
+        cursor_match(c, TOK_RPAREN)
+        cursor_match(c, TOK_COLON)
+        l_node = ast_node_new(AST_STMT_LEASH, tok.line, tok.col)
+        l_node.val_int = l_max_ms
+        l_node.op = l_allow_exec
+        l_node.args = l_pol
+        l_node.then_branch = parse_block_statements(c, l_col)
+        return l_node
+
+    // NTH v3: record "file.nthrec":
+    if tok.type == TOK_IDENT and nth_str_eq(tok.text, "record") == 1 and (c.pos + 1) < c.count and c.tokens[c.pos + 1].type == TOK_STRING:
+        rec_col = tok.col
+        cursor_advance(c)
+        rec_tok = cursor_advance(c)
+        cursor_match(c, TOK_COLON)
+        rec_node = ast_node_new(AST_STMT_RECORD, tok.line, tok.col)
+        rec_node.val_str = rec_tok.text
+        rec_node.then_branch = parse_block_statements(c, rec_col)
+        return rec_node
+
+    // NTH v3: RAM-encrypted variable: vault name [: type] = expr
+    if tok.type == TOK_IDENT and nth_str_eq(tok.text, "vault") == 1 and (c.pos + 2) < c.count:
+        nt1_v = c.tokens[c.pos + 1]
+        nt2_v = c.tokens[c.pos + 2]
+        if nt1_v.type == TOK_IDENT and nt1_v.line == tok.line and nt2_v.line == tok.line and (nt2_v.type == TOK_EQ or nt2_v.type == TOK_COLON):
+            save_v_pos = c.pos
+            cursor_advance(c)
+            vname_v = cursor_advance(c)
+            vtype_v = ""
+            if cursor_match(c, TOK_COLON) == 1:
+                vtype_v = parse_type_name_str(c)
+            if cursor_match(c, TOK_EQ) == 1:
+                vrhs = parse_expr(c)
+                v_node = ast_node_new(AST_STMT_VAULT, vname_v.line, vname_v.col)
+                v_node.name = vname_v.text
+                v_node.type_name = vtype_v
+                v_node.left_node.append(ast_make_ident(vname_v.text, vname_v.line, vname_v.col))
+                v_node.right_node.append(vrhs)
+                return v_node
+            c.pos = save_v_pos
 
     // Contextual domain-locked secret: secret["api.stripe.com"] key [: type] = expr
     if tok.type == TOK_IDENT and nth_str_eq(tok.text, "secret") == 1 and (c.pos + 4) < c.count:

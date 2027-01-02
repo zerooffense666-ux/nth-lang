@@ -1,0 +1,72 @@
+// =============================================================================
+// NTH NATIVE NEURAL / LLM TENSOR ENGINE (lib/nn.nth)
+// CPU-Only Quantized Matrix Multiply (Q8 AVX2 & Q4 Packed) + RMSNorm, Softmax, SiLU
+// Zero Python, Zero CUDA, Zero C++ — Native x86-64 Machine Code Kernels
+// =============================================================================
+
+fn nn_f32_alloc(count: int): int:
+    sz = count * 4
+    if sz < 16:
+        sz = 16
+    p = raw.alloc(sz)
+    raw.set(p, 0, sz)
+    return p
+
+fn nn_i8_alloc(count: int): int:
+    sz = count
+    if sz < 16:
+        sz = 16
+    p = raw.alloc(sz)
+    raw.set(p, 0, sz)
+    return p
+
+fn nn_free(p: int):
+    raw.free(p)
+
+fn nn_i8_set(buf: int, idx: int, val: int):
+    poke(buf + idx, val & 255)
+
+fn nn_i8_get(buf: int, idx: int): int:
+    b = peek(buf + idx) & 255
+    if b >= 128:
+        return b - 256
+    return b
+
+fn nn_q4_pack_pair(buf: int, byte_idx: int, lo_val: int, hi_val: int):
+    poke(buf + byte_idx, (lo_val & 15) | ((hi_val & 15) << 4))
+
+fn nn_f32_set_bits(buf: int, idx: int, f32_bits: int):
+    poke32(buf + (idx * 4), f32_bits)
+
+fn nn_f32_get_bits(buf: int, idx: int): int:
+    return peek32(buf + (idx * 4)) & 0xFFFFFFFF
+
+fn nn_matmul_q8(out_f32: int, a_i8: int, b_i8: int, m: int, n: int, k: int): int:
+    return simd.matmul_q8(out_f32, a_i8, b_i8, m, n, k)
+
+fn nn_matmul_q4(out_f32: int, a_q4: int, b_q4: int, m: int, n: int, k: int): int:
+    return simd.matmul_q4(out_f32, a_q4, b_q4, m, n, k)
+
+fn nn_rmsnorm(out_f32: int, x_f32: int, w_f32: int, n: int): int:
+    return simd.rmsnorm_f32(out_f32, x_f32, w_f32, n)
+
+fn nn_softmax(out_f32: int, in_f32: int, n: int): int:
+    return simd.softmax_f32(out_f32, in_f32, n)
+
+fn nn_silu(out_f32: int, in_f32: int, n: int): int:
+    return simd.silu_f32(out_f32, in_f32, n)
+
+fn nn_argmax_f32_bits(buf: int, n: int): int:
+    // IEEE-754 positive/ordered float32 argmax comparison
+    if n <= 0:
+        return -1
+    best_i = 0
+    best_b = nn_f32_get_bits(buf, 0)
+    i = 1
+    while i < n:
+        cur = nn_f32_get_bits(buf, i)
+        if cur > best_b and (cur & 0x80000000) == 0:
+            best_b = cur
+            best_i = i
+        i = i + 1
+    return best_i

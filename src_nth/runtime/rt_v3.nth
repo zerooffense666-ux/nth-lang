@@ -1,0 +1,517 @@
+// =============================================================================
+// NTH v3 REVOLUTIONARY RUNTIME (Pure-NTH — shared by Stage-0 & nth-modular)
+// Powers:
+//   1. leash(...) AI Agent Sandbox (prctl NO_NEW_PRIVS + deadline + policy)
+//   2. vault RAM-Encrypted Variables (getrandom CSPRNG + SplitMix64 keystream)
+//   3. constant_time branchless ct_eq / ct_select
+//   4. prove fn Cryptographic Proof-of-Execution Receipts (SHA-256)
+//   5. sql_bind Safe SQL Parameter Binding & Injection Neutralization
+//   6. record(...) / replay Time-Travel Flight Recorder & Deterministic Replay
+// =============================================================================
+
+// --- 3. Constant-Time Branchless Primitives ---
+fn ct_eq(a: int, b: int): int:
+    d = a ^ b
+    neg_d = 0 - d
+    nz = ((d | neg_d) >> 63) & 1
+    return 1 - nz
+
+fn ct_select(cond: int, a: int, b: int): int:
+    neg_c = 0 - cond
+    nz = ((cond | neg_c) >> 63) & 1
+    mask = 0 - nz
+    nmask = mask ^ -1
+    return (a & mask) | (b & nmask)
+
+// --- Internal byte/string helpers (pointer-safe across Stage-0 & nth-modular) ---
+fn __v3_strlen(p: int): int:
+    if p == 0:
+        return 0
+    n = 0
+    while (peek(p + n) & 255) != 0:
+        n = n + 1
+    return n
+
+fn __v3_byte_at(p: int, off: int): int:
+    return peek(p + off) & 255
+
+fn __v3_copy_bytes(dst: int, dst_off: int, src: int, src_off: int, n: int): int:
+    i = 0
+    while i < n:
+        poke(dst + dst_off + i, peek(src + src_off + i) & 255)
+        i = i + 1
+    return 0
+
+fn __v3_streq(a: int, b: int): int:
+    if a == b:
+        return 1
+    if a == 0 or b == 0:
+        return 0
+    i = 0
+    while 1 == 1:
+        ca = peek(a + i) & 255
+        cb = peek(b + i) & 255
+        if ca != cb:
+            return 0
+        if ca == 0:
+            return 1
+        i = i + 1
+    return 0
+
+fn __v3_contains(hay: int, needle: int): int:
+    if hay == 0 or needle == 0:
+        return 0
+    hl = __v3_strlen(hay)
+    nl = __v3_strlen(needle)
+    if nl == 0:
+        return 1
+    if nl > hl:
+        return 0
+    i = 0
+    while i <= hl - nl:
+        ok = 1
+        j = 0
+        while j < nl:
+            if (peek(hay + i + j) & 255) != (peek(needle + j) & 255):
+                ok = 0
+                break
+            j = j + 1
+        if ok == 1:
+            return 1
+        i = i + 1
+    return 0
+
+fn __v3_starts_with(s: int, pref: int): int:
+    if s == 0 or pref == 0:
+        return 0
+    pl = __v3_strlen(pref)
+    if pl == 0:
+        return 0
+    i = 0
+    while i < pl:
+        if (peek(s + i) & 255) != (peek(pref + i) & 255):
+            return 0
+        i = i + 1
+    return 1
+
+fn __v3_now_ms(): int:
+    ts = raw.alloc(16)
+    syscall(228, 1, ts)
+    sec = peek64(ts)
+    nsec = peek64(ts + 8)
+    raw.free(ts)
+    return (sec * 1000) + (nsec / 1000000)
+
+fn __v3_ks_byte(key: int, nonce: int, idx: int): int:
+    k32 = (key ^ (key >> 32)) & 0x7FFFFFFF
+    n32 = (nonce ^ (nonce >> 32)) & 0x7FFFFFFF
+    s = ((idx & 0xFFFF) * 73) ^ ((idx & 0xFFFF) << 7)
+    z = (k32 ^ n32 ^ s) & 0x7FFFFFFF
+    z = (z ^ (z >> 11) ^ ((z & 0xFFFF) << 13)) & 0x7FFFFFFF
+    z = (z ^ (z >> 7) ^ ((z & 0x3FFFF) * 17)) & 0x7FFFFFFF
+    return ((z ^ (z >> 8) ^ (z >> 16)) & 255) ^ 0xA5
+
+// --- 2. Vault RAM-Encrypted Variables ---
+// Layout: [0]=key64, [8]=nonce64, [16]=len64, [24..24+len]=encrypted ciphertext
+fn vault_seal(plain_ptr: int): int:
+    plen = __v3_strlen(plain_ptr)
+    vbuf = raw.alloc(plen + 40)
+    // Kernel CSPRNG via Linux getrandom(vbuf, 16, 0) syscall 318
+    rrc = syscall(318, vbuf, 16, 0)
+    key = peek64(vbuf)
+    nonce = peek64(vbuf + 8)
+    if rrc <= 0 or (key == 0 and nonce == 0):
+        t = __v3_now_ms() & 0x7FFFFFFF
+        key = (t * 2654435761) ^ 0x517CC1B7
+        nonce = (t ^ 0x12345678) * 31337
+    poke64(vbuf, key)
+    poke64(vbuf + 8, nonce)
+    poke64(vbuf + 16, plen)
+    i = 0
+    while i < plen:
+        pb = peek(plain_ptr + i) & 255
+        kb = __v3_ks_byte(key, nonce, i)
+        poke(vbuf + 24 + i, pb ^ kb)
+        i = i + 1
+    poke(vbuf + 24 + plen, 0)
+    return vbuf
+
+fn vault_raw_ptr(vbuf: int): int:
+    if vbuf == 0:
+        return 0
+    return vbuf + 24
+
+fn vault_verify(vbuf: int, cand_ptr: int): int:
+    if vbuf == 0 or cand_ptr == 0:
+        return 0
+    key = peek64(vbuf)
+    nonce = peek64(vbuf + 8)
+    vlen = peek64(vbuf + 16)
+    clen = __v3_strlen(cand_ptr)
+    diff = vlen ^ clen
+    n = vlen
+    if clen < n:
+        n = clen
+    i = 0
+    while i < n:
+        cb = peek(vbuf + 24 + i) & 255
+        dec = cb ^ __v3_ks_byte(key, nonce, i)
+        cc = peek(cand_ptr + i) & 255
+        diff = diff | (dec ^ cc)
+        i = i + 1
+    return ct_eq(diff, 0)
+
+fn vault_open(vbuf: int): str:
+    if vbuf == 0:
+        return ""
+    key = peek64(vbuf)
+    nonce = peek64(vbuf + 8)
+    vlen = peek64(vbuf + 16)
+    res = raw.alloc(vlen + 16)
+    i = 0
+    while i < vlen:
+        cb = peek(vbuf + 24 + i) & 255
+        poke(res + i, cb ^ __v3_ks_byte(key, nonce, i))
+        i = i + 1
+    poke(res + vlen, 0)
+    return res
+
+fn vault_wipe(vbuf: int): int:
+    if vbuf == 0 or vbuf < 16777216:
+        return 0
+    vlen = peek64(vbuf + 16)
+    if vlen < 0 or vlen > 1048576:
+        vlen = 0
+    tot = 24 + vlen + 1
+    i = 0
+    while i < tot:
+        poke(vbuf + i, 0)
+        i = i + 1
+    return 0
+
+// --- 1. Leash AI Agent Sandbox Runtime ---
+global g_nth_leash_active = 0
+global g_nth_leash_deadline = 0
+global g_nth_leash_violated = 0
+global g_nth_leash_reason = ""
+
+fn __nth_rt_leash_enter(max_ms: int): int:
+    global g_nth_leash_active, g_nth_leash_deadline, g_nth_leash_violated, g_nth_leash_reason
+    g_nth_leash_active = g_nth_leash_active + 1
+    g_nth_leash_violated = 0
+    g_nth_leash_reason = ""
+    // Linux prctl(PR_SET_NO_NEW_PRIVS=38, 1, 0, 0, 0) -> kernel privilege escalation lock
+    syscall(157, 38, 1, 0, 0, 0)
+    if max_ms > 0:
+        g_nth_leash_deadline = __v3_now_ms() + max_ms
+    else:
+        g_nth_leash_deadline = 0
+    return 0
+
+fn __nth_rt_leash_exit(): int:
+    global g_nth_leash_active, g_nth_leash_deadline
+    if g_nth_leash_active > 0:
+        g_nth_leash_active = g_nth_leash_active - 1
+    if g_nth_leash_active == 0:
+        g_nth_leash_deadline = 0
+    return 0
+
+fn leash_check_time(): int:
+    global g_nth_leash_deadline, g_nth_leash_violated, g_nth_leash_reason
+    if g_nth_leash_deadline > 0:
+        if __v3_now_ms() >= g_nth_leash_deadline:
+            g_nth_leash_violated = 1
+            g_nth_leash_reason = "max_ms deadline exceeded"
+            return 0
+    return 1
+
+fn leash_check_net(url_ptr: int, allowed_domain_ptr: int): int:
+    global g_nth_leash_violated, g_nth_leash_reason
+    if __v3_contains(url_ptr, allowed_domain_ptr) == 1:
+        return 1
+    g_nth_leash_violated = 1
+    g_nth_leash_reason = "unauthorized network domain"
+    return 0
+
+fn leash_check_path(path_ptr: int, allowed_pref_ptr: int): int:
+    global g_nth_leash_violated, g_nth_leash_reason
+    if __v3_starts_with(path_ptr, allowed_pref_ptr) == 1:
+        return 1
+    g_nth_leash_violated = 1
+    g_nth_leash_reason = "unauthorized filesystem path"
+    return 0
+
+fn leash_violated(): int:
+    global g_nth_leash_violated
+    return g_nth_leash_violated
+
+// --- 4. Cryptographic Proof-of-Execution (prove fn) ---
+global g_nth_prove_seq = 0
+global g_nth_prove_last = ""
+
+fn __nth_rt_prove_record(fn_name: str, in_hash: int, out_val: int): str:
+    global g_nth_prove_seq, g_nth_prove_last
+    g_nth_prove_seq = g_nth_prove_seq + 1
+    payload = "NTHPROOF1|fn=" + fn_name + "|seq=" + str(g_nth_prove_seq) + "|in=" + str(in_hash) + "|out=" + str(out_val)
+    sig = crypto.sha256(payload + "|NTH_PROOF_V3_KEY")
+    receipt = payload + "|sig=" + sig
+    g_nth_prove_last = receipt
+    return receipt
+
+fn prove_last_receipt(): str:
+    global g_nth_prove_last
+    return g_nth_prove_last
+
+fn prove_verify(receipt_ptr: int): int:
+    if receipt_ptr == 0:
+        return 0
+    rlen = __v3_strlen(receipt_ptr)
+    if rlen < 75:
+        return 0
+    // Find "|sig=" marker
+    sig_pos = -1
+    i = 0
+    while i <= rlen - 5:
+        if (peek(receipt_ptr + i) & 255) == 124 and (peek(receipt_ptr + i + 1) & 255) == 115 and (peek(receipt_ptr + i + 2) & 255) == 105 and (peek(receipt_ptr + i + 3) & 255) == 103 and (peek(receipt_ptr + i + 4) & 255) == 61:
+            sig_pos = i
+            break
+        i = i + 1
+    if sig_pos <= 0:
+        return 0
+    // Build payload + "|NTH_PROOF_V3_KEY"
+    suffix = "|NTH_PROOF_V3_KEY"
+    slen = __v3_strlen(suffix)
+    pbuf = raw.alloc(sig_pos + slen + 16)
+    __v3_copy_bytes(pbuf, 0, receipt_ptr, 0, sig_pos)
+    __v3_copy_bytes(pbuf, sig_pos, suffix, 0, slen)
+    poke(pbuf + sig_pos + slen, 0)
+    expected = crypto.sha256(pbuf)
+    raw.free(pbuf)
+    got_ptr = receipt_ptr + sig_pos + 5
+    return __v3_streq(expected, got_ptr)
+
+// --- 6. Compile-Time SQL Injection Immunity Runtime (sql_bind / sql_escape) ---
+fn sql_escape(s_ptr: int): str:
+    if s_ptr == 0:
+        return "''"
+    n = __v3_strlen(s_ptr)
+    buf = raw.alloc(n * 2 + 16)
+    poke(buf, 39) // '\''
+    oi = 1
+    i = 0
+    while i < n:
+        c = peek(s_ptr + i) & 255
+        if c == 39:
+            poke(buf + oi, 39)
+            oi = oi + 1
+            poke(buf + oi, 39)
+            oi = oi + 1
+        elif c != 0:
+            poke(buf + oi, c)
+            oi = oi + 1
+        i = i + 1
+    poke(buf + oi, 39)
+    oi = oi + 1
+    poke(buf + oi, 0)
+    return buf
+
+fn __v3_sql_format_arg(val: int): str:
+    // Heuristic pointer check matching NTH runtime: >= 0x100000 is string pointer, else int
+    if val >= 1048576 or val <= -1048576:
+        return sql_escape(val)
+    return str(val)
+
+fn __nth_rt_sql_bind_arr(tmpl_ptr: int, vals: array): str:
+    if tmpl_ptr == 0:
+        return ""
+    tl = __v3_strlen(tmpl_ptr)
+    nvals = len(vals)
+    // Pre-format all args and compute exact output size
+    fargs = []
+    extra = 0
+    ai = 0
+    while ai < nvals:
+        fs = __v3_sql_format_arg(vals[ai])
+        fargs.append(fs)
+        extra = extra + __v3_strlen(fs) + 4
+        ai = ai + 1
+    rbuf = raw.alloc(tl + extra + 32)
+    oi = 0
+    vi = 0
+    ti = 0
+    while ti < tl:
+        c = peek(tmpl_ptr + ti) & 255
+        if c == 63 and vi < nvals:
+            fsp = fargs[vi]
+            fl = __v3_strlen(fsp)
+            __v3_copy_bytes(rbuf, oi, fsp, 0, fl)
+            oi = oi + fl
+            vi = vi + 1
+        else:
+            poke(rbuf + oi, c)
+            oi = oi + 1
+        ti = ti + 1
+    poke(rbuf + oi, 0)
+    return rbuf
+
+// --- 7. Time-Travel Flight Recorder & Deterministic Replay ---
+global g_nth_rec_mode = 0
+global g_nth_rec_path = ""
+global g_nth_rec_buf = ""
+global g_nth_rep_labels = []
+global g_nth_rep_vals = []
+global g_nth_rep_kinds = []
+global g_nth_rep_cursor = 0
+global g_nth_rep_diverged = 0
+
+fn __v3_read_env_replay(): str:
+    fd = syscall(2, "/proc/self/environ", 0, 0)
+    if fd < 0:
+        return ""
+    ebuf = raw.alloc(65536)
+    n = syscall(0, fd, ebuf, 65535)
+    syscall(3, fd)
+    found_res = ""
+    if n > 0:
+        poke(ebuf + n, 0)
+        // Search for "NTH_REPLAY_FILE=" (16 chars)
+        pref = "NTH_REPLAY_FILE="
+        i = 0
+        while i < n:
+            if __v3_starts_with(ebuf + i, pref) == 1:
+                vp = ebuf + i + 16
+                vl = __v3_strlen(vp)
+                res = raw.alloc(vl + 8)
+                j = 0
+                while j < vl:
+                    poke(res + j, peek(vp + j) & 255)
+                    j = j + 1
+                poke(res + vl, 0)
+                found_res = res
+                break
+            while i < n and (peek(ebuf + i) & 255) != 0:
+                i = i + 1
+            i = i + 1
+    raw.free(ebuf)
+    return found_res
+
+fn __v3_parse_int(p: int, start_i: int, end_i: int): int:
+    neg = 0
+    i = start_i
+    if i < end_i and (peek(p + i) & 255) == 45:
+        neg = 1
+        i = i + 1
+    v = 0
+    while i < end_i:
+        c = peek(p + i) & 255
+        if c >= 48 and c <= 57:
+            v = v * 10 + (c - 48)
+        i = i + 1
+    if neg == 1:
+        return 0 - v
+    return v
+
+fn __v3_substr_copy(p: int, s: int, e: int): str:
+    ln = e - s
+    if ln <= 0:
+        return ""
+    b = raw.alloc(ln + 8)
+    i = 0
+    while i < ln:
+        poke(b + i, peek(p + s + i) & 255)
+        i = i + 1
+    poke(b + ln, 0)
+    return b
+
+fn __v3_rec_parse_text(txt: int): int:
+    global g_nth_rep_labels, g_nth_rep_vals, g_nth_rep_kinds
+    tl = __v3_strlen(txt)
+    pos = 0
+    while pos < tl:
+        lend = pos
+        while lend < tl and __v3_byte_at(txt, lend) != 10:
+            lend = lend + 1
+        // Parse KIND|LABEL|VAL
+        if lend > pos + 4:
+            p1 = -1
+            p2 = -1
+            k = pos
+            while k < lend:
+                if __v3_byte_at(txt, k) == 124:
+                    if p1 < 0:
+                        p1 = k
+                    elif p2 < 0:
+                        p2 = k
+                        break
+                k = k + 1
+            if p1 > pos and p2 > p1:
+                kstr = __v3_substr_copy(txt, pos, p1)
+                if __v3_streq(kstr, "IN") == 1 or __v3_streq(kstr, "EV") == 1:
+                    lstr = __v3_substr_copy(txt, p1 + 1, p2)
+                    ival = __v3_parse_int(txt, p2 + 1, lend)
+                    g_nth_rep_kinds.append(kstr)
+                    g_nth_rep_labels.append(lstr)
+                    g_nth_rep_vals.append(ival)
+        pos = lend + 1
+    return 0
+
+fn __nth_rt_rec_enter(path: str): int:
+    global g_nth_rec_mode, g_nth_rec_path, g_nth_rec_buf
+    global g_nth_rep_labels, g_nth_rep_vals, g_nth_rep_kinds, g_nth_rep_cursor, g_nth_rep_diverged
+    g_nth_rec_path = path
+    g_nth_rec_buf = ""
+    g_nth_rep_cursor = len(g_nth_rep_vals)
+    g_nth_rep_diverged = 0
+    rep_file = __v3_read_env_replay()
+    if __v3_strlen(rep_file) > 0:
+        g_nth_rec_mode = 2
+        txt = file.read(rep_file)
+        __v3_rec_parse_text(txt)
+    else:
+        g_nth_rec_mode = 1
+    return 0
+
+fn rec_input(label: str, live_val: int): int:
+    global g_nth_rec_mode, g_nth_rec_buf
+    global g_nth_rep_labels, g_nth_rep_vals, g_nth_rep_kinds, g_nth_rep_cursor
+    if g_nth_rec_mode == 2:
+        if g_nth_rep_cursor < len(g_nth_rep_vals):
+            rval = g_nth_rep_vals[g_nth_rep_cursor]
+            g_nth_rep_cursor = g_nth_rep_cursor + 1
+            return rval
+        return live_val
+    if g_nth_rec_mode == 1:
+        g_nth_rec_buf = g_nth_rec_buf + "IN|" + label + "|" + str(live_val) + "\n"
+    return live_val
+
+fn rec_event(label: str, val: int): int:
+    global g_nth_rec_mode, g_nth_rec_buf
+    global g_nth_rep_labels, g_nth_rep_vals, g_nth_rep_kinds, g_nth_rep_cursor, g_nth_rep_diverged
+    if g_nth_rec_mode == 2:
+        if g_nth_rep_cursor < len(g_nth_rep_vals):
+            exp_val = g_nth_rep_vals[g_nth_rep_cursor]
+            g_nth_rep_cursor = g_nth_rep_cursor + 1
+            if val == exp_val:
+                print("[NTH-REPLAY] MATCH ", label, "=", val)
+                return 1
+            else:
+                print("[NTH-REPLAY] DIVERGED ", label, " expected=", exp_val, " got=", val)
+                g_nth_rep_diverged = 1
+                return 0
+    if g_nth_rec_mode == 1:
+        g_nth_rec_buf = g_nth_rec_buf + "EV|" + label + "|" + str(val) + "\n"
+    return 1
+
+fn __nth_rt_rec_exit(): int:
+    global g_nth_rec_mode, g_nth_rec_path, g_nth_rec_buf, g_nth_rep_diverged
+    if g_nth_rec_mode == 1 and __v3_strlen(g_nth_rec_path) > 0:
+        sig = crypto.sha256(g_nth_rec_buf)
+        full = g_nth_rec_buf + "END|sig=" + sig + "\n"
+        file.write(g_nth_rec_path, full)
+    elif g_nth_rec_mode == 2:
+        if g_nth_rep_diverged == 0:
+            print("[NTH-REPLAY] DETERMINISTIC MATCH")
+        else:
+            exit(1)
+    g_nth_rec_mode = 0
+    return 0

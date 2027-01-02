@@ -63,6 +63,9 @@ global AST_STMT_RETRY = 52
 global AST_STMT_FAIL = 53
 global AST_STMT_EPHEMERAL = 54
 global AST_STMT_PAR_FOR = 55
+global AST_STMT_LEASH = 56
+global AST_STMT_RECORD = 57
+global AST_STMT_VAULT = 58
 
 struct AstNode:
     kind: int

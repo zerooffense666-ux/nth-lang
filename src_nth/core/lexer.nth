@@ -33,7 +33,12 @@ fn lexer_str_len(s: int): int:
         l = l + 1
     return l
 
+global g_lex_str_base = 0
+global g_lex_str_off = 0
+global g_lex_str_cap = 0
+
 fn lexer_slice(s: int, start: int, end_idx: int): str:
+    global g_lex_str_base, g_lex_str_off, g_lex_str_cap
     if s == 0:
         return ""
     slen = lexer_str_len(s)
@@ -46,7 +51,16 @@ fn lexer_slice(s: int, start: int, end_idx: int): str:
     if end_idx <= start:
         return ""
     sublen = end_idx - start
-    buf = raw.alloc(sublen + 1)
+    need = sublen + 1
+    if g_lex_str_base == 0 or (g_lex_str_off + need) > g_lex_str_cap:
+        chunk = 4194304
+        if need > chunk:
+            chunk = need + 4096
+        g_lex_str_base = raw.alloc(chunk)
+        g_lex_str_off = 0
+        g_lex_str_cap = chunk
+    buf = g_lex_str_base + g_lex_str_off
+    g_lex_str_off = g_lex_str_off + need
     idx = 0
     while idx < sublen:
         poke(buf + idx, peek(s + start + idx) & 255)

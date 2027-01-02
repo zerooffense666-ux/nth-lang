@@ -2648,8 +2648,12 @@ static inline int nth_flow_eval_span(const Token *toks, int start, int end,
                     }
                     j++;
                 }
-                if (is_redact || is_wipe) { call_f = 0; call_m = 0; }
-                else if (is_sanitize) { call_f = all_af & 1; call_m = all_am; }
+                if (is_redact || is_wipe || strcmp(cname, "vault_verify") == 0 ||
+                    strcmp(cname, "vault_wipe") == 0 || strcmp(cname, "vault_raw_ptr") == 0) {
+                    call_f = 0; call_m = 0;
+                } else if (strcmp(cname, "vault_seal") == 0 || strcmp(cname, "vault_open") == 0) {
+                    call_f = (all_af | 1); call_m = all_am;
+                } else if (is_sanitize) { call_f = all_af & 1; call_m = all_am; }
                 else if (is_declass) { call_f = all_af & 2; call_m = all_am; }
                 else if (fidx < 0) { call_f = all_af; call_m = all_am; }
                 tot_f |= call_f;
@@ -2762,11 +2766,11 @@ static inline void nth_flow_scan_block(const Token *toks, int b_start, int b_end
             decl_host = toks[p + 2].text;
             p += 4;
         } else if (p + 2 < line_end && toks[p].type == TOK_IDENT &&
-            (strcmp(toks[p].text, "secret") == 0 || strcmp(toks[p].text, "untrusted") == 0) &&
+            (strcmp(toks[p].text, "secret") == 0 || strcmp(toks[p].text, "untrusted") == 0 || strcmp(toks[p].text, "vault") == 0) &&
             toks[p + 1].type == TOK_IDENT && toks[p + 1].line == toks[p].line &&
             toks[p + 2].line == toks[p].line &&
             (toks[p + 2].type == TOK_EQ || toks[p + 2].type == TOK_COLON)) {
-            decl_f = (strcmp(toks[p].text, "secret") == 0) ? 1 : 2;
+            decl_f = (strcmp(toks[p].text, "untrusted") == 0) ? 2 : 1;
             p++;
         } else if (p + 2 < line_end && toks[p].type == TOK_IDENT &&
                    (strcmp(toks[p].text, "var") == 0 || strcmp(toks[p].text, "let") == 0 || strcmp(toks[p].text, "val") == 0) &&
@@ -2949,7 +2953,8 @@ static inline int nth_sc_is_unit_tok(const Token *t) {
     if (t->type != TOK_IDENT || strncmp(t->text, "__attr_", 7) != 0 || t->text[7] == '\0') return 0;
     if (strcmp(t->text, "__attr_c_abi") == 0 || strcmp(t->text, "__attr_naked") == 0 ||
         strcmp(t->text, "__attr_interrupt") == 0 || strcmp(t->text, "__attr_interrupt_err") == 0 ||
-        strcmp(t->text, "__attr_packed") == 0 || strcmp(t->text, "__attr_no_std") == 0) return 0;
+        strcmp(t->text, "__attr_packed") == 0 || strcmp(t->text, "__attr_no_std") == 0 ||
+        strcmp(t->text, "__attr_no_heap") == 0 || strcmp(t->text, "__attr_max_alloc") == 0) return 0;
     return 1;
 }
 
@@ -3082,6 +3087,7 @@ static inline int nth_run_deterministic_verifier(const Token *toks, int count,
                     if (strcmp(toks[k].text, "deterministic") == 0) is_det = 1;
                     else if (strcmp(toks[k].text, "audit") == 0) is_aud = 1;
                     else if (strcmp(toks[k].text, "once") == 0) is_once = 1;
+                    else if (strcmp(toks[k].text, "live") == 0 || strcmp(toks[k].text, "prove") == 0 || strcmp(toks[k].text, "constant_time") == 0) continue;
                     else break;
                 } else break;
             }
@@ -3097,7 +3103,8 @@ static inline int nth_run_deterministic_verifier(const Token *toks, int count,
             int fcol = toks[i].col;
             for (int k = i - 1; k >= 0 && toks[k].line == toks[i].line; k--) {
                 if (toks[k].type == TOK_IDENT &&
-                    (strcmp(toks[k].text, "deterministic") == 0 || strcmp(toks[k].text, "audit") == 0 || strcmp(toks[k].text, "once") == 0)) {
+                    (strcmp(toks[k].text, "deterministic") == 0 || strcmp(toks[k].text, "audit") == 0 || strcmp(toks[k].text, "once") == 0 ||
+                     strcmp(toks[k].text, "live") == 0 || strcmp(toks[k].text, "prove") == 0 || strcmp(toks[k].text, "constant_time") == 0)) {
                     fcol = toks[k].col;
                 } else break;
             }
@@ -3113,7 +3120,7 @@ static inline int nth_run_deterministic_verifier(const Token *toks, int count,
                         f->bad_line = toks[p].line;
                     }
                 }
-                if (p + 3 < count && toks[p].type == TOK_IDENT && toks[p + 1].type == TOK_DOT &&
+                if (p + 3 < count && (toks[p].type == TOK_IDENT || toks[p].type == TOK_RAW) && toks[p + 1].type == TOK_DOT &&
                     toks[p + 2].type == TOK_IDENT && toks[p + 3].type == TOK_LPAREN) {
                     char full[192];
                     snprintf(full, sizeof(full), "%.90s.%.90s", toks[p].text, toks[p + 2].text);
@@ -3170,6 +3177,474 @@ static inline int nth_run_deterministic_verifier(const Token *toks, int count,
     return 0;
 }
 
+/* ============================================================================
+ * NTH v3 REVOLUTIONARY VERIFIERS:
+ *   1. leash(...) AI Agent Sandbox
+ *   2. constant_time fn Side-Channel Proof
+ *   3. @no_heap & @max_alloc(N) Memory Budget Proof
+ *   4. sql_bind / sql_query Compile-Time SQL Injection Immunity
+ * ========================================================================= */
+static inline int nth_v3_str_starts_with(const char *s, const char *pref) {
+    if (!s || !pref) return 0;
+    size_t pl = strlen(pref);
+    if (pl == 0) return 0;
+    return strncmp(s, pref, pl) == 0;
+}
+
+static inline int nth_run_leash_verifier(const Token *toks, int count,
+                                         NthVerifyReport *rep, char *err_buf, size_t err_sz) {
+    int has_leash = 0;
+    for (int i = 0; i < count; i++) {
+        if (toks[i].type == TOK_IDENT && strcmp(toks[i].text, "leash") == 0 &&
+            i + 1 < count && toks[i + 1].type == TOK_LPAREN) {
+            has_leash = 1; break;
+        }
+    }
+    if (!has_leash) return 0;
+
+    for (int i = 0; i < count; i++) {
+        if (!(toks[i].type == TOK_IDENT && strcmp(toks[i].text, "leash") == 0 &&
+              i + 1 < count && toks[i + 1].type == TOK_LPAREN)) continue;
+        int lcol = toks[i].col;
+        int lp = i + 1;
+        int depth = 1;
+        int rp = lp + 1;
+        char net_allow[8][128]; int net_cnt = 0; int net_set = 0;
+        char fsr_allow[8][128]; int fsr_cnt = 0; int fsr_set = 0;
+        char fsw_allow[8][128]; int fsw_cnt = 0; int fsw_set = 0;
+        int allow_exec = 0;
+        while (rp < count && depth > 0) {
+            if (toks[rp].type == TOK_LPAREN) depth++;
+            else if (toks[rp].type == TOK_RPAREN) { depth--; if (depth == 0) break; }
+            else if (depth == 1 && toks[rp].type == TOK_IDENT && rp + 2 < count && toks[rp + 1].type == TOK_EQ) {
+                const char *k = toks[rp].text;
+                int vp = rp + 2;
+                if (strcmp(k, "allow_exec") == 0 && toks[vp].type == TOK_NUMBER) {
+                    allow_exec = (int)strtol(toks[vp].text, NULL, 10);
+                } else if (toks[vp].type == TOK_LBRACKET) {
+                    int is_net = (strcmp(k, "net") == 0);
+                    int is_fsr = (strcmp(k, "fs_read") == 0);
+                    int is_fsw = (strcmp(k, "fs_write") == 0);
+                    if (is_net) net_set = 1;
+                    if (is_fsr) fsr_set = 1;
+                    if (is_fsw) fsw_set = 1;
+                    int q = vp + 1;
+                    while (q < count && toks[q].type != TOK_RBRACKET) {
+                        if (toks[q].type == TOK_STRING) {
+                            if (is_net && net_cnt < 8) snprintf(net_allow[net_cnt++], 128, "%.127s", toks[q].text);
+                            else if (is_fsr && fsr_cnt < 8) snprintf(fsr_allow[fsr_cnt++], 128, "%.127s", toks[q].text);
+                            else if (is_fsw && fsw_cnt < 8) snprintf(fsw_allow[fsw_cnt++], 128, "%.127s", toks[q].text);
+                        }
+                        q++;
+                    }
+                    rp = q;
+                }
+            }
+            rp++;
+        }
+        int p = rp;
+        while (p < count && toks[p].type != TOK_NEWLINE) p++;
+        if (p < count) p++;
+        while (p < count) {
+            if (toks[p].type != TOK_NEWLINE && toks[p].type != TOK_EOF && toks[p].col <= lcol) break;
+            if (p + 3 < count && toks[p].type == TOK_IDENT && toks[p + 1].type == TOK_DOT &&
+                toks[p + 2].type == TOK_IDENT && toks[p + 3].type == TOK_LPAREN) {
+                const char *ns = toks[p].text;
+                const char *mt = toks[p + 2].text;
+                const char *arg0 = (p + 4 < count && toks[p + 4].type == TOK_STRING) ? toks[p + 4].text : NULL;
+                char msg[512]; msg[0] = '\0';
+                if ((strcmp(ns, "os") == 0 && (strcmp(mt, "exec") == 0 || strcmp(mt, "system") == 0)) ||
+                    (strcmp(ns, "ffi") == 0 && strcmp(mt, "open") == 0)) {
+                    if (!allow_exec) {
+                        snprintf(msg, sizeof(msg), "[NTH Leash Violation] Line %d: '%s.%s' is blocked inside leash sandbox (allow_exec=0).", toks[p].line, ns, mt);
+                    }
+                } else if (net_set && ((strcmp(ns, "http") == 0 && (strcmp(mt, "get") == 0 || strcmp(mt, "post") == 0 || strcmp(mt, "put") == 0 || strcmp(mt, "delete") == 0)) ||
+                           (strcmp(ns, "net") == 0 && strcmp(mt, "connect") == 0))) {
+                    int ok = 0;
+                    if (arg0) {
+                        for (int a = 0; a < net_cnt; a++) if (strstr(arg0, net_allow[a]) != NULL) { ok = 1; break; }
+                    }
+                    if (!ok) {
+                        snprintf(msg, sizeof(msg), "[NTH Leash Violation] Line %d: Network target '%.127s' is not in leash net allowlist.", toks[p].line, arg0 ? arg0 : "<dynamic>");
+                    }
+                } else if (fsw_set && strcmp(ns, "file") == 0 &&
+                           (strcmp(mt, "write") == 0 || strcmp(mt, "write_bytes") == 0 || strcmp(mt, "append") == 0 || strcmp(mt, "remove") == 0)) {
+                    int ok = 0;
+                    if (arg0) {
+                        for (int a = 0; a < fsw_cnt; a++) if (nth_v3_str_starts_with(arg0, fsw_allow[a])) { ok = 1; break; }
+                    }
+                    if (!ok) {
+                        snprintf(msg, sizeof(msg), "[NTH Leash Violation] Line %d: File write to '%.127s' is blocked by leash fs_write policy.", toks[p].line, arg0 ? arg0 : "<dynamic>");
+                    }
+                } else if (fsr_set && strcmp(ns, "file") == 0 &&
+                           (strcmp(mt, "read") == 0 || strcmp(mt, "read_bytes") == 0)) {
+                    int ok = 0;
+                    if (arg0) {
+                        for (int a = 0; a < fsr_cnt; a++) if (nth_v3_str_starts_with(arg0, fsr_allow[a])) { ok = 1; break; }
+                    }
+                    if (!ok) {
+                        snprintf(msg, sizeof(msg), "[NTH Leash Violation] Line %d: File read from '%.127s' is blocked by leash fs_read policy.", toks[p].line, arg0 ? arg0 : "<dynamic>");
+                    }
+                }
+                if (msg[0]) {
+                    nth_vr_add(rep, toks[p].line, toks[p].col, 1, "leash", msg);
+                    if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "%s", msg);
+                    return 1;
+                }
+            }
+            p++;
+        }
+    }
+    return 0;
+}
+
+static inline int nth_v3_span_has_secret(const Token *toks, int s, int e, char sec_vars[][64], int scnt) {
+    for (int i = s; i < e; i++) {
+        if (toks[i].type == TOK_IDENT) {
+            for (int j = 0; j < scnt; j++) {
+                if (strcmp(toks[i].text, sec_vars[j]) == 0) return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static inline int nth_run_constant_time_verifier(const Token *toks, int count,
+                                                 NthVerifyReport *rep, char *err_buf, size_t err_sz) {
+    int has_ct = 0;
+    for (int i = 0; i < count; i++) {
+        if (toks[i].type == TOK_IDENT && strcmp(toks[i].text, "constant_time") == 0) { has_ct = 1; break; }
+    }
+    if (!has_ct) return 0;
+
+    for (int i = 0; i < count; i++) {
+        if (!(toks[i].type == TOK_IDENT && strcmp(toks[i].text, "constant_time") == 0)) continue;
+        int fcol = toks[i].col;
+        int fpos = i + 1;
+        while (fpos < count && !nth_flow_is_fn_kw(&toks[fpos]) && toks[fpos].type != TOK_NEWLINE) fpos++;
+        if (fpos >= count || !nth_flow_is_fn_kw(&toks[fpos]) || fpos + 1 >= count) continue;
+        const char *fname = toks[fpos + 1].text;
+        char sec_vars[64][64];
+        int scnt = 0;
+        /* Parse params for 'secret <name>' or '<name>: secret' */
+        int p = fpos + 2;
+        if (p < count && toks[p].type == TOK_LPAREN) {
+            int depth = 1; p++;
+            while (p < count && depth > 0) {
+                if (toks[p].type == TOK_LPAREN) depth++;
+                else if (toks[p].type == TOK_RPAREN) { depth--; if (depth == 0) break; }
+                else if (depth == 1 && toks[p].type == TOK_IDENT && strcmp(toks[p].text, "secret") == 0 &&
+                         p + 1 < count && toks[p + 1].type == TOK_IDENT) {
+                    if (scnt < 64) snprintf(sec_vars[scnt++], 64, "%.63s", toks[p + 1].text);
+                    p++;
+                } else if (depth == 1 && toks[p].type == TOK_IDENT && p + 2 < count &&
+                           toks[p + 1].type == TOK_COLON && toks[p + 2].type == TOK_IDENT &&
+                           strcmp(toks[p + 2].text, "secret") == 0) {
+                    if (scnt < 64) snprintf(sec_vars[scnt++], 64, "%.63s", toks[p].text);
+                }
+                p++;
+            }
+        }
+        while (p < count && toks[p].type != TOK_NEWLINE) p++;
+        if (p < count) p++;
+        while (p < count) {
+            while (p < count && toks[p].type == TOK_NEWLINE) p++;
+            if (p >= count || toks[p].type == TOK_EOF || toks[p].col <= fcol) break;
+            int ls = p;
+            int le = ls;
+            while (le < count && toks[le].type != TOK_NEWLINE && toks[le].type != TOK_EOF) le++;
+            /* Check secret branch: if / elif / while */
+            if (toks[ls].type == TOK_IF || toks[ls].type == TOK_ELIF || toks[ls].type == TOK_WHILE) {
+                if (nth_v3_span_has_secret(toks, ls + 1, le, sec_vars, scnt)) {
+                    char msg[512];
+                    snprintf(msg, sizeof(msg),
+                             "[NTH Constant-Time Violation] Line %d: Secret-dependent branch in constant_time fn '%.127s' leaks timing side-channel (use ct_eq/ct_select).",
+                             toks[ls].line, fname);
+                    nth_vr_add(rep, toks[ls].line, toks[ls].col, 1, "constant_time", msg);
+                    if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "%s", msg);
+                    return 1;
+                }
+            }
+            /* Check secret-dependent indexing arr[secret] and div/mod on secrets */
+            for (int k = ls; k < le; k++) {
+                if (toks[k].type == TOK_LBRACKET && k > ls && toks[k - 1].type == TOK_IDENT) {
+                    int br_end = k + 1, bd = 1;
+                    while (br_end < le && bd > 0) {
+                        if (toks[br_end].type == TOK_LBRACKET) bd++;
+                        else if (toks[br_end].type == TOK_RBRACKET) bd--;
+                        br_end++;
+                    }
+                    if (nth_v3_span_has_secret(toks, k + 1, br_end - 1, sec_vars, scnt)) {
+                        char msg[512];
+                        snprintf(msg, sizeof(msg),
+                                 "[NTH Constant-Time Violation] Line %d: Secret-dependent memory index in constant_time fn '%.127s' leaks cache timing.",
+                                 toks[k].line, fname);
+                        nth_vr_add(rep, toks[k].line, toks[k].col, 1, "constant_time", msg);
+                        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "%s", msg);
+                        return 1;
+                    }
+                }
+                if (toks[k].type == TOK_SLASH || toks[k].type == TOK_PERCENT) {
+                    int s_start = (k - 2 >= ls) ? k - 2 : ls;
+                    int s_end = (k + 3 <= le) ? k + 3 : le;
+                    if (nth_v3_span_has_secret(toks, s_start, s_end, sec_vars, scnt)) {
+                        char msg[512];
+                        snprintf(msg, sizeof(msg),
+                                 "[NTH Constant-Time Violation] Line %d: Secret-dependent division/modulo in constant_time fn '%.127s' leaks variable-latency timing.",
+                                 toks[k].line, fname);
+                        nth_vr_add(rep, toks[k].line, toks[k].col, 1, "constant_time", msg);
+                        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "%s", msg);
+                        return 1;
+                    }
+                }
+            }
+            /* Propagate secret taint through local assignments */
+            int ap = ls;
+            int force_sec = 0;
+            if (toks[ap].type == TOK_IDENT && (strcmp(toks[ap].text, "secret") == 0 || strcmp(toks[ap].text, "vault") == 0)) {
+                force_sec = 1; ap++;
+            }
+            if (ap + 2 < le && toks[ap].type == TOK_IDENT && toks[ap + 1].type == TOK_EQ) {
+                if (force_sec || nth_v3_span_has_secret(toks, ap + 2, le, sec_vars, scnt)) {
+                    int exists = 0;
+                    for (int j = 0; j < scnt; j++) if (strcmp(sec_vars[j], toks[ap].text) == 0) { exists = 1; break; }
+                    if (!exists && scnt < 64) snprintf(sec_vars[scnt++], 64, "%.63s", toks[ap].text);
+                }
+            }
+            p = le + 1;
+        }
+    }
+    return 0;
+}
+
+static inline int nth_v3_is_heap_call(const char *name) {
+    return strcmp(name, "raw.alloc") == 0 || strcmp(name, "raw_alloc") == 0 ||
+           strcmp(name, "raw.alloc_rwx") == 0 || strcmp(name, "raw.alloc_exec") == 0 ||
+           strcmp(name, "gc.alloc") == 0 || strcmp(name, "gui.alloc") == 0 ||
+           strcmp(name, "arena.new") == 0 || strcmp(name, "mmap.open") == 0 ||
+           strcmp(name, "str") == 0 || strcmp(name, "chr") == 0 ||
+           strcmp(name, "file.read") == 0 || strcmp(name, "file.read_bytes") == 0 ||
+           strcmp(name, "http.get") == 0 || strcmp(name, "http.post") == 0 ||
+           strcmp(name, "net.recv") == 0;
+}
+
+static inline int nth_run_no_heap_and_max_alloc_verifier(const Token *toks, int count,
+                                                         NthVerifyReport *rep, char *err_buf, size_t err_sz) {
+    int has_any = 0;
+    for (int i = 0; i < count; i++) {
+        if (toks[i].type == TOK_IDENT &&
+            (strcmp(toks[i].text, "__attr_no_heap") == 0 || strcmp(toks[i].text, "no_heap") == 0 ||
+             strcmp(toks[i].text, "__attr_max_alloc") == 0)) {
+            has_any = 1; break;
+        }
+    }
+    if (!has_any) return 0;
+
+    typedef struct {
+        char name[128];
+        int is_no_heap;
+        int64_t max_alloc;
+        char bad_op[128];
+        int bad_line;
+        char callees[16][64];
+        int callee_cnt;
+    } NhFn;
+    NhFn *fns = (NhFn *)calloc(256, sizeof(NhFn));
+    if (!fns) return 0;
+    int fcnt = 0;
+
+    for (int i = 0; i < count; i++) {
+        if (nth_flow_is_fn_kw(&toks[i]) && i + 2 < count && toks[i + 1].type == TOK_IDENT && toks[i + 2].type == TOK_LPAREN && fcnt < 256) {
+            NhFn *f = &fns[fcnt++];
+            snprintf(f->name, sizeof(f->name), "%.127s", toks[i + 1].text);
+            f->max_alloc = -1;
+            int fcol = toks[i].col;
+            /* Look back up to 12 tokens for @no_heap, no_heap, or @max_alloc(N) */
+            for (int k = i - 1; k >= 0 && k >= i - 12; k--) {
+                if (toks[k].type == TOK_NEWLINE) continue;
+                if (toks[k].type == TOK_IDENT && (strcmp(toks[k].text, "__attr_no_heap") == 0 || strcmp(toks[k].text, "no_heap") == 0)) {
+                    f->is_no_heap = 1;
+                    if (toks[k].line == toks[i].line) fcol = toks[k].col;
+                } else if (toks[k].type == TOK_IDENT && strcmp(toks[k].text, "__attr_max_alloc") == 0) {
+                    if (k + 3 < count && toks[k + 1].type == TOK_LPAREN && toks[k + 2].type == TOK_NUMBER && toks[k + 3].type == TOK_RPAREN) {
+                        f->max_alloc = strtoll(toks[k + 2].text, NULL, 10);
+                    }
+                } else if (toks[k].type == TOK_RPAREN || toks[k].type == TOK_NUMBER || toks[k].type == TOK_LPAREN) {
+                    continue;
+                } else if (toks[k].type == TOK_IDENT && (strcmp(toks[k].text, "deterministic") == 0 ||
+                           strcmp(toks[k].text, "audit") == 0 || strcmp(toks[k].text, "once") == 0 ||
+                           strcmp(toks[k].text, "constant_time") == 0 || strcmp(toks[k].text, "prove") == 0 ||
+                           strcmp(toks[k].text, "live") == 0 || strncmp(toks[k].text, "__attr_", 7) == 0)) {
+                    if (toks[k].line == toks[i].line) fcol = toks[k].col;
+                } else break;
+            }
+            int p = i;
+            while (p < count && toks[p].type != TOK_NEWLINE) p++;
+            if (p < count) p++;
+            int64_t static_alloc_sum = 0;
+            while (p < count) {
+                if (toks[p].type != TOK_NEWLINE && toks[p].type != TOK_EOF && toks[p].col <= fcol) break;
+                if (p + 3 < count && (toks[p].type == TOK_IDENT || toks[p].type == TOK_RAW) && toks[p + 1].type == TOK_DOT &&
+                    toks[p + 2].type == TOK_IDENT && toks[p + 3].type == TOK_LPAREN) {
+                    char full[192];
+                    snprintf(full, sizeof(full), "%.90s.%.90s", toks[p].text, toks[p + 2].text);
+                    if (nth_v3_is_heap_call(full) && !f->bad_op[0]) {
+                        snprintf(f->bad_op, sizeof(f->bad_op), "%.127s", full);
+                        f->bad_line = toks[p].line;
+                    }
+                    if (f->max_alloc >= 0 && (strcmp(full, "raw.alloc") == 0 || strcmp(full, "gc.alloc") == 0 || strcmp(full, "arena.new") == 0)) {
+                        if (p + 4 < count && toks[p + 4].type == TOK_NUMBER) {
+                            int64_t amt = strtoll(toks[p + 4].text, NULL, 10);
+                            static_alloc_sum += amt;
+                            if (amt > f->max_alloc || static_alloc_sum > f->max_alloc) {
+                                char msg[512];
+                                snprintf(msg, sizeof(msg),
+                                         "[NTH Max-Alloc Violation] Line %d: Function '%.127s' allocation (%lld bytes, total %lld) exceeds @max_alloc(%lld).",
+                                         toks[p].line, f->name, (long long)amt, (long long)static_alloc_sum, (long long)f->max_alloc);
+                                nth_vr_add(rep, toks[p].line, toks[p].col, 1, "max_alloc", msg);
+                                if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "%s", msg);
+                                free(fns);
+                                return 1;
+                            }
+                        }
+                    }
+                    p += 3;
+                } else if (p + 1 < count && toks[p].type == TOK_IDENT && toks[p + 1].type == TOK_LPAREN) {
+                    if (nth_v3_is_heap_call(toks[p].text) && !f->bad_op[0]) {
+                        snprintf(f->bad_op, sizeof(f->bad_op), "%.127s", toks[p].text);
+                        f->bad_line = toks[p].line;
+                    } else if (f->callee_cnt < 16) {
+                        snprintf(f->callees[f->callee_cnt++], 64, "%.63s", toks[p].text);
+                    }
+                } else if (toks[p].type == TOK_LBRACKET && p > 0 && toks[p - 1].type != TOK_IDENT && toks[p - 1].type != TOK_RBRACKET && toks[p - 1].type != TOK_RPAREN) {
+                    if (!f->bad_op[0]) { snprintf(f->bad_op, sizeof(f->bad_op), "array literal [...]"); f->bad_line = toks[p].line; }
+                } else if (toks[p].type == TOK_LBRACE) {
+                    if (!f->bad_op[0]) { snprintf(f->bad_op, sizeof(f->bad_op), "dict literal {...}"); f->bad_line = toks[p].line; }
+                } else if (toks[p].type == TOK_PLUS && p > 0 && p + 1 < count &&
+                           (toks[p - 1].type == TOK_STRING || toks[p + 1].type == TOK_STRING)) {
+                    if (!f->bad_op[0]) { snprintf(f->bad_op, sizeof(f->bad_op), "string concatenation"); f->bad_line = toks[p].line; }
+                }
+                p++;
+            }
+        }
+    }
+
+    int changed = 1;
+    for (int it = 0; changed && it <= fcnt; it++) {
+        changed = 0;
+        for (int u = 0; u < fcnt; u++) {
+            if (fns[u].bad_op[0]) continue;
+            for (int e = 0; e < fns[u].callee_cnt; e++) {
+                for (int v = 0; v < fcnt; v++) {
+                    if (u != v && strcmp(fns[v].name, fns[u].callees[e]) == 0 && fns[v].bad_op[0]) {
+                        memcpy(fns[u].bad_op, fns[v].bad_op, sizeof(fns[u].bad_op));
+                        fns[u].bad_line = fns[v].bad_line;
+                        changed = 1;
+                        break;
+                    }
+                }
+                if (fns[u].bad_op[0]) break;
+            }
+        }
+    }
+
+    for (int u = 0; u < fcnt; u++) {
+        if (fns[u].is_no_heap && fns[u].bad_op[0]) {
+            char msg[512];
+            snprintf(msg, sizeof(msg),
+                     "[NTH No-Heap Violation] Line %d: @no_heap function '%.127s' cannot perform heap-allocating operation '%.127s'.",
+                     fns[u].bad_line, fns[u].name, fns[u].bad_op);
+            nth_vr_add(rep, fns[u].bad_line, 1, 1, "no_heap", msg);
+            if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "%s", msg);
+            free(fns);
+            return 1;
+        }
+    }
+    free(fns);
+    return 0;
+}
+
+static inline int nth_v3_sql_has_bad_pattern(const char *s) {
+    if (!s) return 0;
+    if (strchr(s, '{') != NULL || strchr(s, '}') != NULL) return 1;
+    if (strstr(s, "--") != NULL) return 1;
+    const char *semi = strchr(s, ';');
+    if (semi) {
+        semi++;
+        while (*semi == ' ' || *semi == '\t' || *semi == '\n' || *semi == '\r') semi++;
+        if (*semi != '\0') return 1;
+    }
+    return 0;
+}
+
+static inline int nth_run_sql_verifier(const Token *toks, int count,
+                                       NthVerifyReport *rep, char *err_buf, size_t err_sz) {
+    for (int i = 0; i + 2 < count; i++) {
+        if (toks[i].type == TOK_IDENT &&
+            (strcmp(toks[i].text, "sql_bind") == 0 || strcmp(toks[i].text, "sql_query") == 0) &&
+            toks[i + 1].type == TOK_LPAREN) {
+            int lp = i + 1;
+            int a0 = lp + 1;
+            int depth = 1;
+            int p = a0;
+            int first_arg_end = -1;
+            int extra_args = 0;
+            int cur_arg_has_tok = 0;
+            while (p < count && depth > 0) {
+                if (toks[p].type == TOK_LPAREN || toks[p].type == TOK_LBRACKET || toks[p].type == TOK_LBRACE) {
+                    depth++; cur_arg_has_tok = 1;
+                } else if (toks[p].type == TOK_RPAREN || toks[p].type == TOK_RBRACKET || toks[p].type == TOK_RBRACE) {
+                    depth--;
+                    if (depth == 0) {
+                        if (first_arg_end < 0) first_arg_end = p;
+                        else if (cur_arg_has_tok) extra_args++;
+                        break;
+                    }
+                } else if (toks[p].type == TOK_COMMA && depth == 1) {
+                    if (first_arg_end < 0) first_arg_end = p;
+                    else if (cur_arg_has_tok) extra_args++;
+                    cur_arg_has_tok = 0;
+                } else {
+                    cur_arg_has_tok = 1;
+                }
+                p++;
+            }
+            /* First argument MUST be a single string literal (no concat, no variable) */
+            if (first_arg_end != a0 + 1 || toks[a0].type != TOK_STRING) {
+                char msg[512];
+                snprintf(msg, sizeof(msg),
+                         "[NTH SQL Injection Violation] Line %d: %.31s() requires a compile-time SQL string literal template (no string concatenation or dynamic variables).",
+                         toks[i].line, toks[i].text);
+                nth_vr_add(rep, toks[i].line, toks[i].col, 1, "sql", msg);
+                if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "%s", msg);
+                return 1;
+            }
+            const char *tmpl = toks[a0].text;
+            if (nth_v3_sql_has_bad_pattern(tmpl)) {
+                char msg[512];
+                snprintf(msg, sizeof(msg),
+                         "[NTH SQL Injection Violation] Line %d: Unsafe SQL template pattern (interpolation, comment, or multi-statement) rejected at compile time.",
+                         toks[i].line);
+                nth_vr_add(rep, toks[i].line, toks[i].col, 1, "sql", msg);
+                if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "%s", msg);
+                return 1;
+            }
+            int qmarks = 0;
+            for (const char *c = tmpl; *c; c++) if (*c == '?') qmarks++;
+            if (qmarks != extra_args) {
+                char msg[512];
+                snprintf(msg, sizeof(msg),
+                         "[NTH SQL Placeholder Violation] Line %d: SQL template has %d '?' placeholder(s) but %d argument(s) were bound.",
+                         toks[i].line, qmarks, extra_args);
+                nth_vr_add(rep, toks[i].line, toks[i].col, 1, "sql", msg);
+                if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "%s", msg);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static inline int nth_run_smt_formal_verifier_ex(const Token *toks, int count, const char *src_file,
                                                  int strict_mode, int emit_report,
                                                  NthVerifyReport *out_rep, char *err_buf, size_t err_sz) {
@@ -3189,6 +3664,18 @@ static inline int nth_run_smt_formal_verifier_ex(const Token *toks, int count, c
     }
     if (rc == 0) {
         rc = nth_run_deterministic_verifier(toks, count, rep, err_buf, err_sz);
+    }
+    if (rc == 0) {
+        rc = nth_run_leash_verifier(toks, count, rep, err_buf, err_sz);
+    }
+    if (rc == 0) {
+        rc = nth_run_constant_time_verifier(toks, count, rep, err_buf, err_sz);
+    }
+    if (rc == 0) {
+        rc = nth_run_no_heap_and_max_alloc_verifier(toks, count, rep, err_buf, err_sz);
+    }
+    if (rc == 0) {
+        rc = nth_run_sql_verifier(toks, count, rep, err_buf, err_sz);
     }
     if (rc == 0) {
         rc = nth_run_smt_formal_verifier_impl(toks, count, src_file, strict_mode, emit_report,

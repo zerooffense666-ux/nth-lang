@@ -137,6 +137,9 @@ fn parse_cli_args(args: array): CliConfig:
         elif first == "inspect":
             cfg.command = "inspect"
             idx = 1
+        elif first == "replay":
+            cfg.command = "replay"
+            idx = 1
         elif first == "run":
             cfg.command = "run"
             cfg.run_immediate = 1

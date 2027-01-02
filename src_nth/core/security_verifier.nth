@@ -821,7 +821,7 @@ fn sec_flow_eval_expr(node: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: Se
                 ai = ai + 1
             out_pmask[0] = 0
             return 0
-        if nth_str_eq(cname, "wipe") == 1:
+        if nth_str_eq(cname, "wipe") == 1 or nth_str_eq(cname, "vault_verify") == 1 or nth_str_eq(cname, "vault_wipe") == 1 or nth_str_eq(cname, "vault_raw_ptr") == 1:
             ai = 0
             while ai < len(args):
                 tm = [0]
@@ -829,6 +829,16 @@ fn sec_flow_eval_expr(node: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: Se
                 ai = ai + 1
             out_pmask[0] = 0
             return 0
+        if nth_str_eq(cname, "vault_seal") == 1 or nth_str_eq(cname, "vault_open") == 1:
+            tot_m = 0
+            ai = 0
+            while ai < len(args):
+                tm = [0]
+                sec_flow_eval_expr(args[ai], fenv, penv, ctx, tm)
+                tot_m = tot_m | tm[0]
+                ai = ai + 1
+            out_pmask[0] = tot_m
+            return 1
         if nth_str_eq(cname, "sanitize") == 1:
             tot_f = 0
             tot_m = 0
@@ -993,11 +1003,11 @@ fn sec_flow_eval_stmt_list(stmts: array, fenv: SecFlowEnv, penv: SecFlowEnv, ctx
         i = i + 1
 
 fn sec_flow_eval_stmt(stmt: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: SecFlowCtx):
-    global AST_STMT_ASSIGN, AST_STMT_IF, AST_STMT_WHILE, AST_STMT_FOR, AST_STMT_PAR_FOR, AST_STMT_RETURN, AST_STMT_MATCH, AST_STMT_TRY, AST_STMT_DEFER, AST_STMT_EXPR, AST_STMT_PRINT, AST_STMT_UNSAFE, AST_STMT_TRANSACT, AST_STMT_WITHIN, AST_STMT_RETRY, AST_STMT_EPHEMERAL, AST_EXPR_INDEX, AST_EXPR_MEMBER, AST_EXPR_IDENT, AST_EXPR_LIT_STR, g_sec_proof_infoflow, g_sec_pass_secrets, g_sec_pass_untrusted, g_sec_pass_unsafe
+    global AST_STMT_ASSIGN, AST_STMT_VAULT, AST_STMT_LEASH, AST_STMT_RECORD, AST_STMT_IF, AST_STMT_WHILE, AST_STMT_FOR, AST_STMT_PAR_FOR, AST_STMT_RETURN, AST_STMT_MATCH, AST_STMT_TRY, AST_STMT_DEFER, AST_STMT_EXPR, AST_STMT_PRINT, AST_STMT_UNSAFE, AST_STMT_TRANSACT, AST_STMT_WITHIN, AST_STMT_RETRY, AST_STMT_EPHEMERAL, AST_EXPR_INDEX, AST_EXPR_MEMBER, AST_EXPR_IDENT, AST_EXPR_LIT_STR, g_sec_proof_infoflow, g_sec_pass_secrets, g_sec_pass_untrusted, g_sec_pass_unsafe
     if stmt == 0:
         return
     sk = sec_n_kind(stmt)
-    if sk == AST_STMT_ASSIGN:
+    if sk == AST_STMT_ASSIGN or sk == AST_STMT_VAULT:
         rhs_f = 0
         rhs_m = 0
         rhs_host = ""
@@ -1014,6 +1024,8 @@ fn sec_flow_eval_stmt(stmt: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: Se
             elif rk == AST_EXPR_LIT_STR:
                 rhs_sval = sec_n_val_str(ra[0])
         decl_f = sec_n_val_int(stmt)
+        if sk == AST_STMT_VAULT:
+            decl_f = 1
         decl_host = sec_n_val_str(stmt)
         if decl_f == 0:
             decl_f = sec_flow_from_type(sec_n_tname(stmt))
@@ -1155,7 +1167,7 @@ fn sec_flow_eval_stmt(stmt: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, ctx: Se
         if sk == AST_STMT_UNSAFE and ctx.enforce == 1:
             g_sec_pass_unsafe = g_sec_pass_unsafe + 1
         sec_flow_eval_stmt_list(sec_n_children(stmt), fenv, penv, ctx)
-    elif sk == AST_STMT_TRANSACT or sk == AST_STMT_WITHIN or sk == AST_STMT_RETRY:
+    elif sk == AST_STMT_TRANSACT or sk == AST_STMT_WITHIN or sk == AST_STMT_RETRY or sk == AST_STMT_LEASH or sk == AST_STMT_RECORD:
         t_fe = sec_fenv_clone(fenv)
         t_pe = sec_fenv_clone(penv)
         sec_flow_eval_stmt_list(sec_n_then(stmt), t_fe, t_pe, ctx)
@@ -1218,12 +1230,14 @@ fn sec_flow_seed_params(fn_node: AstNode, fenv: SecFlowEnv, penv: SecFlowEnv, se
         pi = pi + 1
 
 fn sec_node_has_flow(node: AstNode): int:
-    global AST_STMT_ASSIGN, AST_STMT_UNSAFE, g_sec_pass_unsafe
+    global AST_STMT_ASSIGN, AST_STMT_VAULT, AST_STMT_UNSAFE, g_sec_pass_unsafe
     if node == 0:
         return 0
     nk = sec_n_kind(node)
     if nk == AST_STMT_UNSAFE:
         g_sec_pass_unsafe = g_sec_pass_unsafe + 1
+    if nk == AST_STMT_VAULT:
+        return 1
     if nk == AST_STMT_ASSIGN:
         vi = sec_n_val_int(node)
         if vi == 1 or vi == 2 or sec_flow_from_type(sec_n_tname(node)) != 0:
@@ -2529,6 +2543,652 @@ fn sec_verify_deterministic(prog: AstProgram): str:
         ui = ui + 1
     return ""
 
+// =============================================================================
+// NTH v3 REVOLUTIONARY VERIFIERS: leash, constant_time, @no_heap/@max_alloc, sql
+// =============================================================================
+fn sec_v3_node_has_kind(node: AstNode, tk: int): int:
+    if node == 0:
+        return 0
+    if sec_n_kind(node) == tk:
+        return 1
+    tb = sec_n_then(node)
+    i = 0
+    while i < len(tb):
+        if sec_v3_node_has_kind(tb[i], tk) == 1:
+            return 1
+        i = i + 1
+    eb = sec_n_else(node)
+    i = 0
+    while i < len(eb):
+        if sec_v3_node_has_kind(eb[i], tk) == 1:
+            return 1
+        i = i + 1
+    ch = sec_n_children(node)
+    i = 0
+    while i < len(ch):
+        if sec_v3_node_has_kind(ch[i], tk) == 1:
+            return 1
+        i = i + 1
+    return 0
+
+fn sec_v3_stmts_have_kind(stmts: array, tk: int): int:
+    if stmts == 0:
+        return 0
+    i = 0
+    while i < len(stmts):
+        if sec_v3_node_has_kind(stmts[i], tk) == 1:
+            return 1
+        i = i + 1
+    return 0
+
+fn sec_v3_leash_pol_has(pol: array, exact: str): int:
+    i = 0
+    while i < len(pol):
+        if nth_str_eq(pol[i], exact) == 1:
+            return 1
+        i = i + 1
+    return 0
+
+fn sec_v3_leash_pol_match(pol: array, pref: str, arg: str, prefix_mode: int): int:
+    if arg == "":
+        return 0
+    i = 0
+    while i < len(pol):
+        ent = pol[i]
+        if sec_str_starts_with(ent, pref) == 1:
+            pat = ent[len(pref):len(ent)]
+            if pat != "":
+                if prefix_mode == 1:
+                    if sec_str_starts_with(arg, pat) == 1:
+                        return 1
+                else:
+                    if sec_str_contains(arg, pat) == 1:
+                        return 1
+        i = i + 1
+    return 0
+
+fn sec_v3_leash_check_node(node: AstNode, pol: array, allow_exec: int, err_out: array):
+    global AST_EXPR_METHOD_CALL, AST_EXPR_IDENT, AST_EXPR_LIT_STR
+    if node == 0 or err_out[0] != "":
+        return
+    nk = sec_n_kind(node)
+    if nk == AST_EXPR_METHOD_CALL:
+        la = sec_n_left(node)
+        if len(la) > 0 and sec_n_kind(la[0]) == AST_EXPR_IDENT:
+            ns = sec_n_name(la[0])
+            mt = sec_n_name(node)
+            aa = sec_n_args(node)
+            arg0 = ""
+            if len(aa) > 0 and sec_n_kind(aa[0]) == AST_EXPR_LIT_STR:
+                arg0 = sec_n_val_str(aa[0])
+            ln = sec_n_line(node)
+            if ((nth_str_eq(ns, "os") == 1 and (nth_str_eq(mt, "exec") == 1 or nth_str_eq(mt, "system") == 1)) or (nth_str_eq(ns, "ffi") == 1 and nth_str_eq(mt, "open") == 1)) and allow_exec == 0:
+                err_out[0] = "[NTH Leash Violation] Line " + str(ln) + ": '" + ns + "." + mt + "' is blocked inside leash sandbox (allow_exec=0)."
+                err_out[1] = ln
+                return
+            if sec_v3_leash_pol_has(pol, "pol:net") == 1 and ((nth_str_eq(ns, "http") == 1 and (nth_str_eq(mt, "get") == 1 or nth_str_eq(mt, "post") == 1 or nth_str_eq(mt, "put") == 1 or nth_str_eq(mt, "delete") == 1)) or (nth_str_eq(ns, "net") == 1 and nth_str_eq(mt, "connect") == 1)):
+                if sec_v3_leash_pol_match(pol, "net:", arg0, 0) == 0:
+                    disp = arg0
+                    if disp == "":
+                        disp = "<dynamic>"
+                    err_out[0] = "[NTH Leash Violation] Line " + str(ln) + ": Network target '" + disp + "' is not in leash net allowlist."
+                    err_out[1] = ln
+                    return
+            if sec_v3_leash_pol_has(pol, "pol:fsw") == 1 and nth_str_eq(ns, "file") == 1 and (nth_str_eq(mt, "write") == 1 or nth_str_eq(mt, "write_bytes") == 1 or nth_str_eq(mt, "append") == 1 or nth_str_eq(mt, "remove") == 1):
+                if sec_v3_leash_pol_match(pol, "fsw:", arg0, 1) == 0:
+                    disp = arg0
+                    if disp == "":
+                        disp = "<dynamic>"
+                    err_out[0] = "[NTH Leash Violation] Line " + str(ln) + ": File write to '" + disp + "' is blocked by leash fs_write policy."
+                    err_out[1] = ln
+                    return
+            if sec_v3_leash_pol_has(pol, "pol:fsr") == 1 and nth_str_eq(ns, "file") == 1 and (nth_str_eq(mt, "read") == 1 or nth_str_eq(mt, "read_bytes") == 1):
+                if sec_v3_leash_pol_match(pol, "fsr:", arg0, 1) == 0:
+                    disp = arg0
+                    if disp == "":
+                        disp = "<dynamic>"
+                    err_out[0] = "[NTH Leash Violation] Line " + str(ln) + ": File read from '" + disp + "' is blocked by leash fs_read policy."
+                    err_out[1] = ln
+                    return
+    l_a = sec_n_left(node)
+    i = 0
+    while i < len(l_a):
+        sec_v3_leash_check_node(l_a[i], pol, allow_exec, err_out)
+        i = i + 1
+    r_a = sec_n_right(node)
+    i = 0
+    while i < len(r_a):
+        sec_v3_leash_check_node(r_a[i], pol, allow_exec, err_out)
+        i = i + 1
+    c_a = sec_n_cond(node)
+    i = 0
+    while i < len(c_a):
+        sec_v3_leash_check_node(c_a[i], pol, allow_exec, err_out)
+        i = i + 1
+    t_a = sec_n_then(node)
+    i = 0
+    while i < len(t_a):
+        sec_v3_leash_check_node(t_a[i], pol, allow_exec, err_out)
+        i = i + 1
+    e_a = sec_n_else(node)
+    i = 0
+    while i < len(e_a):
+        sec_v3_leash_check_node(e_a[i], pol, allow_exec, err_out)
+        i = i + 1
+    ch_a = sec_n_children(node)
+    i = 0
+    while i < len(ch_a):
+        sec_v3_leash_check_node(ch_a[i], pol, allow_exec, err_out)
+        i = i + 1
+    if sec_args_are_nodes(nk) == 1:
+        aa = sec_n_args(node)
+        i = 0
+        while i < len(aa):
+            sec_v3_leash_check_node(aa[i], pol, allow_exec, err_out)
+            i = i + 1
+
+fn sec_v3_leash_walk(node: AstNode, err_out: array):
+    global AST_STMT_LEASH
+    if node == 0 or err_out[0] != "":
+        return
+    if sec_n_kind(node) == AST_STMT_LEASH:
+        pol = sec_n_args(node)
+        aex = sec_n_op(node)
+        tb = sec_n_then(node)
+        i = 0
+        while i < len(tb):
+            sec_v3_leash_check_node(tb[i], pol, aex, err_out)
+            i = i + 1
+    tb = sec_n_then(node)
+    i = 0
+    while i < len(tb):
+        sec_v3_leash_walk(tb[i], err_out)
+        i = i + 1
+    eb = sec_n_else(node)
+    i = 0
+    while i < len(eb):
+        sec_v3_leash_walk(eb[i], err_out)
+        i = i + 1
+    ch = sec_n_children(node)
+    i = 0
+    while i < len(ch):
+        sec_v3_leash_walk(ch[i], err_out)
+        i = i + 1
+
+fn sec_verify_leash(prog: AstProgram): str:
+    global AST_DECL_FUNC, AST_STMT_LEASH
+    has_l = sec_v3_stmts_have_kind(prog.stmts, AST_STMT_LEASH)
+    if has_l == 0:
+        di0 = 0
+        while di0 < len(prog.decls):
+            d0 = prog.decls[di0]
+            if sec_n_kind(d0) == AST_DECL_FUNC and sec_v3_node_has_kind(d0, AST_STMT_LEASH) == 1:
+                has_l = 1
+                break
+            di0 = di0 + 1
+    if has_l == 0:
+        return ""
+    err_out = ["", 1]
+    di = 0
+    while di < len(prog.decls):
+        sec_v3_leash_walk(prog.decls[di], err_out)
+        if err_out[0] != "":
+            sec_add_diag(err_out[1], 1, "leash", err_out[0])
+            return err_out[0]
+        di = di + 1
+    si = 0
+    while si < len(prog.stmts):
+        sec_v3_leash_walk(prog.stmts[si], err_out)
+        if err_out[0] != "":
+            sec_add_diag(err_out[1], 1, "leash", err_out[0])
+            return err_out[0]
+        si = si + 1
+    return ""
+
+struct SecCtCtx:
+    fname: str
+    sec_names: array
+    err_msg: str
+    err_line: int
+
+fn sec_ct_expr_has_secret(node: AstNode, ctx: SecCtCtx): int:
+    global AST_EXPR_IDENT, AST_EXPR_BINARY, TOK_SLASH, TOK_PERCENT
+    if node == 0:
+        return 0
+    nk = sec_n_kind(node)
+    if nk == AST_EXPR_IDENT:
+        nm = sec_n_name(node)
+        i = 0
+        while i < len(ctx.sec_names):
+            if nth_str_eq(ctx.sec_names[i], nm) == 1:
+                return 1
+            i = i + 1
+        return 0
+    la = sec_n_left(node)
+    ra = sec_n_right(node)
+    ca = sec_n_cond(node)
+    ch = sec_n_children(node)
+    has_s = 0
+    i = 0
+    while i < len(la):
+        if sec_ct_expr_has_secret(la[i], ctx) == 1:
+            has_s = 1
+        i = i + 1
+    i = 0
+    while i < len(ra):
+        if sec_ct_expr_has_secret(ra[i], ctx) == 1:
+            has_s = 1
+        i = i + 1
+    i = 0
+    while i < len(ca):
+        if sec_ct_expr_has_secret(ca[i], ctx) == 1:
+            has_s = 1
+        i = i + 1
+    i = 0
+    while i < len(ch):
+        if sec_ct_expr_has_secret(ch[i], ctx) == 1:
+            has_s = 1
+        i = i + 1
+    if sec_args_are_nodes(nk) == 1:
+        aa = sec_n_args(node)
+        i = 0
+        while i < len(aa):
+            if sec_ct_expr_has_secret(aa[i], ctx) == 1:
+                has_s = 1
+            i = i + 1
+    return has_s
+
+fn sec_ct_scan_expr(node: AstNode, ctx: SecCtCtx):
+    global AST_EXPR_INDEX, AST_EXPR_BINARY, TOK_SLASH, TOK_PERCENT
+    if node == 0 or ctx.err_msg != "":
+        return
+    nk = sec_n_kind(node)
+    if nk == AST_EXPR_INDEX:
+        ra = sec_n_right(node)
+        if len(ra) > 0 and sec_ct_expr_has_secret(ra[0], ctx) == 1:
+            ctx.err_line = sec_n_line(node)
+            ctx.err_msg = "[NTH Constant-Time Violation] Line " + str(ctx.err_line) + ": Secret-dependent memory index in constant_time fn '" + ctx.fname + "' leaks cache timing."
+            return
+    if nk == AST_EXPR_BINARY and (sec_n_op(node) == TOK_SLASH or sec_n_op(node) == TOK_PERCENT):
+        if sec_ct_expr_has_secret(node, ctx) == 1:
+            ctx.err_line = sec_n_line(node)
+            ctx.err_msg = "[NTH Constant-Time Violation] Line " + str(ctx.err_line) + ": Secret-dependent division/modulo in constant_time fn '" + ctx.fname + "' leaks variable-latency timing."
+            return
+    la = sec_n_left(node)
+    i = 0
+    while i < len(la):
+        sec_ct_scan_expr(la[i], ctx)
+        i = i + 1
+    ra = sec_n_right(node)
+    i = 0
+    while i < len(ra):
+        sec_ct_scan_expr(ra[i], ctx)
+        i = i + 1
+    ca = sec_n_cond(node)
+    i = 0
+    while i < len(ca):
+        sec_ct_scan_expr(ca[i], ctx)
+        i = i + 1
+    ch = sec_n_children(node)
+    i = 0
+    while i < len(ch):
+        sec_ct_scan_expr(ch[i], ctx)
+        i = i + 1
+    if sec_args_are_nodes(nk) == 1:
+        aa = sec_n_args(node)
+        i = 0
+        while i < len(aa):
+            sec_ct_scan_expr(aa[i], ctx)
+            i = i + 1
+
+fn sec_ct_scan_stmts(stmts: array, ctx: SecCtCtx):
+    global AST_STMT_IF, AST_STMT_WHILE, AST_STMT_ASSIGN, AST_STMT_VAULT, AST_EXPR_IDENT
+    if stmts == 0 or ctx.err_msg != "":
+        return
+    i = 0
+    while i < len(stmts):
+        st = stmts[i]
+        sk = sec_n_kind(st)
+        if sk == AST_STMT_IF or sk == AST_STMT_WHILE:
+            ca = sec_n_cond(st)
+            if len(ca) > 0 and sec_ct_expr_has_secret(ca[0], ctx) == 1:
+                ctx.err_line = sec_n_line(st)
+                ctx.err_msg = "[NTH Constant-Time Violation] Line " + str(ctx.err_line) + ": Secret-dependent branch in constant_time fn '" + ctx.fname + "' leaks timing side-channel (use ct_eq/ct_select)."
+                return
+            sec_ct_scan_stmts(sec_n_then(st), ctx)
+            sec_ct_scan_stmts(sec_n_else(st), ctx)
+        elif sk == AST_STMT_ASSIGN or sk == AST_STMT_VAULT:
+            ra = sec_n_right(st)
+            if len(ra) > 0:
+                sec_ct_scan_expr(ra[0], ctx)
+                is_s = 0
+                if sk == AST_STMT_VAULT or sec_n_val_int(st) == 1 or sec_flow_from_type(sec_n_tname(st)) == 1 or sec_ct_expr_has_secret(ra[0], ctx) == 1:
+                    is_s = 1
+                if is_s == 1:
+                    nm = sec_n_name(st)
+                    if nm == "":
+                        la = sec_n_left(st)
+                        if len(la) > 0 and sec_n_kind(la[0]) == AST_EXPR_IDENT:
+                            nm = sec_n_name(la[0])
+                    if nm != "":
+                        ctx.sec_names.append(nm)
+        else:
+            sec_ct_scan_expr(st, ctx)
+            sec_ct_scan_stmts(sec_n_then(st), ctx)
+            sec_ct_scan_stmts(sec_n_else(st), ctx)
+            sec_ct_scan_stmts(sec_n_children(st), ctx)
+        if ctx.err_msg != "":
+            return
+        i = i + 1
+
+fn sec_verify_constant_time(prog: AstProgram): str:
+    global AST_DECL_FUNC
+    has_ct = 0
+    di0 = 0
+    while di0 < len(prog.decls):
+        d0 = prog.decls[di0]
+        if sec_n_kind(d0) == AST_DECL_FUNC and (sec_n_op(d0) & 1024) != 0:
+            has_ct = 1
+            break
+        di0 = di0 + 1
+    if has_ct == 0:
+        return ""
+    di = 0
+    while di < len(prog.decls):
+        d = prog.decls[di]
+        if sec_n_kind(d) == AST_DECL_FUNC and (sec_n_op(d) & 1024) != 0:
+            snames = []
+            pa = sec_n_args(d)
+            pta = sec_n_type_args(d)
+            pi = 0
+            while pi < len(pa):
+                if pi < len(pta) and sec_flow_from_type(pta[pi]) == 1:
+                    snames.append(pa[pi])
+                pi = pi + 1
+            ctx = SecCtCtx(sec_n_name(d), snames, "", sec_n_line(d))
+            sec_ct_scan_stmts(sec_n_children(d), ctx)
+            if ctx.err_msg != "":
+                sec_add_diag(ctx.err_line, 1, "constant_time", ctx.err_msg)
+                return ctx.err_msg
+        di = di + 1
+    return ""
+
+fn sec_v3_is_heap_call(cn: str): int:
+    if nth_str_eq(cn, "raw.alloc") == 1 or nth_str_eq(cn, "raw_alloc") == 1 or nth_str_eq(cn, "raw.alloc_rwx") == 1 or nth_str_eq(cn, "raw.alloc_exec") == 1:
+        return 1
+    if nth_str_eq(cn, "gc.alloc") == 1 or nth_str_eq(cn, "gui.alloc") == 1 or nth_str_eq(cn, "arena.new") == 1 or nth_str_eq(cn, "mmap.open") == 1:
+        return 1
+    if nth_str_eq(cn, "str") == 1 or nth_str_eq(cn, "chr") == 1 or nth_str_eq(cn, "file.read") == 1 or nth_str_eq(cn, "file.read_bytes") == 1:
+        return 1
+    if nth_str_eq(cn, "http.get") == 1 or nth_str_eq(cn, "http.post") == 1 or nth_str_eq(cn, "net.recv") == 1:
+        return 1
+    return 0
+
+struct SecNhCtx:
+    bad_op: str
+    bad_line: int
+    callees: array
+    max_alloc: int
+    alloc_sum: int
+    max_err: str
+    fname: str
+
+fn sec_nh_scan_node(node: AstNode, ctx: SecNhCtx):
+    global AST_EXPR_CALL, AST_EXPR_METHOD_CALL, AST_EXPR_IDENT, AST_EXPR_ARRAY, AST_EXPR_DICT, AST_EXPR_LIT_INT
+    if node == 0 or ctx.max_err != "":
+        return
+    nk = sec_n_kind(node)
+    if nk == AST_EXPR_ARRAY:
+        if ctx.bad_op == "":
+            ctx.bad_op = "array literal [...]"
+            ctx.bad_line = sec_n_line(node)
+    elif nk == AST_EXPR_DICT:
+        if ctx.bad_op == "":
+            ctx.bad_op = "dict literal {...}"
+            ctx.bad_line = sec_n_line(node)
+    elif nk == AST_EXPR_CALL:
+        cn = sec_n_name(node)
+        if sec_v3_is_heap_call(cn) == 1:
+            if ctx.bad_op == "":
+                ctx.bad_op = cn
+                ctx.bad_line = sec_n_line(node)
+        else:
+            ctx.callees.append(cn)
+    elif nk == AST_EXPR_METHOD_CALL:
+        la = sec_n_left(node)
+        if len(la) > 0 and sec_n_kind(la[0]) == AST_EXPR_IDENT:
+            full = sec_n_name(la[0]) + "." + sec_n_name(node)
+            if sec_v3_is_heap_call(full) == 1:
+                if ctx.bad_op == "":
+                    ctx.bad_op = full
+                    ctx.bad_line = sec_n_line(node)
+                if ctx.max_alloc >= 0 and (nth_str_eq(full, "raw.alloc") == 1 or nth_str_eq(full, "gc.alloc") == 1 or nth_str_eq(full, "arena.new") == 1):
+                    aa = sec_n_args(node)
+                    if len(aa) > 0 and sec_n_kind(aa[0]) == AST_EXPR_LIT_INT:
+                        amt = sec_n_val_int(aa[0])
+                        ctx.alloc_sum = ctx.alloc_sum + amt
+                        if amt > ctx.max_alloc or ctx.alloc_sum > ctx.max_alloc:
+                            ctx.max_err = "[NTH Max-Alloc Violation] Line " + str(sec_n_line(node)) + ": Function '" + ctx.fname + "' allocation (" + str(amt) + " bytes, total " + str(ctx.alloc_sum) + ") exceeds @max_alloc(" + str(ctx.max_alloc) + ")."
+                            ctx.bad_line = sec_n_line(node)
+                            return
+        else:
+            ctx.callees.append(sec_n_name(node))
+    l_a = sec_n_left(node)
+    i = 0
+    while i < len(l_a):
+        sec_nh_scan_node(l_a[i], ctx)
+        i = i + 1
+    r_a = sec_n_right(node)
+    i = 0
+    while i < len(r_a):
+        sec_nh_scan_node(r_a[i], ctx)
+        i = i + 1
+    c_a = sec_n_cond(node)
+    i = 0
+    while i < len(c_a):
+        sec_nh_scan_node(c_a[i], ctx)
+        i = i + 1
+    t_a = sec_n_then(node)
+    i = 0
+    while i < len(t_a):
+        sec_nh_scan_node(t_a[i], ctx)
+        i = i + 1
+    e_a = sec_n_else(node)
+    i = 0
+    while i < len(e_a):
+        sec_nh_scan_node(e_a[i], ctx)
+        i = i + 1
+    ch_a = sec_n_children(node)
+    i = 0
+    while i < len(ch_a):
+        sec_nh_scan_node(ch_a[i], ctx)
+        i = i + 1
+    if sec_args_are_nodes(nk) == 1:
+        aa = sec_n_args(node)
+        i = 0
+        while i < len(aa):
+            sec_nh_scan_node(aa[i], ctx)
+            i = i + 1
+
+fn sec_verify_no_heap_and_max_alloc(prog: AstProgram): str:
+    global AST_DECL_FUNC
+    has_any = 0
+    di0 = 0
+    while di0 < len(prog.decls):
+        d0 = prog.decls[di0]
+        if sec_n_kind(d0) == AST_DECL_FUNC:
+            if (sec_n_op(d0) & 8192) != 0 or (sec_n_op(d0) & 16384) != 0:
+                has_any = 1
+                break
+        di0 = di0 + 1
+    if has_any == 0:
+        return ""
+    fnames = []
+    fops = []
+    fbad = []
+    fbad_ln = []
+    fcallees = []
+    di = 0
+    while di < len(prog.decls):
+        d = prog.decls[di]
+        if sec_n_kind(d) == AST_DECL_FUNC:
+            nm = sec_n_name(d)
+            if sec_str_starts_with(nm, "__nth_rt_") == 0 and sec_str_starts_with(nm, "crypto__") == 0:
+                ma = -1
+                if (sec_n_op(d) & 16384) != 0:
+                    ma = (sec_n_op(d) >> 16) & 0x7FFFFFFF
+                nhc = SecNhCtx("", sec_n_line(d), [], ma, 0, "", nm)
+                ch = sec_n_children(d)
+                ci = 0
+                while ci < len(ch):
+                    sec_nh_scan_node(ch[ci], nhc)
+                    if nhc.max_err != "":
+                        sec_add_diag(nhc.bad_line, 1, "max_alloc", nhc.max_err)
+                        return nhc.max_err
+                    ci = ci + 1
+                fnames.append(nm)
+                fops.append(sec_n_op(d))
+                fbad.append(nhc.bad_op)
+                fbad_ln.append(nhc.bad_line)
+                fcallees.append(nhc.callees)
+        di = di + 1
+    nfn = len(fnames)
+    changed = 1
+    it = 0
+    while changed == 1 and it <= nfn:
+        changed = 0
+        ui = 0
+        while ui < nfn:
+            if fbad[ui] == "":
+                edges = fcallees[ui]
+                ei = 0
+                while ei < len(edges):
+                    vi = sec_find_fn_idx(fnames, edges[ei])
+                    if vi >= 0 and fbad[vi] != "":
+                        fbad[ui] = fbad[vi]
+                        fbad_ln[ui] = fbad_ln[vi]
+                        changed = 1
+                        break
+                    ei = ei + 1
+            ui = ui + 1
+        it = it + 1
+    ui = 0
+    while ui < nfn:
+        if (fops[ui] & 8192) != 0 and fbad[ui] != "":
+            msg = "[NTH No-Heap Violation] Line " + str(fbad_ln[ui]) + ": @no_heap function '" + fnames[ui] + "' cannot perform heap-allocating operation '" + fbad[ui] + "'."
+            sec_add_diag(fbad_ln[ui], 1, "no_heap", msg)
+            return msg
+        ui = ui + 1
+    return ""
+
+fn sec_v3_sql_bad_pattern(s: str): int:
+    n = len(s)
+    i = 0
+    while i < n:
+        c = s[i] & 255
+        if c == 123 or c == 125: // '{' or '}'
+            return 1
+        if c == 45 and i + 1 < n and (s[i + 1] & 255) == 45: // '--'
+            return 1
+        if c == 59: // ';' followed by non-whitespace
+            j = i + 1
+            while j < n:
+                cj = s[j] & 255
+                if cj != 32 and cj != 9 and cj != 10 and cj != 13:
+                    return 1
+                j = j + 1
+        i = i + 1
+    return 0
+
+fn sec_v3_sql_count_q(s: str): int:
+    cnt = 0
+    n = len(s)
+    i = 0
+    while i < n:
+        if (s[i] & 255) == 63:
+            cnt = cnt + 1
+        i = i + 1
+    return cnt
+
+fn sec_v3_sql_scan_node(node: AstNode, err_out: array):
+    global AST_EXPR_CALL, AST_EXPR_LIT_STR
+    if node == 0 or err_out[0] != "":
+        return
+    nk = sec_n_kind(node)
+    if nk == AST_EXPR_CALL:
+        cn = sec_n_name(node)
+        if nth_str_eq(cn, "sql_bind") == 1 or nth_str_eq(cn, "sql_query") == 1:
+            aa = sec_n_args(node)
+            ln = sec_n_line(node)
+            if len(aa) == 0 or sec_n_kind(aa[0]) != AST_EXPR_LIT_STR:
+                err_out[0] = "[NTH SQL Injection Violation] Line " + str(ln) + ": " + cn + "() requires a compile-time SQL string literal template (no string concatenation or dynamic variables)."
+                err_out[1] = ln
+                return
+            tmpl = sec_n_val_str(aa[0])
+            if sec_v3_sql_bad_pattern(tmpl) == 1:
+                err_out[0] = "[NTH SQL Injection Violation] Line " + str(ln) + ": Unsafe SQL template pattern (interpolation, comment, or multi-statement) rejected at compile time."
+                err_out[1] = ln
+                return
+            qm = sec_v3_sql_count_q(tmpl)
+            if qm != (len(aa) - 1):
+                err_out[0] = "[NTH SQL Placeholder Violation] Line " + str(ln) + ": SQL template has " + str(qm) + " '?' placeholder(s) but " + str(len(aa) - 1) + " argument(s) were bound."
+                err_out[1] = ln
+                return
+    l_a = sec_n_left(node)
+    i = 0
+    while i < len(l_a):
+        sec_v3_sql_scan_node(l_a[i], err_out)
+        i = i + 1
+    r_a = sec_n_right(node)
+    i = 0
+    while i < len(r_a):
+        sec_v3_sql_scan_node(r_a[i], err_out)
+        i = i + 1
+    c_a = sec_n_cond(node)
+    i = 0
+    while i < len(c_a):
+        sec_v3_sql_scan_node(c_a[i], err_out)
+        i = i + 1
+    t_a = sec_n_then(node)
+    i = 0
+    while i < len(t_a):
+        sec_v3_sql_scan_node(t_a[i], err_out)
+        i = i + 1
+    e_a = sec_n_else(node)
+    i = 0
+    while i < len(e_a):
+        sec_v3_sql_scan_node(e_a[i], err_out)
+        i = i + 1
+    ch_a = sec_n_children(node)
+    i = 0
+    while i < len(ch_a):
+        sec_v3_sql_scan_node(ch_a[i], err_out)
+        i = i + 1
+    if sec_args_are_nodes(nk) == 1:
+        aa = sec_n_args(node)
+        i = 0
+        while i < len(aa):
+            sec_v3_sql_scan_node(aa[i], err_out)
+            i = i + 1
+
+fn sec_verify_sql(prog: AstProgram): str:
+    err_out = ["", 1]
+    di = 0
+    while di < len(prog.decls):
+        sec_v3_sql_scan_node(prog.decls[di], err_out)
+        if err_out[0] != "":
+            sec_add_diag(err_out[1], 1, "sql", err_out[0])
+            return err_out[0]
+        di = di + 1
+    si = 0
+    while si < len(prog.stmts):
+        sec_v3_sql_scan_node(prog.stmts[si], err_out)
+        if err_out[0] != "":
+            sec_add_diag(err_out[1], 1, "sql", err_out[0])
+            return err_out[0]
+        si = si + 1
+    return ""
+
 fn sec_verify_program(prog: AstProgram, strict_sandbox: int, strict_proofs: int): str:
     global g_sec_bounds_check, g_sec_json_mode, g_sec_proof_bounds, g_sec_proof_divs, g_sec_proof_infoflow, g_sec_proof_units, g_sec_proof_det
     global g_sec_pass_secrets, g_sec_pass_untrusted, g_sec_pass_audit, g_sec_pass_once, g_sec_pass_inv, g_sec_pass_det, g_sec_pass_unsafe
@@ -2573,6 +3233,22 @@ fn sec_verify_program(prog: AstProgram, strict_sandbox: int, strict_proofs: int)
     det_err = sec_verify_deterministic(prog)
     if det_err != "":
         return det_err
+
+    leash_err = sec_verify_leash(prog)
+    if leash_err != "":
+        return leash_err
+
+    ct_err = sec_verify_constant_time(prog)
+    if ct_err != "":
+        return ct_err
+
+    nh_err = sec_verify_no_heap_and_max_alloc(prog)
+    if nh_err != "":
+        return nh_err
+
+    sql_err = sec_verify_sql(prog)
+    if sql_err != "":
+        return sql_err
 
     ctx = SecProgCtx([], [], [], "", 0, strict_proofs)
     di = 0

@@ -9,7 +9,7 @@ PREFIX ?= /usr/local
 DESTDIR ?=
 VERSION ?= 5.0.0-beta
 
-.PHONY: all seed sovereign modular modular-sovereign singularity e2e-modular verify-singularity test e2e verify-all clean bootstrap bootstrap-pure fuzz install uninstall dist
+.PHONY: all seed sovereign modular modular-sovereign singularity e2e-modular verify-singularity test e2e verify-all clean bootstrap bootstrap-pure bootstrap-zero-c fuzz install uninstall dist
 
 all: seed modular
 
@@ -59,6 +59,7 @@ verify-singularity: modular
 	@python3 tests/modular/test_info_flow_security.py
 	@python3 tests/modular/test_nth_v2_world_first_features.py
 	@python3 tests/modular/test_supercharger_simd_parallel.py
+	@python3 tests/modular/test_nth_v3_revolutionary_features.py
 	@python3 tests/e2e/run_e2e_tests.py --compiler ./nth-modular --timeout 30
 	@bash build_modular_sovereign.sh
 	@python3 fuzzer.py --compiler ./nth-modular --iterations 100 --seed 42 --timeout 5 --log /tmp/nth_fuzz_mod.log --crash-dir /tmp/nth_fuzz_mod_crashes && rm -rf /tmp/nth_fuzz_mod.log /tmp/nth_fuzz_mod_crashes
@@ -87,6 +88,10 @@ bootstrap:
 # 100% Pure NTH Sovereign Self-Hosting Bootstrap (Zero C, Zero GCC)
 bootstrap-pure:
 	@bash build_sovereign.sh
+
+# 100% Zero-C Pure-NTH Modular Bootstrap (Uses only Pure-NTH binary, CC=/bin/false)
+bootstrap-zero-c: modular
+	@bash scripts/sovereign_zero_c.sh
 
 
 
