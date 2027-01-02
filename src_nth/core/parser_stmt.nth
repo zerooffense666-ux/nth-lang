@@ -29,10 +29,10 @@ fn parse_block_statements(c: ParserCursor, parent_col: int): array:
 fn parse_stmt_return(c: ParserCursor): AstNode:
     global AST_STMT_RETURN, TOK_NEWLINE, TOK_EOF
     tok = cursor_advance(c) // consume 'give' or 'return'
-    n = ast_node_new(AST_STMT_RETURN, tok.line, tok.col)
+    n = ast_node_shared(AST_STMT_RETURN, tok.line, tok.col)
     if cursor_check(c, TOK_NEWLINE) == 0 and cursor_check(c, TOK_EOF) == 0:
         ret_val = parse_expr(c)
-        n.right_node.append(ret_val)
+        n.right_node = [ret_val]
     return n
 
 fn parse_stmt_if(c: ParserCursor): AstNode:
@@ -43,8 +43,9 @@ fn parse_stmt_if(c: ParserCursor): AstNode:
     if cursor_match(c, TOK_COLON) == 0:
         parser_inc_error("Expected ':' after if condition", tok.line, tok.col)
 
-    n = ast_node_new(AST_STMT_IF, tok.line, tok.col)
-    n.cond_node.append(cond_expr)
+    n = ast_node_shared(AST_STMT_IF, tok.line, tok.col)
+    n.cond_node = [cond_expr]
+    then_stmts = []
 
     // Parse then branch statements
     while cursor_check(c, TOK_EOF) == 0:
@@ -56,9 +57,10 @@ fn parse_stmt_if(c: ParserCursor): AstNode:
             break
         before_pos = c.pos
         stmt = parse_statement(c)
-        n.then_branch.append(stmt)
+        then_stmts.append(stmt)
         if c.pos == before_pos:
             cursor_advance(c)
+    n.then_branch = then_stmts
 
     // Check if next token is elif or else at the same indentation level
     cursor_skip_newlines(c)
@@ -66,7 +68,7 @@ fn parse_stmt_if(c: ParserCursor): AstNode:
     if next_tok.col == if_col:
         if cursor_check(c, TOK_ELIF) == 1:
             elif_node = parse_stmt_if(c)
-            n.else_branch.append(elif_node)
+            n.else_branch = [elif_node]
         elif cursor_match(c, TOK_ELSE) == 1:
             if cursor_match(c, TOK_COLON) == 0:
                 parser_inc_error("Expected ':' after else", next_tok.line, next_tok.col)
@@ -82,8 +84,8 @@ fn parse_stmt_while(c: ParserCursor): AstNode:
     if cursor_match(c, TOK_COLON) == 0:
         parser_inc_error("Expected ':' after while condition", tok.line, tok.col)
 
-    n = ast_node_new(AST_STMT_WHILE, tok.line, tok.col)
-    n.cond_node.append(cond_expr)
+    n = ast_node_shared(AST_STMT_WHILE, tok.line, tok.col)
+    n.cond_node = [cond_expr]
     n.then_branch = parse_block_statements(c, while_col)
     return n
 
@@ -98,9 +100,9 @@ fn parse_stmt_for(c: ParserCursor): AstNode:
     if cursor_match(c, TOK_COLON) == 0:
         parser_inc_error("Expected ':' after for iterable", tok.line, tok.col)
 
-    n = ast_node_new(AST_STMT_FOR, tok.line, tok.col)
+    n = ast_node_shared(AST_STMT_FOR, tok.line, tok.col)
     n.name = var_tok.text
-    n.cond_node.append(iter_expr)
+    n.cond_node = [iter_expr]
     n.then_branch = parse_block_statements(c, for_col)
     return n
 
@@ -1137,11 +1139,11 @@ fn parse_statement(c: ParserCursor): AstNode:
             vtype_str = parse_type_name_str(c)
             if vtype_str != "" and cursor_match(c, TOK_EQ) == 1:
                 trhs = parse_expr(c)
-                t_assign = ast_node_new(AST_STMT_ASSIGN, vname_tok.line, vname_tok.col)
+                t_assign = ast_node_shared(AST_STMT_ASSIGN, vname_tok.line, vname_tok.col)
                 t_assign.name = vname_tok.text
                 t_assign.type_name = vtype_str
-                t_assign.left_node.append(ast_make_ident(vname_tok.text, vname_tok.line, vname_tok.col))
-                t_assign.right_node.append(trhs)
+                t_assign.left_node = [ast_make_ident(vname_tok.text, vname_tok.line, vname_tok.col)]
+                t_assign.right_node = [trhs]
                 return t_assign
             c.pos = save_pos
 
@@ -1150,9 +1152,9 @@ fn parse_statement(c: ParserCursor): AstNode:
     if cursor_check(c, TOK_EQ) == 1:
         eq_tok = cursor_advance(c)
         rhs = parse_expr(c)
-        assign_node = ast_node_new(AST_STMT_ASSIGN, eq_tok.line, eq_tok.col)
-        assign_node.left_node.append(expr)
-        assign_node.right_node.append(rhs)
+        assign_node = ast_node_shared(AST_STMT_ASSIGN, eq_tok.line, eq_tok.col)
+        assign_node.left_node = [expr]
+        assign_node.right_node = [rhs]
         return assign_node
 
     next_op_tok = cursor_peek(c)
@@ -1161,11 +1163,11 @@ fn parse_statement(c: ParserCursor): AstNode:
         cursor_advance(c)
         rhs2 = parse_expr(c)
         combined = ast_make_binary(comp_bin_op, expr, rhs2, next_op_tok.line, next_op_tok.col)
-        assign_node2 = ast_node_new(AST_STMT_ASSIGN, next_op_tok.line, next_op_tok.col)
-        assign_node2.left_node.append(expr)
-        assign_node2.right_node.append(combined)
+        assign_node2 = ast_node_shared(AST_STMT_ASSIGN, next_op_tok.line, next_op_tok.col)
+        assign_node2.left_node = [expr]
+        assign_node2.right_node = [combined]
         return assign_node2
 
-    stmt_node = ast_node_new(AST_STMT_EXPR, expr.line, expr.col)
-    stmt_node.children.append(expr)
+    stmt_node = ast_node_shared(AST_STMT_EXPR, expr.line, expr.col)
+    stmt_node.children = [expr]
     return stmt_node

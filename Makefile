@@ -56,6 +56,9 @@ verify-singularity: modular
 	@python3 tests/modular/run_modular_tests.py
 	@python3 tests/modular/test_milestone_c_cli.py
 	@python3 tests/modular/test_milestone_d_cli.py
+	@python3 tests/modular/test_info_flow_security.py
+	@python3 tests/modular/test_nth_v2_world_first_features.py
+	@python3 tests/modular/test_supercharger_simd_parallel.py
 	@python3 tests/e2e/run_e2e_tests.py --compiler ./nth-modular --timeout 30
 	@bash build_modular_sovereign.sh
 	@python3 fuzzer.py --compiler ./nth-modular --iterations 100 --seed 42 --timeout 5 --log /tmp/nth_fuzz_mod.log --crash-dir /tmp/nth_fuzz_mod_crashes && rm -rf /tmp/nth_fuzz_mod.log /tmp/nth_fuzz_mod_crashes

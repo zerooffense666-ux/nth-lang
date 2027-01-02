@@ -25,7 +25,7 @@ jobs:
       - name: Verify pure-NTH self-hosting bootstrap
         run: make sovereign
 
-      - name: Verify pure-NTH modular compiler parity, 331 E2E, deterministic fixed-point & fuzz
+      - name: Verify pure-NTH modular parity, v2 World-First, Supercharger, 331 E2E, fixed-point & fuzz
         run: |
           make verify-singularity
           python3 fuzzer.py --compiler ./nth-modular --iterations 250 --seed 42 --timeout 10 --log /tmp/ci_fuzz_mod.log --crash-dir /tmp/ci_fuzz_mod_crashes

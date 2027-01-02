@@ -392,7 +392,7 @@ fn parse_inline_asm_call(c: ParserCursor, tok: Token): AstNode:
     return anode
 
 fn parse_expr_postfix(c: ParserCursor, base: AstNode): AstNode:
-    global TOK_DOT, TOK_LPAREN, TOK_RPAREN, TOK_COMMA, TOK_LBRACKET, TOK_RBRACKET, TOK_COLON, TOK_LT, TOK_GT, TOK_EOF, TOK_IDENT, AST_EXPR_MEMBER, AST_EXPR_IDENT, AST_EXPR_METHOD_CALL, AST_EXPR_CALL, AST_EXPR_SLICE, AST_EXPR_INDEX
+    global TOK_DOT, TOK_LPAREN, TOK_RPAREN, TOK_COMMA, TOK_LBRACKET, TOK_RBRACKET, TOK_COLON, TOK_LT, TOK_GT, TOK_EOF, TOK_IDENT, AST_EXPR_MEMBER, AST_EXPR_IDENT, AST_EXPR_METHOD_CALL, AST_EXPR_CALL, AST_EXPR_SLICE, AST_EXPR_INDEX, g_ast_empty_arr
     curr = base
     while 1 == 1:
         tok = cursor_peek(c)
@@ -401,9 +401,9 @@ fn parse_expr_postfix(c: ParserCursor, base: AstNode): AstNode:
         if tok.type == TOK_DOT:
             cursor_advance(c)
             m_tok = cursor_advance(c)
-            m_node = ast_node_new(AST_EXPR_MEMBER, tok.line, tok.col)
+            m_node = ast_node_shared(AST_EXPR_MEMBER, tok.line, tok.col)
             m_node.name = m_tok.text
-            m_node.left_node.append(curr)
+            m_node.left_node = [curr]
             curr = m_node
 
         // Generic type specialization before call: base<T1, T2>(...) or Wrapper<Cell<int>>(...)
@@ -427,9 +427,9 @@ fn parse_expr_postfix(c: ParserCursor, base: AstNode): AstNode:
             if curr.kind == AST_EXPR_IDENT and nth_str_eq(curr.name, "asm") == 1:
                 curr = parse_inline_asm_call(c, tok)
                 continue
-            call_args = []
+            call_args = g_ast_empty_arr
             if cursor_check(c, TOK_RPAREN) == 0:
-                call_args.append(parse_expr(c))
+                call_args = [parse_expr(c)]
                 while cursor_match(c, TOK_COMMA) == 1:
                     if cursor_check(c, TOK_RPAREN) == 1:
                         break
@@ -442,15 +442,15 @@ fn parse_expr_postfix(c: ParserCursor, base: AstNode): AstNode:
                 call_node.type_args = curr.type_args
                 curr = call_node
             elif curr.kind == AST_EXPR_MEMBER:
-                call_node = ast_node_new(AST_EXPR_METHOD_CALL, tok.line, tok.col)
+                call_node = ast_node_shared(AST_EXPR_METHOD_CALL, tok.line, tok.col)
                 call_node.name = curr.name
                 call_node.left_node = curr.left_node
                 call_node.args = call_args
                 call_node.type_args = curr.type_args
                 curr = call_node
             else:
-                call_node = ast_node_new(AST_EXPR_CALL, tok.line, tok.col)
-                call_node.left_node.append(curr)
+                call_node = ast_node_shared(AST_EXPR_CALL, tok.line, tok.col)
+                call_node.left_node = [curr]
                 call_node.args = call_args
                 call_node.type_args = curr.type_args
                 curr = call_node
@@ -461,17 +461,16 @@ fn parse_expr_postfix(c: ParserCursor, base: AstNode): AstNode:
             idx_expr = parse_expr(c)
             if cursor_match(c, TOK_COLON) == 1:
                 end_expr = parse_expr(c)
-                slice_node = ast_node_new(AST_EXPR_SLICE, tok.line, tok.col)
-                slice_node.left_node.append(curr)
-                slice_node.children.append(idx_expr)
-                slice_node.children.append(end_expr)
+                slice_node = ast_node_shared(AST_EXPR_SLICE, tok.line, tok.col)
+                slice_node.left_node = [curr]
+                slice_node.children = [idx_expr, end_expr]
                 if cursor_match(c, TOK_RBRACKET) == 0:
                     parser_inc_error("Expected closing ']' in slice", tok.line, tok.col)
                 curr = slice_node
             else:
-                idx_node = ast_node_new(AST_EXPR_INDEX, tok.line, tok.col)
-                idx_node.left_node.append(curr)
-                idx_node.right_node.append(idx_expr)
+                idx_node = ast_node_shared(AST_EXPR_INDEX, tok.line, tok.col)
+                idx_node.left_node = [curr]
+                idx_node.right_node = [idx_expr]
                 if cursor_match(c, TOK_RBRACKET) == 0:
                     parser_inc_error("Expected closing ']' in index", tok.line, tok.col)
                 curr = idx_node

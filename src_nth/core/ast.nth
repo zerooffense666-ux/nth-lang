@@ -95,6 +95,10 @@ global g_ast_empty_arr = []
 fn ast_node_new(kind: int, line: int, col: int): AstNode:
     return AstNode(kind, line, col, 0, "", 0, 0, [], [], [], [], [], [], [], "", "", 0, [], [])
 
+fn ast_node_shared(kind: int, line: int, col: int): AstNode:
+    global g_ast_empty_arr
+    return AstNode(kind, line, col, 0, "", 0, 0, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, "", "", 0, g_ast_empty_arr, g_ast_empty_arr)
+
 fn ast_make_lit_int(val: int, line: int, col: int): AstNode:
     global AST_EXPR_LIT_INT, TYPE_INT, g_ast_empty_arr
     return AstNode(AST_EXPR_LIT_INT, line, col, val, "", TYPE_INT, 0, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, g_ast_empty_arr, "", "", 0, g_ast_empty_arr, g_ast_empty_arr)
