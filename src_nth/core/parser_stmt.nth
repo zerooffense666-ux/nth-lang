@@ -918,6 +918,31 @@ fn parse_statement(c: ParserCursor): AstNode:
     if tok.type == TOK_COMPTIME:
         return parse_stmt_comptime(c)
 
+    // Contextual information-flow declarations: secret/untrusted name [: type] = expr
+    if tok.type == TOK_IDENT and (nth_str_eq(tok.text, "secret") == 1 or nth_str_eq(tok.text, "untrusted") == 1) and (c.pos + 2) < c.count:
+        nt1 = c.tokens[c.pos + 1]
+        nt2 = c.tokens[c.pos + 2]
+        if nt1.type == TOK_IDENT and nt1.line == tok.line and nt2.line == tok.line and (nt2.type == TOK_EQ or nt2.type == TOK_COLON):
+            save_sec_pos = c.pos
+            sec_mod = 1
+            if nth_str_eq(tok.text, "untrusted") == 1:
+                sec_mod = 2
+            cursor_advance(c)
+            vname_sec = cursor_advance(c)
+            vtype_sec = ""
+            if cursor_match(c, TOK_COLON) == 1:
+                vtype_sec = parse_type_name_str(c)
+            if cursor_match(c, TOK_EQ) == 1:
+                srhs = parse_expr(c)
+                s_assign = ast_node_new(AST_STMT_ASSIGN, vname_sec.line, vname_sec.col)
+                s_assign.name = vname_sec.text
+                s_assign.type_name = vtype_sec
+                s_assign.val_int = sec_mod
+                s_assign.left_node.append(ast_make_ident(vname_sec.text, vname_sec.line, vname_sec.col))
+                s_assign.right_node.append(srhs)
+                return s_assign
+            c.pos = save_sec_pos
+
     // Optional 'var' / 'let' / 'val' prefix and typed local declaration: [var] ident: type = expr
     if tok.type == TOK_IDENT and (nth_str_eq(tok.text, "var") == 1 or nth_str_eq(tok.text, "let") == 1 or nth_str_eq(tok.text, "val") == 1) and (c.pos + 1) < c.count:
         if c.tokens[c.pos + 1].type == TOK_IDENT:

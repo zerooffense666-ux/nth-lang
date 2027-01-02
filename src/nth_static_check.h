@@ -119,6 +119,7 @@ typedef struct {
     int verified_matches;
     int verified_null_safe;
     int verified_calls;
+    int verified_info_flow;
     NthStaticDiag diags[NTH_SC_MAX_DIAGS];
     int diag_count;
 } NthVerifyReport;
@@ -168,10 +169,11 @@ static inline void nth_vr_print_json(const NthVerifyReport *rep, const char *src
     nth_sc_json_str(out, src_file ? src_file : "");
     fprintf(out, ",\"ok\":%s,\"error_count\":%d,\"warning_count\":%d,",
             (rep->errors == 0) ? "true" : "false", rep->errors, rep->warnings);
-    fprintf(out, "\"proofs\":{\"bounds\":%d,\"divisions\":%d,\"contracts\":%d,\"partitions\":%d,\"loops\":%d,\"borrows\":%d,\"matches\":%d,\"null_safe\":%d,\"calls\":%d},",
+    fprintf(out, "\"proofs\":{\"bounds\":%d,\"divisions\":%d,\"contracts\":%d,\"partitions\":%d,\"loops\":%d,\"borrows\":%d,\"matches\":%d,\"null_safe\":%d,\"calls\":%d,\"info_flow\":%d},",
             rep->verified_bounds, rep->verified_divs, rep->verified_contracts,
             rep->verified_partitions, rep->verified_loops, rep->verified_borrows,
-            rep->verified_matches, rep->verified_null_safe, rep->verified_calls);
+            rep->verified_matches, rep->verified_null_safe, rep->verified_calls,
+            rep->verified_info_flow);
     fprintf(out, "\"diagnostics\":[");
     for (int i = 0; i < rep->diag_count; i++) {
         const NthStaticDiag *d = &rep->diags[i];
@@ -2253,6 +2255,553 @@ static inline int nth_run_smt_formal_verifier_impl(const Token *toks, int count,
     return 0;
 }
 
+/* ============================================================================
+ * PART 3: COMPILE-TIME INFORMATION-FLOW SECURITY (secret / untrusted Taint)
+ * 2-bit Lattice: CLEAN=0, SECRET=1, UNTRUSTED=2, BOTH=3
+ * ========================================================================= */
+
+typedef struct {
+    char name[128];
+    int flow;
+    unsigned int pmask;
+} NthFlowVar;
+
+typedef struct {
+    NthFlowVar vars[NTH_SC_MAX_VARS];
+    int count;
+} NthFlowEnv;
+
+typedef struct {
+    char name[128];
+    char params[16][64];
+    int param_flow[16];
+    int param_count;
+    int ret_flow;
+    unsigned int ret_pmask;
+    unsigned int sec_sink;
+    unsigned int unt_sink;
+    int body_start;
+    int body_end;
+    int def_col;
+} NthFlowFn;
+
+typedef struct {
+    NthFlowFn fns[128];
+    int fn_count;
+    int enforce;
+    int cur_fn;
+    NthVerifyReport *rep;
+    char *err_buf;
+    size_t err_sz;
+    int has_err;
+} NthFlowCtx;
+
+static inline int nth_flow_find_var(const NthFlowEnv *env, const char *name) {
+    for (int i = 0; i < env->count; i++) {
+        if (strcmp(env->vars[i].name, name) == 0) return i;
+    }
+    return -1;
+}
+
+static inline int nth_flow_get(const NthFlowEnv *env, const char *name) {
+    int i = nth_flow_find_var(env, name);
+    return (i >= 0) ? env->vars[i].flow : 0;
+}
+
+static inline unsigned int nth_flow_get_pmask(const NthFlowEnv *env, const char *name) {
+    int i = nth_flow_find_var(env, name);
+    return (i >= 0) ? env->vars[i].pmask : 0U;
+}
+
+static inline void nth_flow_set(NthFlowEnv *env, const char *name, int flow, unsigned int pmask) {
+    if (!name || !name[0]) return;
+    int i = nth_flow_find_var(env, name);
+    if (i >= 0) {
+        env->vars[i].flow = flow;
+        env->vars[i].pmask = pmask;
+        return;
+    }
+    if (env->count < NTH_SC_MAX_VARS) {
+        NthFlowVar *v = &env->vars[env->count++];
+        snprintf(v->name, sizeof(v->name), "%.127s", name);
+        v->flow = flow;
+        v->pmask = pmask;
+    }
+}
+
+static inline void nth_flow_join_into(NthFlowEnv *dst, const NthFlowEnv *src) {
+    for (int i = 0; i < src->count; i++) {
+        int di = nth_flow_find_var(dst, src->vars[i].name);
+        if (di >= 0) {
+            dst->vars[di].flow |= src->vars[i].flow;
+            dst->vars[di].pmask |= src->vars[i].pmask;
+        } else {
+            nth_flow_set(dst, src->vars[i].name, src->vars[i].flow, src->vars[i].pmask);
+        }
+    }
+}
+
+static inline int nth_flow_find_fn(const NthFlowCtx *ctx, const char *name) {
+    for (int i = 0; i < ctx->fn_count; i++) {
+        if (strcmp(ctx->fns[i].name, name) == 0) return i;
+    }
+    return -1;
+}
+
+static inline int nth_flow_is_secret_sink(const char *cname) {
+    if (strcmp(cname, "print") == 0) return 1;
+    if (strncmp(cname, "net.", 4) == 0 || strncmp(cname, "http.", 5) == 0 || strncmp(cname, "p2p.", 4) == 0) return 1;
+    if (strcmp(cname, "http_get") == 0 || strcmp(cname, "http_post") == 0 ||
+        strcmp(cname, "http_post_json") == 0 || strcmp(cname, "http_client_request") == 0 ||
+        strcmp(cname, "http_send_text") == 0 || strcmp(cname, "http_send_json") == 0) return 1;
+    if (strcmp(cname, "file.write") == 0 || strcmp(cname, "file.append") == 0 || strcmp(cname, "file.write_bytes") == 0) return 1;
+    return 0;
+}
+
+static inline int nth_flow_is_untrusted_sink(const char *cname) {
+    if (strncmp(cname, "os.", 3) == 0 || strncmp(cname, "os_", 3) == 0 || strncmp(cname, "sys.", 4) == 0) return 1;
+    if (strcmp(cname, "syscall") == 0 || strcmp(cname, "asm") == 0 || strcmp(cname, "__nth_ext_asm") == 0) return 1;
+    if (strcmp(cname, "ffi.call") == 0 || strcmp(cname, "ffi.open") == 0) return 1;
+    if (strcmp(cname, "file.write") == 0 || strcmp(cname, "file.append") == 0 ||
+        strcmp(cname, "file.remove") == 0 || strcmp(cname, "file.delete") == 0 ||
+        strcmp(cname, "file.write_bytes") == 0) return 1;
+    if (strncmp(cname, "dir.", 4) == 0 || strncmp(cname, "db.", 3) == 0 ||
+        strncmp(cname, "raw.", 4) == 0 || strncmp(cname, "mmio.", 5) == 0) return 1;
+    if (strcmp(cname, "sqlite_exec") == 0 || strcmp(cname, "sqlite_query_int") == 0 ||
+        strcmp(cname, "sqlite_query_str") == 0 || strcmp(cname, "sqlite_prepare") == 0) return 1;
+    if (strcmp(cname, "poke") == 0 || strcmp(cname, "poke32") == 0 || strcmp(cname, "poke64") == 0) return 1;
+    return 0;
+}
+
+static inline int nth_flow_is_fn_kw(const Token *t) {
+    return (t->type == TOK_MK || (t->type == TOK_IDENT && strcmp(t->text, "fn") == 0));
+}
+
+static inline void nth_flow_check_sink(NthFlowCtx *ctx, const char *cname,
+                                       int af, unsigned int am, int line, int col,
+                                       int is_ss, int is_us) {
+    if (is_ss) {
+        if (ctx->enforce) {
+            if (ctx->rep) ctx->rep->verified_info_flow++;
+            if ((af & 1) != 0 && !ctx->has_err) {
+                char msg[512];
+                snprintf(msg, sizeof(msg),
+                         "[NTH Information-Flow Violation] Line %d: Secret data cannot flow into sink '%.127s' (use redact() or declassify() explicitly).",
+                         line, cname);
+                nth_vr_add(ctx->rep, line, col, 1, "info_flow", msg);
+                if (ctx->err_buf && ctx->err_sz > 0) snprintf(ctx->err_buf, ctx->err_sz, "%s", msg);
+                ctx->has_err = 1;
+            }
+        } else if (ctx->cur_fn >= 0 && am != 0) {
+            ctx->fns[ctx->cur_fn].sec_sink |= am;
+        }
+    }
+    if (is_us) {
+        if (ctx->enforce) {
+            if (ctx->rep) ctx->rep->verified_info_flow++;
+            if ((af & 2) != 0 && !ctx->has_err) {
+                char msg[512];
+                snprintf(msg, sizeof(msg),
+                         "[NTH Information-Flow Violation] Line %d: Untrusted data cannot flow into privileged sink '%.127s' (prompt/command/SQL injection blocked — use sanitize() first).",
+                         line, cname);
+                nth_vr_add(ctx->rep, line, col, 1, "info_flow", msg);
+                if (ctx->err_buf && ctx->err_sz > 0) snprintf(ctx->err_buf, ctx->err_sz, "%s", msg);
+                ctx->has_err = 1;
+            }
+        } else if (ctx->cur_fn >= 0 && am != 0) {
+            ctx->fns[ctx->cur_fn].unt_sink |= am;
+        }
+    }
+}
+
+/* Recursively evaluate token span [start, end) for (flow, pmask) and check calls/sinks. */
+static inline int nth_flow_eval_span(const Token *toks, int start, int end,
+                                     const NthFlowEnv *env, NthFlowCtx *ctx,
+                                     unsigned int *out_pmask) {
+    int tot_f = 0;
+    unsigned int tot_m = 0;
+    int i = start;
+    while (i < end && !ctx->has_err) {
+        const Token *t = &toks[i];
+        int is_ident_like = (t->type == TOK_IDENT || t->type == TOK_PRINT ||
+                             t->type == TOK_POKE || t->type == TOK_PEEK ||
+                             t->type == TOK_SYSCALL || t->type == TOK_ASM ||
+                             t->type == TOK_RAW);
+        if (is_ident_like) {
+            /* Check dotted call: ns.method(...) */
+            if (i + 3 < end && toks[i + 1].type == TOK_DOT &&
+                (toks[i + 2].type == TOK_IDENT || toks[i + 2].type == TOK_RAW) &&
+                toks[i + 3].type == TOK_LPAREN) {
+                char full[192];
+                snprintf(full, sizeof(full), "%.90s.%.90s", t->text, toks[i + 2].text);
+                int lp = i + 3;
+                int depth = 1;
+                int j = lp + 1;
+                int arg_start = lp + 1;
+                int recv_f = nth_flow_get(env, t->text);
+                unsigned int recv_m = nth_flow_get_pmask(env, t->text);
+                int call_f = recv_f;
+                unsigned int call_m = recv_m;
+                int is_sha = (strcmp(full, "crypto.sha256") == 0);
+                int is_ss = nth_flow_is_secret_sink(full);
+                int is_us = nth_flow_is_untrusted_sink(full);
+                while (j < end && depth > 0) {
+                    if (toks[j].type == TOK_LPAREN || toks[j].type == TOK_LBRACKET || toks[j].type == TOK_LBRACE) depth++;
+                    else if (toks[j].type == TOK_RPAREN || toks[j].type == TOK_RBRACKET || toks[j].type == TOK_RBRACE) {
+                        depth--;
+                        if (depth == 0) {
+                            if (j > arg_start) {
+                                unsigned int am = 0;
+                                int af = nth_flow_eval_span(toks, arg_start, j, env, ctx, &am);
+                                if (is_ss || is_us) nth_flow_check_sink(ctx, full, af, am, t->line, t->col, is_ss, is_us);
+                                call_f |= af;
+                                call_m |= am;
+                            }
+                            break;
+                        }
+                    } else if (toks[j].type == TOK_COMMA && depth == 1) {
+                        unsigned int am = 0;
+                        int af = nth_flow_eval_span(toks, arg_start, j, env, ctx, &am);
+                        if (is_ss || is_us) nth_flow_check_sink(ctx, full, af, am, t->line, t->col, is_ss, is_us);
+                        call_f |= af;
+                        call_m |= am;
+                        arg_start = j + 1;
+                    }
+                    j++;
+                }
+                if (is_sha) call_f &= 2;
+                tot_f |= call_f;
+                tot_m |= call_m;
+                i = (j < end) ? j + 1 : end;
+                continue;
+            }
+            /* Check direct call: name(...) */
+            if (i + 1 < end && toks[i + 1].type == TOK_LPAREN) {
+                const char *cname = t->text;
+                int is_redact = (strcmp(cname, "redact") == 0);
+                int is_wipe = (strcmp(cname, "wipe") == 0);
+                int is_sanitize = (strcmp(cname, "sanitize") == 0);
+                int is_declass = (strcmp(cname, "declassify") == 0);
+                int is_ss = nth_flow_is_secret_sink(cname);
+                int is_us = nth_flow_is_untrusted_sink(cname);
+                int fidx = nth_flow_find_fn(ctx, cname);
+                int lp = i + 1;
+                int depth = 1;
+                int j = lp + 1;
+                int arg_start = lp + 1;
+                int arg_idx = 0;
+                int call_f = (fidx >= 0) ? ctx->fns[fidx].ret_flow : 0;
+                unsigned int call_m = 0;
+                int all_af = 0;
+                unsigned int all_am = 0;
+                while (j < end && depth > 0) {
+                    if (toks[j].type == TOK_LPAREN || toks[j].type == TOK_LBRACKET || toks[j].type == TOK_LBRACE) depth++;
+                    else if (toks[j].type == TOK_RPAREN || toks[j].type == TOK_RBRACKET || toks[j].type == TOK_RBRACE) {
+                        depth--;
+                        if (depth == 0) {
+                            if (j > arg_start) {
+                                unsigned int am = 0;
+                                int af = nth_flow_eval_span(toks, arg_start, j, env, ctx, &am);
+                                if (is_ss || is_us) nth_flow_check_sink(ctx, cname, af, am, t->line, t->col, is_ss, is_us);
+                                if (fidx >= 0 && arg_idx < 16) {
+                                    unsigned int bit = 1U << arg_idx;
+                                    int u_ss = (ctx->fns[fidx].sec_sink & bit) != 0;
+                                    int u_us = (ctx->fns[fidx].unt_sink & bit) != 0;
+                                    if (u_ss || u_us) nth_flow_check_sink(ctx, cname, af, am, t->line, t->col, u_ss, u_us);
+                                    if (ctx->fns[fidx].ret_pmask & bit) { call_f |= af; call_m |= am; }
+                                }
+                                all_af |= af;
+                                all_am |= am;
+                            }
+                            break;
+                        }
+                    } else if (toks[j].type == TOK_COMMA && depth == 1) {
+                        unsigned int am = 0;
+                        int af = nth_flow_eval_span(toks, arg_start, j, env, ctx, &am);
+                        if (is_ss || is_us) nth_flow_check_sink(ctx, cname, af, am, t->line, t->col, is_ss, is_us);
+                        if (fidx >= 0 && arg_idx < 16) {
+                            unsigned int bit = 1U << arg_idx;
+                            int u_ss = (ctx->fns[fidx].sec_sink & bit) != 0;
+                            int u_us = (ctx->fns[fidx].unt_sink & bit) != 0;
+                            if (u_ss || u_us) nth_flow_check_sink(ctx, cname, af, am, t->line, t->col, u_ss, u_us);
+                            if (ctx->fns[fidx].ret_pmask & bit) { call_f |= af; call_m |= am; }
+                        }
+                        all_af |= af;
+                        all_am |= am;
+                        arg_idx++;
+                        arg_start = j + 1;
+                    }
+                    j++;
+                }
+                if (is_redact || is_wipe) { call_f = 0; call_m = 0; }
+                else if (is_sanitize) { call_f = all_af & 1; call_m = all_am; }
+                else if (is_declass) { call_f = all_af & 2; call_m = all_am; }
+                else if (fidx < 0) { call_f = all_af; call_m = all_am; }
+                tot_f |= call_f;
+                tot_m |= call_m;
+                i = (j < end) ? j + 1 : end;
+                continue;
+            }
+            tot_f |= nth_flow_get(env, t->text);
+            tot_m |= nth_flow_get_pmask(env, t->text);
+        }
+        i++;
+    }
+    if (out_pmask) *out_pmask = tot_m;
+    return tot_f;
+}
+
+static inline void nth_flow_scan_block(const Token *toks, int b_start, int b_end,
+                                       NthFlowEnv *env, NthFlowCtx *ctx) {
+    typedef struct { int col; NthFlowEnv pre; NthFlowEnv acc; int is_if; } BlkSnap;
+    BlkSnap snaps[32];
+    int sp = 0;
+
+    int i = b_start;
+    while (i < b_end && !ctx->has_err) {
+        if (toks[i].type == TOK_NEWLINE || toks[i].type == TOK_EOF) { i++; continue; }
+        int line_col = toks[i].col;
+        int line_start = i;
+        int line_end = i;
+        int pdepth = 0;
+        while (line_end < b_end) {
+            TokenType tt = toks[line_end].type;
+            if (tt == TOK_LPAREN || tt == TOK_LBRACKET || tt == TOK_LBRACE) pdepth++;
+            else if (tt == TOK_RPAREN || tt == TOK_RBRACKET || tt == TOK_RBRACE) { if (pdepth > 0) pdepth--; }
+            else if (tt == TOK_NEWLINE && pdepth == 0) break;
+            line_end++;
+        }
+
+        /* Pop exited blocks */
+        int is_elif_else = (toks[line_start].type == TOK_ELIF || toks[line_start].type == TOK_ELSE);
+        while (sp > 0 && (line_col < snaps[sp - 1].col || (line_col == snaps[sp - 1].col && !is_elif_else))) {
+            if (snaps[sp - 1].is_if) {
+                nth_flow_join_into(&snaps[sp - 1].acc, env);
+                *env = snaps[sp - 1].acc;
+            } else {
+                nth_flow_join_into(&snaps[sp - 1].pre, env);
+                *env = snaps[sp - 1].pre;
+            }
+            sp--;
+        }
+
+        /* Skip nested function defs during top-level scan */
+        if (ctx->cur_fn < 0 && nth_flow_is_fn_kw(&toks[line_start])) {
+            int f_col = toks[line_start].col;
+            i = line_end + 1;
+            while (i < b_end) {
+                if (toks[i].type != TOK_NEWLINE && toks[i].col <= f_col) break;
+                i++;
+            }
+            continue;
+        }
+
+        /* Branch / Loop headers */
+        if (toks[line_start].type == TOK_IF || toks[line_start].type == TOK_WHILE || toks[line_start].type == TOK_FOR) {
+            unsigned int dummy = 0;
+            nth_flow_eval_span(toks, line_start + 1, line_end, env, ctx, &dummy);
+            if (sp < 32) {
+                snaps[sp].col = line_col;
+                snaps[sp].pre = *env;
+                snaps[sp].acc = *env;
+                snaps[sp].is_if = (toks[line_start].type == TOK_IF);
+                sp++;
+            }
+            i = line_end + 1;
+            continue;
+        }
+        if (is_elif_else) {
+            if (sp > 0 && line_col == snaps[sp - 1].col && snaps[sp - 1].is_if) {
+                nth_flow_join_into(&snaps[sp - 1].acc, env);
+                *env = snaps[sp - 1].pre;
+            }
+            if (toks[line_start].type == TOK_ELIF) {
+                unsigned int dummy = 0;
+                nth_flow_eval_span(toks, line_start + 1, line_end, env, ctx, &dummy);
+            }
+            i = line_end + 1;
+            continue;
+        }
+
+        /* Return / Give */
+        if (toks[line_start].type == TOK_GIVE) {
+            unsigned int rm = 0;
+            int rf = nth_flow_eval_span(toks, line_start + 1, line_end, env, ctx, &rm);
+            if (!ctx->enforce && ctx->cur_fn >= 0) {
+                ctx->fns[ctx->cur_fn].ret_flow |= rf;
+                ctx->fns[ctx->cur_fn].ret_pmask |= rm;
+            }
+            i = line_end + 1;
+            continue;
+        }
+
+        /* Assignment (with optional contextual secret / untrusted prefix) */
+        int p = line_start;
+        int decl_f = 0;
+        if (p + 2 < line_end && toks[p].type == TOK_IDENT &&
+            (strcmp(toks[p].text, "secret") == 0 || strcmp(toks[p].text, "untrusted") == 0) &&
+            toks[p + 1].type == TOK_IDENT && toks[p + 1].line == toks[p].line &&
+            toks[p + 2].line == toks[p].line &&
+            (toks[p + 2].type == TOK_EQ || toks[p + 2].type == TOK_COLON)) {
+            decl_f = (strcmp(toks[p].text, "secret") == 0) ? 1 : 2;
+            p++;
+        } else if (p + 2 < line_end && toks[p].type == TOK_IDENT &&
+                   (strcmp(toks[p].text, "var") == 0 || strcmp(toks[p].text, "let") == 0 || strcmp(toks[p].text, "val") == 0) &&
+                   toks[p + 1].type == TOK_IDENT) {
+            p++;
+        }
+
+        /* Find top-level '=' assignment on this line */
+        int eq_pos = -1;
+        int dp = 0;
+        for (int k = p; k < line_end; k++) {
+            TokenType tt = toks[k].type;
+            if (tt == TOK_LPAREN || tt == TOK_LBRACKET || tt == TOK_LBRACE) dp++;
+            else if (tt == TOK_RPAREN || tt == TOK_RBRACKET || tt == TOK_RBRACE) { if (dp > 0) dp--; }
+            else if (dp == 0 && tt == TOK_EQ) { eq_pos = k; break; }
+        }
+        if (eq_pos > p && toks[p].type == TOK_IDENT) {
+            const char *lhs_name = toks[p].text;
+            /* Check optional type annotation qualifier on LHS */
+            if (decl_f == 0 && p + 2 < eq_pos && toks[p + 1].type == TOK_COLON && toks[p + 2].type == TOK_IDENT) {
+                if (strcmp(toks[p + 2].text, "secret") == 0) decl_f = 1;
+                else if (strcmp(toks[p + 2].text, "untrusted") == 0) decl_f = 2;
+            }
+            unsigned int rm = 0;
+            int rf = nth_flow_eval_span(toks, eq_pos + 1, line_end, env, ctx, &rm);
+            int eff_f = rf | decl_f;
+            if (p + 1 < eq_pos && (toks[p + 1].type == TOK_LBRACKET || toks[p + 1].type == TOK_DOT)) {
+                /* Container element/field assignment: join into base var */
+                nth_flow_set(env, lhs_name, nth_flow_get(env, lhs_name) | eff_f,
+                             nth_flow_get_pmask(env, lhs_name) | rm);
+            } else {
+                nth_flow_set(env, lhs_name, eff_f, rm);
+                if (decl_f != 0 && ctx->enforce && ctx->rep) ctx->rep->verified_info_flow++;
+            }
+            i = line_end + 1;
+            continue;
+        }
+
+        /* General statement expression */
+        unsigned int dummy = 0;
+        nth_flow_eval_span(toks, line_start, line_end, env, ctx, &dummy);
+        i = line_end + 1;
+    }
+
+    while (sp > 0) {
+        if (snaps[sp - 1].is_if) {
+            nth_flow_join_into(&snaps[sp - 1].acc, env);
+            *env = snaps[sp - 1].acc;
+        } else {
+            nth_flow_join_into(&snaps[sp - 1].pre, env);
+            *env = snaps[sp - 1].pre;
+        }
+        sp--;
+    }
+}
+
+static inline int nth_run_info_flow_verifier(const Token *toks, int count,
+                                             NthVerifyReport *rep, char *err_buf, size_t err_sz) {
+    NthFlowCtx *ctx = (NthFlowCtx *)calloc(1, sizeof(NthFlowCtx));
+    NthFlowEnv *env = (NthFlowEnv *)calloc(1, sizeof(NthFlowEnv));
+    if (!ctx || !env) { free(ctx); free(env); return 0; }
+    ctx->rep = rep;
+    ctx->err_buf = err_buf;
+    ctx->err_sz = err_sz;
+
+    /* Pass 0: Collect function definitions */
+    for (int i = 0; i < count; i++) {
+        if (nth_flow_is_fn_kw(&toks[i]) && i + 2 < count &&
+            toks[i + 1].type == TOK_IDENT && toks[i + 2].type == TOK_LPAREN) {
+            if (strncmp(toks[i + 1].text, "__nth_rt_sec_", 13) == 0) continue;
+            if (ctx->fn_count >= 128) break;
+            NthFlowFn *f = &ctx->fns[ctx->fn_count++];
+            memset(f, 0, sizeof(NthFlowFn));
+            snprintf(f->name, sizeof(f->name), "%.127s", toks[i + 1].text);
+            f->def_col = toks[i].col;
+            int p = i + 3;
+            while (p < count && toks[p].type != TOK_RPAREN && toks[p].type != TOK_EOF) {
+                if (toks[p].type == TOK_IDENT && f->param_count < 16) {
+                    int pi = f->param_count++;
+                    snprintf(f->params[pi], sizeof(f->params[0]), "%.63s", toks[p].text);
+                    p++;
+                    if (p < count && toks[p].type == TOK_COLON) {
+                        p++;
+                        if (p < count && toks[p].type == TOK_IDENT) {
+                            if (strcmp(toks[p].text, "secret") == 0) f->param_flow[pi] = 1;
+                            else if (strcmp(toks[p].text, "untrusted") == 0) f->param_flow[pi] = 2;
+                        }
+                    }
+                    while (p < count && toks[p].type != TOK_COMMA && toks[p].type != TOK_RPAREN) p++;
+                    if (p < count && toks[p].type == TOK_COMMA) p++;
+                    continue;
+                }
+                p++;
+            }
+            if (p < count && toks[p].type == TOK_RPAREN) p++;
+            if (p < count && (toks[p].type == TOK_ARROW || toks[p].type == TOK_COLON)) {
+                int k = p + 1;
+                if (k < count && toks[k].type == TOK_IDENT) {
+                    if (strcmp(toks[k].text, "secret") == 0) f->ret_flow = 1;
+                    else if (strcmp(toks[k].text, "untrusted") == 0) f->ret_flow = 2;
+                }
+            }
+            while (p < count && toks[p].type != TOK_NEWLINE && toks[p].type != TOK_EOF) p++;
+            if (p < count && toks[p].type == TOK_NEWLINE) p++;
+            f->body_start = p;
+            int b = p;
+            while (b < count) {
+                if (toks[b].type != TOK_NEWLINE && toks[b].type != TOK_EOF && toks[b].col <= f->def_col) break;
+                b++;
+            }
+            f->body_end = b;
+        }
+    }
+
+    /* Pass 1: Fixed-point inter-procedural summary propagation */
+    ctx->enforce = 0;
+    int changed = 1;
+    for (int iter = 0; changed && iter <= ctx->fn_count + 2; iter++) {
+        changed = 0;
+        for (int u = 0; u < ctx->fn_count; u++) {
+            NthFlowFn *f = &ctx->fns[u];
+            int old_rf = f->ret_flow;
+            unsigned int old_rm = f->ret_pmask, old_ss = f->sec_sink, old_us = f->unt_sink;
+            memset(env, 0, sizeof(NthFlowEnv));
+            for (int pi = 0; pi < f->param_count && pi < 16; pi++) {
+                nth_flow_set(env, f->params[pi], f->param_flow[pi], 1U << pi);
+            }
+            ctx->cur_fn = u;
+            nth_flow_scan_block(toks, f->body_start, f->body_end, env, ctx);
+            if (f->ret_flow != old_rf || f->ret_pmask != old_rm || f->sec_sink != old_ss || f->unt_sink != old_us) {
+                changed = 1;
+            }
+        }
+    }
+
+    /* Pass 2: Enforce rules across all functions and top-level */
+    ctx->enforce = 1;
+    for (int u = 0; u < ctx->fn_count && !ctx->has_err; u++) {
+        NthFlowFn *f = &ctx->fns[u];
+        memset(env, 0, sizeof(NthFlowEnv));
+        for (int pi = 0; pi < f->param_count; pi++) {
+            nth_flow_set(env, f->params[pi], f->param_flow[pi], 0U);
+        }
+        ctx->cur_fn = u;
+        nth_flow_scan_block(toks, f->body_start, f->body_end, env, ctx);
+    }
+    if (!ctx->has_err) {
+        memset(env, 0, sizeof(NthFlowEnv));
+        ctx->cur_fn = -1;
+        nth_flow_scan_block(toks, 0, count, env, ctx);
+    }
+
+    int failed = ctx->has_err;
+    free(ctx);
+    free(env);
+    return failed ? 1 : 0;
+}
+
 static inline int nth_run_smt_formal_verifier_ex(const Token *toks, int count, const char *src_file,
                                                  int strict_mode, int emit_report,
                                                  NthVerifyReport *out_rep, char *err_buf, size_t err_sz) {
@@ -2266,8 +2815,11 @@ static inline int nth_run_smt_formal_verifier_ex(const Token *toks, int count, c
         if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "[SMT Fatal] Out of memory.");
         return 1;
     }
-    int rc = nth_run_smt_formal_verifier_impl(toks, count, src_file, strict_mode, emit_report,
+    int rc = nth_run_info_flow_verifier(toks, count, rep, err_buf, err_sz);
+    if (rc == 0) {
+        rc = nth_run_smt_formal_verifier_impl(toks, count, src_file, strict_mode, emit_report,
                                               vars, contracts, scopes, rep, err_buf, err_sz);
+    }
     free(local_rep); free(vars); free(contracts); free(scopes);
     return rc;
 }

@@ -97,6 +97,13 @@ fn parse_type_name_str(c: ParserCursor): str:
         return ""
     cursor_advance(c)
     base_name = tok.text
+    if nth_str_eq(base_name, "secret") == 1 or nth_str_eq(base_name, "untrusted") == 1:
+        nt_q = cursor_peek(c)
+        if (nt_q.type == TOK_IDENT or nt_q.type == TOK_RAW) and nt_q.line == tok.line and nth_str_eq(nt_q.text, "with") == 0:
+            inner_t = parse_type_name_str(c)
+            if inner_t != "":
+                return base_name + ":" + inner_t
+        return base_name
     if cursor_match(c, TOK_LT) == 1:
         targs = []
         while cursor_is_at_gt(c) == 0 and cursor_check(c, TOK_EOF) == 0:

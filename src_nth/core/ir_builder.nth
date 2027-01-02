@@ -383,9 +383,20 @@ fn ir_lookup_struct_field_unsign(struct_type: str, field_name: str): int:
         i = i + 1
     return 0
 
+fn ir_unwrap_sec_type(t: str): str:
+    if t == "":
+        return ""
+    if ir_str_eq(t, "secret") == 1 or ir_str_eq(t, "untrusted") == 1:
+        return "str"
+    if ir_str_starts_with(t, "secret:") == 1:
+        return ir_str_substr(t, 7, ir_str_len(t))
+    if ir_str_starts_with(t, "untrusted:") == 1:
+        return ir_str_substr(t, 10, ir_str_len(t))
+    return t
+
 fn ir_build_c_abi_sig(decl: AstNode): str:
     // Format: "<ret_code>:<p0><p1>..." where i=int64, d=f64, f=f32
-    rt = ast_get_type_name(decl)
+    rt = ir_unwrap_sec_type(ast_get_type_name(decl))
     rc = "i"
     if ir_str_eq(rt, "f32") == 1:
         rc = "f"
@@ -397,7 +408,7 @@ fn ir_build_c_abi_sig(decl: AstNode): str:
     while pi < p_cnt:
         pt = ""
         if pi < len(decl.type_args):
-            pt = decl.type_args[pi]
+            pt = ir_unwrap_sec_type(decl.type_args[pi])
         if ir_str_eq(pt, "f32") == 1:
             sig = sig + "f"
         elif ir_str_eq(pt, "f64") == 1 or ir_str_eq(pt, "float") == 1:
@@ -768,9 +779,11 @@ fn ir_is_expr_str(e: AstNode): int:
                 return 1
     elif k == AST_EXPR_CALL:
         cname = ast_get_name(e)
-        if ir_str_eq(cname, "str") == 1 or ir_str_eq(cname, "chr") == 1 or ir_str_eq(cname, "ask") == 1 or ir_str_eq(cname, "file.read") == 1 or ir_str_eq(cname, "json.stringify") == 1 or ir_str_eq(cname, "ffi.calls") == 1 or ir_str_eq(cname, "ffi.error") == 1:
+        if ir_str_eq(cname, "str") == 1 or ir_str_eq(cname, "chr") == 1 or ir_str_eq(cname, "ask") == 1 or ir_str_eq(cname, "file.read") == 1 or ir_str_eq(cname, "json.stringify") == 1 or ir_str_eq(cname, "ffi.calls") == 1 or ir_str_eq(cname, "ffi.error") == 1 or ir_str_eq(cname, "redact") == 1 or ir_str_eq(cname, "sanitize") == 1:
             return 1
-        if ir_str_eq(ir_get_func_ret(cname), "str") == 1:
+        if ir_str_eq(cname, "declassify") == 1 and len(e.args) > 0:
+            return ir_is_expr_str(e.args[0])
+        if ir_str_eq(ir_unwrap_sec_type(ir_get_func_ret(cname)), "str") == 1:
             return 1
     elif k == AST_EXPR_METHOD_CALL:
         if len(e.left_node) > 0 and ast_get_kind(e.left_node[0]) == AST_EXPR_IDENT:
@@ -783,6 +796,8 @@ fn ir_is_expr_str(e: AstNode): int:
             if ir_str_eq(rname, "ffi") == 1 and (ir_str_eq(mname, "calls") == 1 or ir_str_eq(mname, "error") == 1 or ir_str_eq(mname, "dlerror") == 1):
                 return 1
             if ir_str_eq(rname, "str") == 1 and (ir_str_eq(mname, "replace") == 1 or ir_str_eq(mname, "trim") == 1 or ir_str_eq(mname, "strip") == 1 or ir_str_eq(mname, "upper") == 1 or ir_str_eq(mname, "lower") == 1 or ir_str_eq(mname, "substr") == 1 or ir_str_eq(mname, "join") == 1):
+                return 1
+            if ir_str_eq(rname, "crypto") == 1 and ir_str_eq(mname, "sha256") == 1:
                 return 1
             st = ir_get_var_struct(rname)
             if st != "":
@@ -1498,6 +1513,34 @@ fn ir_lower_expr(ir: NthIRProgram, expr: AstNode, symtab: SymbolTable): int:
                 pi = pi + 1
             ir_emit(ir, IR_PRINT_NL, -1, -1, -1, 0, "", "", expr.line)
             return 0
+
+        // Information-flow security gates: redact, sanitize, wipe, declassify
+        if ir_str_eq(call_name, "redact") == 1 and len(expr.args) == 1:
+            ra_v = ir_lower_expr(ir, expr.args[0], symtab)
+            rd_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, rd_v, "__nth_rt_sec_redact", [ra_v], expr.line)
+            g_last_expr_w = 0
+            g_last_expr_u = 0
+            g_last_expr_f = 0
+            return rd_v
+        if ir_str_eq(call_name, "sanitize") == 1 and len(expr.args) == 1:
+            sa_v = ir_lower_expr(ir, expr.args[0], symtab)
+            sd_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, sd_v, "__nth_rt_sec_sanitize", [sa_v], expr.line)
+            g_last_expr_w = 0
+            g_last_expr_u = 0
+            g_last_expr_f = 0
+            return sd_v
+        if ir_str_eq(call_name, "wipe") == 1 and len(expr.args) == 1:
+            wa_v = ir_lower_expr(ir, expr.args[0], symtab)
+            wd_v = ir_alloc_vreg(ir)
+            ir_emit_call(ir, wd_v, "__nth_rt_sec_wipe", [wa_v], expr.line)
+            g_last_expr_w = 0
+            g_last_expr_u = 0
+            g_last_expr_f = 0
+            return wd_v
+        if ir_str_eq(call_name, "declassify") == 1 and len(expr.args) == 1:
+            return ir_lower_expr(ir, expr.args[0], symtab)
 
         // Explicit width & float casts: u8(x), i8(x), u16(x), i16(x), u32(x), i32(x), u64(x), i64(x), f32(x), f64(x), float(x), int(x)
         if len(expr.args) == 1:
@@ -2587,7 +2630,7 @@ fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Symbol
                 rgen = g_last_expr_gen
 
             // Enforce declared or existing fixed-width / float variable metadata
-            decl_t = stmt.type_name
+            decl_t = ir_unwrap_sec_type(stmt.type_name)
             if decl_t != "":
                 tw = type_width(decl_t)
                 tu = type_is_unsigned(decl_t)
@@ -2661,7 +2704,7 @@ fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Symbol
                     ir_mark_var_str(target_name, ir_is_var_str(rhs_name))
                 elif rhs_kind == AST_EXPR_CALL:
                     call_name = ast_get_name(rhs_node)
-                    fn_ret = ir_get_func_ret(call_name)
+                    fn_ret = ir_unwrap_sec_type(ir_get_func_ret(call_name))
                     if ir_str_eq(fn_ret, "str") == 1:
                         ir_mark_var_str(target_name, 1)
                     else:
@@ -2670,6 +2713,11 @@ fn ir_lower_stmt(ir: NthIRProgram, stmt: AstNode, loops: LoopCtx, symtab: Symbol
                     ir_mark_var_str(target_name, ir_is_expr_str(rhs_node))
                 else:
                     ir_mark_var_str(target_name, 0)
+                // Clone secret strings into writable heap RAM so wipe() can zero them safely
+                if stmt.val_int == 1 and (ir_is_expr_str(rhs_node) == 1 or ir_str_eq(ir_unwrap_sec_type(stmt.type_name), "str") == 1):
+                    clone_v = ir_alloc_vreg(ir)
+                    ir_emit_call(ir, clone_v, "__nth_rt_sec_clone", [rhs_v], stmt.line)
+                    rhs_v = clone_v
             ir_emit(ir, IR_STORE_VAR, -1, rhs_v, -1, 0, target_name, "", stmt.line)
 
     // Return: give expr
@@ -2973,7 +3021,7 @@ fn ir_lower_method(ir: NthIRProgram, m: AstNode, type_name: str, symtab: SymbolT
     f_idx = ir_emit_func_begin(ir, m_full_name, m_args, m_line)
     ir_reset_fn_scope()
     ir_mark_var_struct("self", type_name)
-    m_ret_t = ast_get_type_name(m)
+    m_ret_t = ir_unwrap_sec_type(ast_get_type_name(m))
     g_cur_fn_ret_w = type_width(m_ret_t)
     g_cur_fn_ret_u = type_is_unsigned(m_ret_t)
     g_cur_fn_ret_f = type_is_float(m_ret_t)
@@ -2986,7 +3034,7 @@ fn ir_lower_method(ir: NthIRProgram, m: AstNode, type_name: str, symtab: SymbolT
         mp_name = m_args[mpi]
         mp_type = ""
         if mpi < len(m.type_args):
-            mp_type = m.type_args[mpi]
+            mp_type = ir_unwrap_sec_type(m.type_args[mpi])
         if mp_type != "":
             if ir_is_struct_name(mp_type) == 1:
                 ir_mark_var_struct(mp_name, mp_type)
@@ -3279,7 +3327,7 @@ fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
         fb_inst = NthIRInst(IR_FUNC_BEGIN, -1, -1, -1, [], 0, decl_name, fn_comment, decl_args, decl_line)
         ir_emit_inst(ir, fb_inst)
         ir_reset_fn_scope()
-        ret_t = ast_get_type_name(decl)
+        ret_t = ir_unwrap_sec_type(ast_get_type_name(decl))
         g_cur_fn_ret_w = type_width(ret_t)
         g_cur_fn_ret_u = type_is_unsigned(ret_t)
         g_cur_fn_ret_f = type_is_float(ret_t)
@@ -3296,7 +3344,7 @@ fn ir_lower_decl(ir: NthIRProgram, decl: AstNode, symtab: SymbolTable):
             ir_track_var(p_name)
             p_type = ""
             if pi < len(decl.type_args):
-                p_type = decl.type_args[pi]
+                p_type = ir_unwrap_sec_type(decl.type_args[pi])
             if p_type != "":
                 if ir_is_struct_name(p_type) == 1:
                     ir_mark_var_struct(p_name, p_type)
@@ -3780,7 +3828,7 @@ fn ast_to_ir(prog: AstProgram, symtab: SymbolTable): NthIRProgram:
             ir_register_struct_decl(decl)
         elif ast_get_kind(decl) == AST_DECL_FUNC:
             fn_n = ast_get_name(decl)
-            ret_t = ast_get_type_name(decl)
+            ret_t = ir_unwrap_sec_type(ast_get_type_name(decl))
             if ret_t != "":
                 ir_register_func_ret(fn_n, ret_t)
             if ir_str_eq(fn_n, "weak__ref") == 1:
@@ -3814,7 +3862,7 @@ fn ast_to_ir(prog: AstProgram, symtab: SymbolTable): NthIRProgram:
                 m = decl_children[mi]
                 if ast_get_kind(m) == AST_DECL_FUNC:
                     ir_register_method(ast_get_name(m), ast_get_type_name(decl))
-                    mret = ast_get_type_name(m)
+                    mret = ir_unwrap_sec_type(ast_get_type_name(m))
                     if mret != "":
                         ir_register_func_ret(ast_get_type_name(decl) + "__" + ast_get_name(m), mret)
                 mi = mi + 1

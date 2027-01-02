@@ -1746,6 +1746,9 @@ static int rt_array_sort_off = -1;
 static int rt_array_copy_off = -1;
 static int rt_array_slice_off = -1;
 static int rt_str_slice_off = -1;
+static int rt_sec_clone_off = -1;
+static int rt_sec_sanitize_off = -1;
+static int rt_sec_wipe_off = -1;
 static int rt_enumerate_off = -1;
 static int rt_dict_items_off = -1;
 static int rt_alloc_cell_off = -1;
@@ -1878,6 +1881,9 @@ static void reset_runtime_helpers(void) {
     rt_array_copy_off = -1;
     rt_array_slice_off = -1;
     rt_str_slice_off = -1;
+    rt_sec_clone_off = -1;
+    rt_sec_sanitize_off = -1;
+    rt_sec_wipe_off = -1;
     rt_enumerate_off = -1;
     rt_dict_items_off = -1;
     rt_alloc_cell_off = -1;
@@ -10945,6 +10951,140 @@ static void emit_str_substr(void) {
     emit_pop_reg(R12);
 }
 
+static void ensure_rt_sec_clone(void) {
+    if (rt_sec_clone_off >= 0) return;
+    ensure_rt_alloc_cell_n();
+    int empty_off = add_string_literal("");
+    emit_byte(0xE9); int skip = code_pos; emit_i32(0);
+    rt_sec_clone_off = code_pos;
+
+    static const int saved[] = {RBX, RCX, RDX, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15};
+    for (int i = 0; i < 13; i++) emit_push_reg(saved[i]);
+
+    emit_mov_reg_reg(R12, RDI);
+    emit_byte(0x4D); emit_byte(0x85); emit_byte(0xE4); // test r12, r12
+    emit_byte(0x0F); emit_byte(0x85); int jnz_ok = code_pos; emit_i32(0);
+    emit_load_string_addr(RAX, empty_off);
+    emit_byte(0xE9); int jmp_null = code_pos; emit_i32(0);
+    patch_i32(jnz_ok, code_pos - (jnz_ok + 4));
+
+    emit_byte(0x4D); emit_byte(0x31); emit_byte(0xED); // xor r13, r13
+    int len_top = code_pos;
+    emit_byte(0x43); emit_byte(0x0F); emit_byte(0xB6); emit_byte(0x04); emit_byte(0x2C); // movzx eax, byte [r12+r13]
+    emit_byte(0x84); emit_byte(0xC0); // test al, al
+    emit_byte(0x74); int jz_len = code_pos; emit_byte(0);
+    emit_byte(0x49); emit_byte(0xFF); emit_byte(0xC5); // inc r13
+    emit_byte(0xEB); emit_byte((uint8_t)(len_top - (code_pos + 1)));
+    patch_i8(jz_len, code_pos - (jz_len + 1));
+
+    emit_byte(0x49); emit_byte(0x8D); emit_byte(0x7D); emit_byte(0x10); // lea rdi, [r13+16]
+    emit_call_rel32(rt_alloc_cell_n_off);
+    emit_mov_reg_reg(R14, RAX);
+
+    emit_byte(0x48); emit_byte(0x31); emit_byte(0xC9); // xor rcx, rcx
+    int cp_top = code_pos;
+    emit_byte(0x4C); emit_byte(0x39); emit_byte(0xE9); // cmp rcx, r13
+    emit_byte(0x73); int jae_cp = code_pos; emit_byte(0);
+    emit_byte(0x41); emit_byte(0x0F); emit_byte(0xB6); emit_byte(0x04); emit_byte(0x0C); // movzx eax, byte [r12+rcx]
+    emit_byte(0x41); emit_byte(0x88); emit_byte(0x04); emit_byte(0x0E); // mov [r14+rcx], al
+    emit_byte(0x48); emit_byte(0xFF); emit_byte(0xC1); // inc rcx
+    emit_byte(0xEB); emit_byte((uint8_t)(cp_top - (code_pos + 1)));
+    patch_i8(jae_cp, code_pos - (jae_cp + 1));
+    emit_byte(0x43); emit_byte(0xC6); emit_byte(0x04); emit_byte(0x2E); emit_byte(0x00); // mov byte [r14+r13], 0
+    emit_mov_reg_reg(RAX, R14);
+
+    patch_i32(jmp_null, code_pos - (jmp_null + 4));
+    for (int i = 12; i >= 0; i--) emit_pop_reg(saved[i]);
+    emit_byte(0xC3);
+    patch_i32(skip, code_pos - (skip + 4));
+}
+
+static void ensure_rt_sec_sanitize(void) {
+    if (rt_sec_sanitize_off >= 0) return;
+    ensure_rt_alloc_cell_n();
+    int empty_off = add_string_literal("");
+    emit_byte(0xE9); int skip = code_pos; emit_i32(0);
+    rt_sec_sanitize_off = code_pos;
+
+    static const int saved[] = {RBX, RCX, RDX, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15};
+    for (int i = 0; i < 13; i++) emit_push_reg(saved[i]);
+
+    emit_mov_reg_reg(R12, RDI);
+    emit_byte(0x4D); emit_byte(0x85); emit_byte(0xE4); // test r12, r12
+    emit_byte(0x0F); emit_byte(0x85); int jnz_ok = code_pos; emit_i32(0);
+    emit_load_string_addr(RAX, empty_off);
+    emit_byte(0xE9); int jmp_null = code_pos; emit_i32(0);
+    patch_i32(jnz_ok, code_pos - (jnz_ok + 4));
+
+    emit_byte(0x4D); emit_byte(0x31); emit_byte(0xED); // xor r13, r13
+    int len_top = code_pos;
+    emit_byte(0x43); emit_byte(0x0F); emit_byte(0xB6); emit_byte(0x04); emit_byte(0x2C); // movzx eax, byte [r12+r13]
+    emit_byte(0x84); emit_byte(0xC0); // test al, al
+    emit_byte(0x74); int jz_len = code_pos; emit_byte(0);
+    emit_byte(0x49); emit_byte(0xFF); emit_byte(0xC5); // inc r13
+    emit_byte(0xEB); emit_byte((uint8_t)(len_top - (code_pos + 1)));
+    patch_i8(jz_len, code_pos - (jz_len + 1));
+
+    emit_byte(0x49); emit_byte(0x8D); emit_byte(0x7D); emit_byte(0x10); // lea rdi, [r13+16]
+    emit_call_rel32(rt_alloc_cell_n_off);
+    emit_mov_reg_reg(R14, RAX);
+
+    emit_byte(0x48); emit_byte(0x31); emit_byte(0xC9); // xor rcx, rcx (in)
+    emit_byte(0x48); emit_byte(0x31); emit_byte(0xD2); // xor rdx, rdx (out)
+    int cp_top = code_pos;
+    emit_byte(0x4C); emit_byte(0x39); emit_byte(0xE9); // cmp rcx, r13
+    emit_byte(0x73); int jae_cp = code_pos; emit_byte(0);
+    emit_byte(0x41); emit_byte(0x0F); emit_byte(0xB6); emit_byte(0x04); emit_byte(0x0C); // movzx eax, byte [r12+rcx]
+    static const uint8_t bad_chars[] = {59, 124, 38, 96, 36, 39, 34, 10, 13};
+    int skip_j[9];
+    for (int bi = 0; bi < 9; bi++) {
+        emit_byte(0x3C); emit_byte(bad_chars[bi]); // cmp al, imm8
+        emit_byte(0x74); skip_j[bi] = code_pos; emit_byte(0); // je skip_store
+    }
+    emit_byte(0x41); emit_byte(0x88); emit_byte(0x04); emit_byte(0x16); // mov [r14+rdx], al
+    emit_byte(0x48); emit_byte(0xFF); emit_byte(0xC2); // inc rdx
+    for (int bi = 0; bi < 9; bi++) {
+        patch_i8(skip_j[bi], code_pos - (skip_j[bi] + 1));
+    }
+    emit_byte(0x48); emit_byte(0xFF); emit_byte(0xC1); // inc rcx
+    emit_byte(0xEB); emit_byte((uint8_t)(cp_top - (code_pos + 1)));
+    patch_i8(jae_cp, code_pos - (jae_cp + 1));
+    emit_byte(0x41); emit_byte(0xC6); emit_byte(0x04); emit_byte(0x16); emit_byte(0x00); // mov byte [r14+rdx], 0
+    emit_mov_reg_reg(RAX, R14);
+
+    patch_i32(jmp_null, code_pos - (jmp_null + 4));
+    for (int i = 12; i >= 0; i--) emit_pop_reg(saved[i]);
+    emit_byte(0xC3);
+    patch_i32(skip, code_pos - (skip + 4));
+}
+
+static void ensure_rt_sec_wipe(void) {
+    if (rt_sec_wipe_off >= 0) return;
+    emit_byte(0xE9); int skip = code_pos; emit_i32(0);
+    rt_sec_wipe_off = code_pos;
+
+    static const int saved[] = {RBX, RCX, RDX, RSI, RDI, R8, R9, R10, R11, R12};
+    for (int i = 0; i < 10; i++) emit_push_reg(saved[i]);
+
+    emit_mov_reg_reg(R12, RDI);
+    emit_byte(0x49); emit_byte(0x81); emit_byte(0xFC); emit_i32(0x01000000); // cmp r12, 0x1000000
+    emit_byte(0x72); int jb_done = code_pos; emit_byte(0);
+    emit_byte(0x48); emit_byte(0x31); emit_byte(0xC9); // xor rcx, rcx
+    int wp_top = code_pos;
+    emit_byte(0x41); emit_byte(0x80); emit_byte(0x3C); emit_byte(0x0C); emit_byte(0x00); // cmp byte [r12+rcx], 0
+    emit_byte(0x74); int je_done = code_pos; emit_byte(0);
+    emit_byte(0x41); emit_byte(0xC6); emit_byte(0x04); emit_byte(0x0C); emit_byte(0x00); // mov byte [r12+rcx], 0
+    emit_byte(0x48); emit_byte(0xFF); emit_byte(0xC1); // inc rcx
+    emit_byte(0xEB); emit_byte((uint8_t)(wp_top - (code_pos + 1)));
+
+    patch_i8(jb_done, code_pos - (jb_done + 1));
+    patch_i8(je_done, code_pos - (je_done + 1));
+    emit_byte(0x31); emit_byte(0xC0); // xor eax, eax
+    for (int i = 9; i >= 0; i--) emit_pop_reg(saved[i]);
+    emit_byte(0xC3);
+    patch_i32(skip, code_pos - (skip + 4));
+}
+
 static void ensure_rt_str_slice(void) {
     if (rt_str_slice_off >= 0) return;
     emit_byte(0xE9); int skip = code_pos; emit_i32(0);
@@ -16502,6 +16642,14 @@ static void parse_param_specs(ParamSpec *specs, int *pcount, int *vararg_idx, To
             if (match_tok(TOK_NOALIAS)) sp->is_noalias = 1;
             if (peek_tok()->type == TOK_IDENT) {
                 const char *ptname = advance_tok()->text;
+                if ((strcmp(ptname, "secret") == 0 || strcmp(ptname, "untrusted") == 0)) {
+                    if (peek_tok()->type == TOK_IDENT && peek_tok()->line == tokens[cur_tok - 1].line &&
+                        strcmp(peek_tok()->text, "with") != 0) {
+                        ptname = advance_tok()->text;
+                    } else {
+                        ptname = "str";
+                    }
+                }
                 ValType lvt = TYPE_UNKNOWN;
                 uint8_t lw = 0;
                 uint8_t ls = 0;
@@ -18560,6 +18708,27 @@ static ValType parse_factor(void) {
             advance_tok(); parse_expr(); match_tok(TOK_RPAREN);
             emit_chr_from_rax();
             cur_vt = TYPE_STR;
+        } else if (strcmp(name, "redact") == 0 && peek_tok()->type == TOK_LPAREN) {
+            advance_tok(); parse_expr(); match_tok(TOK_RPAREN);
+            int red_off = add_string_literal("[REDACTED]");
+            emit_load_string_addr(RAX, red_off);
+            cur_vt = TYPE_STR;
+        } else if (strcmp(name, "declassify") == 0 && peek_tok()->type == TOK_LPAREN) {
+            advance_tok();
+            cur_vt = parse_expr();
+            match_tok(TOK_RPAREN);
+        } else if (strcmp(name, "sanitize") == 0 && peek_tok()->type == TOK_LPAREN) {
+            advance_tok(); parse_expr(); match_tok(TOK_RPAREN);
+            ensure_rt_sec_sanitize();
+            emit_mov_reg_reg(RDI, RAX);
+            emit_call_rel32(rt_sec_sanitize_off);
+            cur_vt = TYPE_STR;
+        } else if (strcmp(name, "wipe") == 0 && peek_tok()->type == TOK_LPAREN) {
+            advance_tok(); parse_expr(); match_tok(TOK_RPAREN);
+            ensure_rt_sec_wipe();
+            emit_mov_reg_reg(RDI, RAX);
+            emit_call_rel32(rt_sec_wipe_off);
+            cur_vt = TYPE_INT;
         } else if ((strcmp(name, "udiv") == 0 || strcmp(name, "umod") == 0) && peek_tok()->type == TOK_LPAREN) {
             int is_mod = (strcmp(name, "umod") == 0);
             advance_tok();
@@ -24670,6 +24839,57 @@ static void parse_statement(int depth) {
         return;
     }
 
+    /* Contextual information-flow declarations: secret/untrusted name [: type] = expr */
+    if (peek_tok()->type == TOK_IDENT &&
+        (strcmp(peek_tok()->text, "secret") == 0 || strcmp(peek_tok()->text, "untrusted") == 0) &&
+        peek_tok2()->type == TOK_IDENT && peek_tok2()->line == peek_tok()->line &&
+        (cur_tok + 2 < token_count) && tokens[cur_tok + 2].line == peek_tok()->line &&
+        (tokens[cur_tok + 2].type == TOK_EQ || tokens[cur_tok + 2].type == TOK_COLON)) {
+        int sec_mod = (strcmp(peek_tok()->text, "secret") == 0) ? 1 : 2;
+        int save_sec = cur_tok;
+        advance_tok();
+        Token *vname_tok = advance_tok();
+        ValType dvt = TYPE_UNKNOWN;
+        uint8_t dw = 0, ds = 0;
+        if (match_tok(TOK_COLON)) {
+            if (peek_tok()->type == TOK_IDENT) {
+                const char *tn = advance_tok()->text;
+                if (strcmp(tn, "secret") == 0 || strcmp(tn, "untrusted") == 0) {
+                    if (peek_tok()->type == TOK_IDENT && peek_tok()->line == tokens[cur_tok - 1].line) {
+                        tn = advance_tok()->text;
+                    } else {
+                        tn = "str";
+                    }
+                }
+                nth_parse_low_type_spec(tn, &dvt, &dw, &ds);
+            }
+        }
+        if (match_tok(TOK_EQ)) {
+            last_expr_struct[0] = '\0';
+            last_expr_elem_type = TYPE_UNKNOWN;
+            last_expr_elem_struct[0] = '\0';
+            ValType rvt = parse_expr();
+            ValType eff_vt = (dvt != TYPE_UNKNOWN) ? dvt : rvt;
+            if (sec_mod == 1 && eff_vt == TYPE_STR) {
+                ensure_rt_sec_clone();
+                emit_mov_reg_reg(RDI, RAX);
+                emit_call_rel32(rt_sec_clone_off);
+            }
+            Symbol *s = get_or_alloc_var_sym(vname_tok->text);
+            if (s) {
+                s->type = eff_vt;
+                s->width = dw;
+                s->is_unsigned = (uint8_t)(ds == 0 && dw > 0 && eff_vt == TYPE_INT);
+                snprintf(s->struct_type, sizeof(s->struct_type), "%s", last_expr_struct);
+                s->elem_type = last_expr_elem_type;
+                snprintf(s->elem_struct_type, sizeof(s->elem_struct_type), "%s", last_expr_elem_struct);
+            }
+            emit_store_sym(s);
+            return;
+        }
+        cur_tok = save_sec;
+    }
+
     /* Trait Interface Variable Declaration:
      * var obj: Printable = p  OR  obj: Printable = p
      */
@@ -27156,6 +27376,14 @@ static void parse_statement(int depth) {
             }
             if (peek_tok()->type == TOK_IDENT) {
                 const char *rtname = advance_tok()->text;
+                if ((strcmp(rtname, "secret") == 0 || strcmp(rtname, "untrusted") == 0)) {
+                    if (peek_tok()->type == TOK_IDENT && peek_tok()->line == tokens[cur_tok - 1].line &&
+                        strcmp(peek_tok()->text, "with") != 0) {
+                        rtname = advance_tok()->text;
+                    } else {
+                        rtname = "str";
+                    }
+                }
                 ValType r_lvt = TYPE_UNKNOWN; uint8_t r_lw = 0, r_ls = 1;
                 nth_parse_low_type_spec(rtname, &r_lvt, &r_lw, &r_ls);
                 if (strcmp(rtname, "str") == 0 || strcmp(rtname, "string") == 0) annot_ret = TYPE_STR;

@@ -225,6 +225,8 @@ fn import_engine_builtin_rt_path(mod_name: str): str:
         fname = "src_nth/runtime/rt_str.nth"
     elif tok_str_eq(mod_name, "arena") == 1:
         fname = "src_nth/runtime/rt_arena.nth"
+    elif tok_str_eq(mod_name, "sec") == 1:
+        fname = "src_nth/runtime/rt_sec.nth"
     if fname == "":
         return ""
     if file.exists(fname) == 1:
@@ -236,7 +238,7 @@ fn import_engine_builtin_rt_path(mod_name: str): str:
     return ""
 
 fn import_engine_inject_implicit_runtimes(engine: ImportEngine, tokens: array): array:
-    global TOK_IDENT, TOK_DOT
+    global TOK_IDENT, TOK_DOT, TOK_LPAREN, TOK_EQ, TOK_COLON
     need_net = 0
     need_weak = 0
     need_time = 0
@@ -245,29 +247,44 @@ fn import_engine_inject_implicit_runtimes(engine: ImportEngine, tokens: array): 
     need_regex = 0
     need_str = 0
     need_arena = 0
+    need_sec = 0
+    has_rt_sec = 0
     n = len(tokens)
     i = 0
-    while i + 2 < n:
+    while i < n:
         t0 = tokens[i]
-        if tok_get_type(t0) == TOK_IDENT and tok_get_type(tokens[i + 1]) == TOK_DOT:
+        tt0 = tok_get_type(t0)
+        if tt0 == TOK_IDENT:
             txt = tok_get_text(t0)
-            if tok_str_eq(txt, "net") == 1:
-                need_net = 1
-            elif tok_str_eq(txt, "weak") == 1:
-                need_weak = 1
-            elif tok_str_eq(txt, "time") == 1:
-                need_time = 1
-            elif tok_str_eq(txt, "math") == 1:
-                need_math = 1
-            elif tok_str_eq(txt, "crypto") == 1:
-                need_crypto = 1
-            elif tok_str_eq(txt, "regex") == 1:
-                need_regex = 1
-            elif tok_str_eq(txt, "str") == 1:
-                need_str = 1
-            elif tok_str_eq(txt, "arena") == 1:
-                need_arena = 1
+            if tok_str_eq(txt, "__nth_rt_sec_redact") == 1:
+                has_rt_sec = 1
+            if i + 2 < n and tok_get_type(tokens[i + 1]) == TOK_DOT:
+                if tok_str_eq(txt, "net") == 1:
+                    need_net = 1
+                elif tok_str_eq(txt, "weak") == 1:
+                    need_weak = 1
+                elif tok_str_eq(txt, "time") == 1:
+                    need_time = 1
+                elif tok_str_eq(txt, "math") == 1:
+                    need_math = 1
+                elif tok_str_eq(txt, "crypto") == 1:
+                    need_crypto = 1
+                elif tok_str_eq(txt, "regex") == 1:
+                    need_regex = 1
+                elif tok_str_eq(txt, "str") == 1:
+                    need_str = 1
+                elif tok_str_eq(txt, "arena") == 1:
+                    need_arena = 1
+            if i + 1 < n and tok_get_type(tokens[i + 1]) == TOK_LPAREN:
+                if tok_str_eq(txt, "redact") == 1 or tok_str_eq(txt, "sanitize") == 1 or tok_str_eq(txt, "wipe") == 1 or tok_str_eq(txt, "declassify") == 1:
+                    need_sec = 1
+            if i + 2 < n and tok_str_eq(txt, "secret") == 1 and tok_get_type(tokens[i + 1]) == TOK_IDENT:
+                tt2 = tok_get_type(tokens[i + 2])
+                if tt2 == TOK_EQ or tt2 == TOK_COLON:
+                    need_sec = 1
         i = i + 1
+    if has_rt_sec == 1:
+        need_sec = 0
     rt_toks = []
     if need_net == 1:
         rp = import_engine_builtin_rt_path("net")
@@ -299,6 +316,10 @@ fn import_engine_inject_implicit_runtimes(engine: ImportEngine, tokens: array): 
             rt_toks = import_engine_load_file(engine, rp, rt_toks)
     if need_arena == 1:
         rp = import_engine_builtin_rt_path("arena")
+        if rp != "":
+            rt_toks = import_engine_load_file(engine, rp, rt_toks)
+    if need_sec == 1:
+        rp = import_engine_builtin_rt_path("sec")
         if rp != "":
             rt_toks = import_engine_load_file(engine, rp, rt_toks)
     if len(rt_toks) == 0:
